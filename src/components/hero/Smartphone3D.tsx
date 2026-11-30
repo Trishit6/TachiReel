@@ -1,4 +1,4 @@
-import { Animated, StyleSheet, Text, View } from 'react-native';
+import { Animated, Platform, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Feather from '@expo/vector-icons/Feather';
 import { brand } from '../../theme/brand';
@@ -13,108 +13,186 @@ type Smartphone3DProps = {
   ambient?: Animated.Value;
   /** Shared pointer offset in the -1..1 range for parallax tilt. */
   pointer?: Animated.ValueXY;
+  /** Slow 0→1→0 loop used for the automatic yaw on touch devices. */
+  idle?: Animated.Value;
   /** Content fade used when switching scenes. */
   contentFade?: Animated.Value;
   /** Flat rendering for reduced-motion / no-3D fallback. */
   flat?: boolean;
 };
 
-const FRAME_COLOR = '#1B1D19';
-const FRAME_EDGE = 'rgba(255,255,255,0.26)';
+const FRAME_DARK = '#14160F';
+const FRAME_MID = '#2A2E26';
+const FRAME_LIGHT = '#4B5047';
 const SCREEN_BG = '#0F1210';
+const CREAM = '#F2EDE2';
+const CREAM_DIM = 'rgba(242,237,226,0.72)';
 
-export function Smartphone3D({ width, scene, ambient, pointer, contentFade, flat = false }: Smartphone3DProps) {
+/** Web-only: keep child layers in the same 3D space as the frame. */
+const preserve3d = Platform.OS === 'web' ? ({ transformStyle: 'preserve-3d' } as unknown as ViewStyle) : null;
+
+export function Smartphone3D({ width, scene, ambient, pointer, idle, contentFade, flat = false }: Smartphone3DProps) {
   const { colors } = useTheme();
-  const height = Math.round(width * 1.98);
-  const frameRadius = Math.round(width * 0.165);
-  const inset = Math.max(5, Math.round(width * 0.026));
+  const height = Math.round(width * 1.96);
+  const frameRadius = Math.round(width * 0.158);
+  const inset = Math.max(4, Math.round(width * 0.032));
   const screenRadius = frameRadius - inset;
   const s = width / 216;
 
-  const tilt = flat || !pointer
-    ? { transform: [{ perspective: 1200 }, { rotateX: '4deg' }, { rotateY: '-11deg' }] }
-    : {
-        transform: [
-          { perspective: 1200 },
-          {
-            rotateY: pointer.x.interpolate({ inputRange: [-1, 1], outputRange: ['-16deg', '-6deg'] }),
-          },
-          {
-            rotateX: pointer.y.interpolate({ inputRange: [-1, 1], outputRange: ['9deg', '0deg'] }),
-          },
-        ],
-      };
+  let tilt: any;
+  if (flat) {
+    tilt = {
+      transform: [{ perspective: 1400 }, { rotateX: '2deg' }, { rotateY: '-9deg' }, { rotateZ: '-1deg' }],
+    };
+  } else if (pointer) {
+    const pointerYaw = pointer.x.interpolate({ inputRange: [-1, 1], outputRange: [-6, 6] });
+    const idleYaw = idle ? idle.interpolate({ inputRange: [0, 1], outputRange: [-2.6, 2.6] }) : 0;
+    const yaw = Animated.add(pointerYaw, idleYaw).interpolate({
+      inputRange: [-9, 9],
+      outputRange: ['-17deg', '1deg'],
+    });
+    const pitch = pointer.y.interpolate({ inputRange: [-1, 1], outputRange: ['-2deg', '7deg'] });
+    const roll = pointer.x.interpolate({ inputRange: [-1, 1], outputRange: ['1.6deg', '-2.6deg'] });
+    tilt = { transform: [{ perspective: 1400 }, { rotateX: pitch }, { rotateY: yaw }, { rotateZ: roll }] };
+  } else {
+    const yaw = idle ? idle.interpolate({ inputRange: [0, 1], outputRange: ['-11deg', '-4deg'] }) : '-9deg';
+    tilt = { transform: [{ perspective: 1400 }, { rotateX: '2deg' }, { rotateY: yaw }, { rotateZ: '-0.8deg' }] };
+  }
 
   return (
     <Animated.View
       style={[
-        styles.frame,
+        styles.device,
+        preserve3d,
         {
           width,
           height,
           borderRadius: frameRadius,
-          backgroundColor: FRAME_COLOR,
-          borderColor: FRAME_EDGE,
-          padding: inset,
-          shadowRadius: Math.round(width * 0.14),
-          shadowOffset: { width: 0, height: Math.round(width * 0.09) },
+          shadowRadius: Math.round(width * 0.17),
+          shadowOffset: { width: 0, height: Math.round(width * 0.1) },
         },
         tilt,
       ]}
     >
-      {/* Metallic edge highlight */}
-      <LinearGradient
-        pointerEvents="none"
-        colors={['rgba(255,255,255,0.22)', 'rgba(255,255,255,0.02)', 'rgba(0,0,0,0.32)']}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={[StyleSheet.absoluteFill, { borderRadius: frameRadius }]}
-      />
-
-      {/* Physical side buttons */}
-      <View style={[styles.sideButton, { right: -2, top: height * 0.24, height: height * 0.07 }]} />
-      <View style={[styles.sideButton, { left: -2, top: height * 0.2, height: height * 0.05 }]} />
-      <View style={[styles.sideButton, { left: -2, top: height * 0.28, height: height * 0.05 }]} />
-
-      <View style={[styles.screen, { borderRadius: screenRadius, backgroundColor: SCREEN_BG }]}>
-        <Animated.View style={[StyleSheet.absoluteFill, contentFade ? { opacity: contentFade } : {}]}>
-          {scene === 'reelyx' ? (
-            <ReelyxScreen s={s} colors={colors} ambient={ambient} />
-          ) : scene === 'connections' ? (
-            <SocialScreen s={s} colors={colors} />
-          ) : scene === 'creative' ? (
-            <CreativeScreen s={s} colors={colors} />
-          ) : (
-            <CommunityScreen s={s} colors={colors} />
-          )}
-        </Animated.View>
-
-        {/* Dynamic island */}
-        <View
-          pointerEvents="none"
-          style={[
-            styles.island,
-            {
-              width: Math.round(width * 0.3),
-              height: Math.max(10, Math.round(width * 0.058)),
-              top: Math.max(6, Math.round(width * 0.035)),
-              borderRadius: 999,
-            },
-          ]}
-        >
-          <View style={[styles.islandDot, { backgroundColor: '#2C3A2C' }]} />
-        </View>
-
-        {/* Glass reflection */}
+      {/* Machined graphite chassis */}
+      <View style={[styles.bezel, { borderRadius: frameRadius, padding: inset }]}>
         <LinearGradient
           pointerEvents="none"
-          colors={['rgba(255,255,255,0.17)', 'rgba(255,255,255,0.04)', 'rgba(255,255,255,0)']}
-          start={{ x: 0.1, y: 0 }}
-          end={{ x: 0.7, y: 1 }}
-          style={[styles.reflection, { borderRadius: screenRadius }]}
+          colors={[FRAME_LIGHT, FRAME_MID, FRAME_DARK]}
+          locations={[0, 0.55, 1]}
+          start={{ x: 0.05, y: 0 }}
+          end={{ x: 0.95, y: 1 }}
+          style={[StyleSheet.absoluteFill, { borderRadius: frameRadius }]}
         />
+
+        {/* Top light catch + bottom occlusion for a rounded metal edge */}
+        <LinearGradient
+          pointerEvents="none"
+          colors={['rgba(255,255,255,0.34)', 'rgba(255,255,255,0.02)', 'rgba(0,0,0,0)']}
+          locations={[0, 0.16, 0.42]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={[StyleSheet.absoluteFill, { borderRadius: frameRadius }]}
+        />
+        <LinearGradient
+          pointerEvents="none"
+          colors={['rgba(0,0,0,0.5)', 'rgba(0,0,0,0)', 'rgba(255,255,255,0.1)']}
+          locations={[0, 0.55, 1]}
+          start={{ x: 1, y: 1 }}
+          end={{ x: 0, y: 0 }}
+          style={[StyleSheet.absoluteFill, { borderRadius: frameRadius }]}
+        />
+        <View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { borderRadius: frameRadius, borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)' }]}
+        />
+
+        {/* Physical side buttons */}
+        <SideButton side="right" top={height * 0.235} length={height * 0.085} thickness={width * 0.016} />
+        <SideButton side="left" top={height * 0.2} length={height * 0.05} thickness={width * 0.014} />
+        <SideButton side="left" top={height * 0.275} length={height * 0.062} thickness={width * 0.014} />
+
+        <View style={[styles.screen, { borderRadius: screenRadius, backgroundColor: SCREEN_BG }]}>
+          <Animated.View style={[StyleSheet.absoluteFill, contentFade ? { opacity: contentFade } : null, preserve3d]}>
+            {scene === 'connections' ? (
+              <SocialScreen s={s} colors={colors} />
+            ) : scene === 'creative' ? (
+              <CreativeScreen s={s} colors={colors} />
+            ) : scene === 'community' ? (
+              <CommunityScreen s={s} colors={colors} />
+            ) : (
+              <ReelyxScreen s={s} colors={colors} ambient={ambient} />
+            )}
+          </Animated.View>
+
+          {/* Dynamic island */}
+          <View
+            pointerEvents="none"
+            style={[
+              styles.island,
+              {
+                width: Math.round(width * 0.3),
+                height: Math.max(9, Math.round(width * 0.055)),
+                top: Math.max(5, Math.round(width * 0.032)),
+                borderRadius: 999,
+              },
+            ]}
+          >
+            <View style={[styles.islandLens, { backgroundColor: '#202B22' }]} />
+            <View style={[styles.islandDot, { backgroundColor: '#2C3A2C' }]} />
+          </View>
+
+          {/* Glass: diagonal reflection + soft top sheen + rim light */}
+          <LinearGradient
+            pointerEvents="none"
+            colors={['rgba(255,255,255,0.16)', 'rgba(255,255,255,0.035)', 'rgba(255,255,255,0)']}
+            start={{ x: 0.05, y: 0 }}
+            end={{ x: 0.75, y: 0.9 }}
+            style={[styles.reflection, { borderRadius: screenRadius }]}
+          />
+          <LinearGradient
+            pointerEvents="none"
+            colors={['rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']}
+            start={{ x: 0.5, y: 0 }}
+            end={{ x: 0.5, y: 0.24 }}
+            style={[StyleSheet.absoluteFill, { borderRadius: screenRadius }]}
+          />
+          <View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, { borderRadius: screenRadius, borderWidth: 1, borderColor: 'rgba(255,255,255,0.09)' }]}
+          />
+        </View>
       </View>
     </Animated.View>
+  );
+}
+
+function SideButton({ side, top, length, thickness }: { side: 'left' | 'right'; top: number; length: number; thickness: number }) {
+  const edge = { [side]: -Math.max(1, thickness * 0.7) };
+  const radii =
+    side === 'left'
+      ? { borderTopLeftRadius: 2, borderBottomLeftRadius: 2 }
+      : { borderTopRightRadius: 2, borderBottomRightRadius: 2 };
+  return (
+    <View
+      style={[
+        styles.sideButton,
+        {
+          top,
+          height: length,
+          width: Math.max(2, thickness),
+          ...radii,
+        },
+        edge,
+      ]}
+    >
+      <LinearGradient
+        colors={['rgba(255,255,255,0.42)', 'rgba(255,255,255,0.1)', 'rgba(0,0,0,0.45)']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 0 }}
+        style={StyleSheet.absoluteFill}
+      />
+    </View>
   );
 }
 
@@ -125,97 +203,184 @@ type ScreenProps = {
 };
 
 function fs(s: number, size: number) {
-  return Math.max(6, Math.round(size * s));
+  return Math.max(5, Number((size * s).toFixed(2)));
 }
 
 function ScreenTopBar({ s, colors, title, right = 'search', dark = false }: ScreenProps & { title: string; right?: 'search' | 'plus'; dark?: boolean }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-      <Text style={{ color: dark ? '#F5F1E9' : colors.ink, fontSize: fs(s, 12), fontWeight: '800', letterSpacing: -0.3 }}>{title}</Text>
+      <Text style={{ color: dark ? CREAM : colors.ink, fontSize: fs(s, 12), fontWeight: '800', letterSpacing: -0.3 }}>{title}</Text>
       <View style={{ flexDirection: 'row', gap: fs(s, 8) }}>
-        <Feather name={right} size={fs(s, 11)} color={dark ? 'rgba(245,241,233,0.8)' : colors.muted} />
-        <Feather name="bell" size={fs(s, 11)} color={dark ? 'rgba(245,241,233,0.8)' : colors.muted} />
+        <Feather name={right} size={fs(s, 11)} color={dark ? CREAM_DIM : colors.muted} />
+        <Feather name="bell" size={fs(s, 11)} color={dark ? CREAM_DIM : colors.muted} />
       </View>
     </View>
   );
 }
 
+/* ------------------------------------------------------------------ */
+/* Reelyx — the hero screen                                            */
+/* ------------------------------------------------------------------ */
+
 function ReelyxScreen({ s, colors, ambient }: ScreenProps) {
-  const top = Math.round(216 * s * 0.135);
   const glowOpacity = ambient
-    ? ambient.interpolate({ inputRange: [0, 1], outputRange: [0.18, 0.44] })
-    : 0.28;
+    ? ambient.interpolate({ inputRange: [0, 1], outputRange: [0.22, 0.42] })
+    : 0.3;
+  const navHeight = Math.round(30 * s);
 
   return (
     <View style={styles.fill}>
+      {/* Immersive vertical media */}
       <LinearGradient
-        colors={['#3E4C3C', '#242C24', '#6B4636', '#251D19']}
-        locations={[0, 0.42, 0.78, 1]}
-        start={{ x: 0.15, y: 0 }}
+        colors={['#48583F', '#2B362B', '#6E4A36', '#221B16']}
+        locations={[0, 0.4, 0.76, 1]}
+        start={{ x: 0.12, y: 0 }}
         end={{ x: 0.9, y: 1 }}
         style={StyleSheet.absoluteFill}
       />
-
-      {/* Animated video glow */}
+      <View
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          left: '-28%',
+          top: '42%',
+          width: '112%',
+          height: '58%',
+          borderRadius: 999,
+          backgroundColor: '#3A4A37',
+          transform: [{ rotate: '-9deg' }],
+          opacity: 0.9,
+        }}
+      />
+      <View
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          right: '-34%',
+          top: '58%',
+          width: '96%',
+          height: '44%',
+          borderRadius: 999,
+          backgroundColor: '#263327',
+          transform: [{ rotate: '12deg' }],
+          opacity: 0.9,
+        }}
+      />
       <Animated.View
         pointerEvents="none"
         style={{
           position: 'absolute',
-          top: '26%',
-          left: '14%',
-          width: '72%',
-          aspectRatio: 1,
+          top: '20%',
+          left: '46%',
+          width: Math.round(64 * s),
+          height: Math.round(64 * s),
           borderRadius: 999,
           backgroundColor: colors.secondaryAccent,
           opacity: glowOpacity,
         }}
       />
+      {/* Top / bottom cinematic vignettes */}
+      <LinearGradient
+        pointerEvents="none"
+        colors={['rgba(12,10,8,0.76)', 'rgba(12,10,8,0.18)', 'rgba(0,0,0,0)']}
+        locations={[0, 0.55, 1]}
+        style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '34%' }}
+      />
+      <LinearGradient
+        pointerEvents="none"
+        colors={['rgba(0,0,0,0)', 'rgba(10,9,7,0.5)', 'rgba(10,9,7,0.9)']}
+        locations={[0, 0.42, 1]}
+        style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: '52%' }}
+      />
 
-      {/* Reel progress */}
-      <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 2, backgroundColor: 'rgba(245,241,233,0.22)' }}>
-        <View style={{ width: '42%', height: 2, backgroundColor: brand.reelRed }} />
+      {/* Status bar */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Math.round(17 * s), paddingTop: Math.round(9 * s) }}>
+        <Text style={{ color: CREAM, fontSize: fs(s, 7), fontWeight: '700' }}>9:41</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: Math.round(3 * s) }}>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 0.8 }}>
+            {[3, 4.5, 6, 7.5].map((bar, index) => (
+              <View key={index} style={{ width: 1.4, height: bar * s, borderRadius: 1, backgroundColor: CREAM }} />
+            ))}
+          </View>
+          <Feather name="wifi" size={fs(s, 6)} color={CREAM} />
+          <Feather name="battery" size={fs(s, 7)} color={CREAM} />
+        </View>
       </View>
 
-      <View style={{ flex: 1, paddingTop: top, paddingHorizontal: Math.round(13 * s) }}>
-        <ScreenTopBar s={s} colors={colors} title="Reelyx" dark />
+      {/* Top navigation */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: Math.round(14 * s), marginTop: Math.round(9 * s) }}>
+        <Text style={{ color: CREAM, fontSize: fs(s, 13), fontWeight: '800', letterSpacing: -0.5 }}>Reelyx</Text>
+        <View style={{ width: Math.round(3.5 * s), height: Math.round(3.5 * s), borderRadius: 999, backgroundColor: brand.reelRed, marginLeft: 2, marginTop: Math.round(5 * s) }} />
+        <View style={{ flex: 1 }} />
+        <GlassIcon s={s} icon="search" />
+        <GlassIcon s={s} icon="bell" dot />
+      </View>
 
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-          <View
-            style={{
-              width: Math.round(52 * s),
-              height: Math.round(52 * s),
-              borderRadius: 999,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: 'rgba(245,241,233,0.16)',
-              borderWidth: 1,
-              borderColor: 'rgba(245,241,233,0.3)',
-            }}
-          >
-            <Feather name="play" size={fs(s, 20)} color="#F5F1E9" style={{ marginLeft: 2 }} />
-          </View>
-          <Text style={{ color: 'rgba(245,241,233,0.72)', fontSize: fs(s, 8), marginTop: Math.round(8 * s), letterSpacing: 0.6 }}>
-            FOR YOU · 0:14
-          </Text>
+      {/* Feed tabs */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Math.round(16 * s), marginTop: Math.round(9 * s) }}>
+        <Text style={{ color: 'rgba(242,237,226,0.55)', fontSize: fs(s, 7.5), fontWeight: '600' }}>Following</Text>
+        <View style={{ alignItems: 'center' }}>
+          <Text style={{ color: CREAM, fontSize: fs(s, 8), fontWeight: '800' }}>For you</Text>
+          <View style={{ width: '100%', height: Math.max(1.5, Math.round(2 * s)), borderRadius: 2, backgroundColor: brand.reelRed, marginTop: Math.round(3 * s) }} />
         </View>
+        <Text style={{ color: 'rgba(242,237,226,0.55)', fontSize: fs(s, 7.5), fontWeight: '600' }}>Nearby</Text>
+      </View>
 
-        <View style={{ paddingRight: Math.round(34 * s), paddingBottom: Math.round(16 * s) }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: Math.round(6 * s), marginBottom: Math.round(5 * s) }}>
-            <View style={{ width: Math.round(20 * s), height: Math.round(20 * s), borderRadius: 999, backgroundColor: colors.accent }} />
-            <Text style={{ color: '#F5F1E9', fontSize: fs(s, 9), fontWeight: '700' }}>@mira</Text>
-            <View style={{ borderWidth: 1, borderColor: 'rgba(245,241,233,0.5)', borderRadius: 4, paddingHorizontal: 4, paddingVertical: 1 }}>
-              <Text style={{ color: 'rgba(245,241,233,0.85)', fontSize: fs(s, 6) }}>Follow</Text>
-            </View>
+      {/* Playback progress */}
+      <View style={{ position: 'absolute', top: Math.round(73 * s), left: Math.round(14 * s), right: Math.round(14 * s), height: Math.max(1.5, Math.round(2 * s)), borderRadius: 2, backgroundColor: 'rgba(242,237,226,0.22)', flexDirection: 'row' }}>
+        <View style={{ width: '38%', backgroundColor: brand.reelRed, borderRadius: 2 }} />
+      </View>
+
+      {/* Sound / clip badge */}
+      <View
+        style={{
+          position: 'absolute',
+          left: Math.round(14 * s),
+          top: Math.round(83 * s),
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: Math.round(4 * s),
+          paddingHorizontal: Math.round(6 * s),
+          paddingVertical: Math.round(3 * s),
+          borderRadius: 999,
+          backgroundColor: 'rgba(16,14,11,0.38)',
+          borderWidth: 1,
+          borderColor: 'rgba(242,237,226,0.16)',
+        }}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 1 }}>
+          {[3, 6, 4.5].map((bar, index) => (
+            <View
+              key={index}
+              style={{
+                width: 1.2,
+                height: Math.round(bar * s),
+                borderRadius: 1,
+                backgroundColor: CREAM,
+                opacity: 0.85,
+              }}
+            />
+          ))}
+        </View>
+        <Text style={{ color: CREAM_DIM, fontSize: fs(s, 5.5), fontWeight: '600' }}>0:14</Text>
+      </View>
+
+      {/* Creator + caption, clear of the action rail */}
+      <View style={{ position: 'absolute', left: Math.round(14 * s), right: Math.round(46 * s), bottom: navHeight + Math.round(13 * s) }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: Math.round(5 * s), marginBottom: Math.round(4 * s) }}>
+          <Text style={{ color: CREAM, fontSize: fs(s, 9), fontWeight: '800' }}>@mira</Text>
+          <View style={{ borderWidth: 1, borderColor: 'rgba(242,237,226,0.55)', borderRadius: 4, paddingHorizontal: Math.round(4 * s), paddingVertical: Math.round(1.5 * s) }}>
+            <Text style={{ color: CREAM, fontSize: fs(s, 5.5), fontWeight: '700' }}>Follow</Text>
           </View>
-          <Text style={{ color: '#F5F1E9', fontSize: fs(s, 8), lineHeight: fs(s, 12) }} numberOfLines={2}>
-            Golden hour on the ridge. No filter, just the walk home.
+        </View>
+        <Text style={{ color: CREAM, fontSize: fs(s, 7.5) }} numberOfLines={2}>
+          Golden hour on the ridge. No filter, just the walk home.
+        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: Math.round(4 * s), marginTop: Math.round(5 * s) }}>
+          <Feather name="music" size={fs(s, 6)} color={CREAM_DIM} />
+          <Text style={{ color: CREAM_DIM, fontSize: fs(s, 5.5), flex: 1 }} numberOfLines={1}>
+            original audio · mira
           </Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: Math.round(5 * s) }}>
-            <Feather name="music" size={fs(s, 7)} color="rgba(245,241,233,0.8)" />
-            <Text style={{ color: 'rgba(245,241,233,0.75)', fontSize: fs(s, 6.5) }} numberOfLines={1}>
-              original audio · mira
-            </Text>
-          </View>
         </View>
       </View>
 
@@ -223,17 +388,88 @@ function ReelyxScreen({ s, colors, ambient }: ScreenProps) {
       <View
         style={{
           position: 'absolute',
-          right: Math.round(7 * s),
-          bottom: Math.round(54 * s),
+          right: Math.round(8 * s),
+          bottom: navHeight + Math.round(14 * s),
           alignItems: 'center',
-          gap: Math.round(11 * s),
+          gap: Math.round(10 * s),
         }}
       >
+        <View style={{ alignItems: 'center' }}>
+          <View style={{ width: Math.round(22 * s), height: Math.round(22 * s), borderRadius: 999, backgroundColor: colors.accent, borderWidth: 1.5, borderColor: CREAM }} />
+          <View
+            style={{
+              width: Math.round(10 * s),
+              height: Math.round(10 * s),
+              borderRadius: 999,
+              backgroundColor: brand.reelRed,
+              marginTop: -Math.round(5 * s),
+              alignItems: 'center',
+              justifyContent: 'center',
+              borderWidth: 1,
+              borderColor: 'rgba(20,18,15,0.55)',
+            }}
+          >
+            <Feather name="plus" size={fs(s, 5)} color={CREAM} />
+          </View>
+        </View>
         <RailAction s={s} icon="heart" label="12.4k" color={brand.reelRed} />
-        <RailAction s={s} icon="message-circle" label="318" color="#F5F1E9" />
-        <RailAction s={s} icon="send" label="Share" color="#F5F1E9" />
-        <RailAction s={s} icon="bookmark" label="Save" color="#F5F1E9" />
+        <RailAction s={s} icon="message-circle" label="318" color={CREAM} />
+        <RailAction s={s} icon="send" label="Share" color={CREAM} />
+        <RailAction s={s} icon="bookmark" label="Save" color={CREAM} />
+        <View
+          style={{
+            width: Math.round(15 * s),
+            height: Math.round(15 * s),
+            borderRadius: 999,
+            backgroundColor: '#2E2A24',
+            borderWidth: 1,
+            borderColor: 'rgba(242,237,226,0.28)',
+            alignItems: 'center',
+            justifyContent: 'center',
+            marginTop: Math.round(2 * s),
+          }}
+        >
+          <Feather name="music" size={fs(s, 6)} color={CREAM} />
+        </View>
       </View>
+
+      <PhoneTabBar s={s} active="reelyx" dark height={navHeight} />
+    </View>
+  );
+}
+
+function GlassIcon({ s, icon, dot = false }: { s: number; icon: 'search' | 'bell'; dot?: boolean }) {
+  return (
+    <View style={{ marginLeft: Math.round(7 * s) }}>
+      <View
+        style={{
+          width: Math.round(19 * s),
+          height: Math.round(19 * s),
+          borderRadius: 999,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: 'rgba(16,14,11,0.32)',
+          borderWidth: 1,
+          borderColor: 'rgba(242,237,226,0.18)',
+        }}
+      >
+        <Feather name={icon} size={fs(s, 8)} color={CREAM} />
+      </View>
+      {dot ? (
+        <View
+          style={{
+            position: 'absolute',
+            top: Math.round(1 * s),
+            right: Math.round(1 * s),
+            width: Math.round(4 * s),
+            height: Math.round(4 * s),
+            borderRadius: 999,
+            backgroundColor: brand.reelRed,
+            borderWidth: 1,
+            borderColor: 'rgba(20,18,15,0.8)',
+          }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -242,10 +478,79 @@ function RailAction({ s, icon, label, color }: { s: number; icon: 'heart' | 'mes
   return (
     <View style={{ alignItems: 'center' }}>
       <Feather name={icon} size={fs(s, 13)} color={color} />
-      <Text style={{ color: 'rgba(245,241,233,0.82)', fontSize: fs(s, 6), marginTop: 2 }}>{label}</Text>
+      <Text style={{ color: CREAM_DIM, fontSize: fs(s, 5.5), marginTop: Math.round(1.5 * s), fontWeight: '600' }}>{label}</Text>
     </View>
   );
 }
+
+type TabKey = 'home' | 'discover' | 'create' | 'reelyx' | 'profile';
+
+function PhoneTabBar({ s, active, dark, height }: { s: number; active: TabKey; dark?: boolean; height: number }) {
+  const items: { key: TabKey; icon: 'home' | 'compass' | 'plus' | 'film' | 'user'; label: string }[] = [
+    { key: 'home', icon: 'home', label: 'Home' },
+    { key: 'discover', icon: 'compass', label: 'Discover' },
+    { key: 'create', icon: 'plus', label: 'Create' },
+    { key: 'reelyx', icon: 'film', label: 'Reelyx' },
+    { key: 'profile', icon: 'user', label: 'Profile' },
+  ];
+  const inactive = dark ? 'rgba(242,237,226,0.5)' : 'rgba(41,43,40,0.45)';
+  const activeColor = dark ? CREAM : brand.inkBlack;
+
+  return (
+    <View
+      style={{
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        bottom: 0,
+        height,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-around',
+        paddingHorizontal: Math.round(8 * s),
+        backgroundColor: dark ? 'rgba(14,12,10,0.72)' : 'rgba(255,255,255,0.82)',
+        borderTopWidth: 1,
+        borderTopColor: dark ? 'rgba(242,237,226,0.12)' : 'rgba(41,43,40,0.08)',
+      }}
+    >
+      {items.map((item) => {
+        const isActive = item.key === active;
+        if (item.key === 'create') {
+          return (
+            <View key={item.key} style={{ alignItems: 'center', width: Math.round(32 * s) }}>
+              <View
+                style={{
+                  width: Math.round(17 * s),
+                  height: Math.round(17 * s),
+                  borderRadius: Math.round(5 * s),
+                  backgroundColor: brand.reelRed,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderWidth: 1,
+                  borderColor: 'rgba(242,237,226,0.4)',
+                }}
+              >
+                <Feather name="plus" size={fs(s, 8)} color={CREAM} />
+              </View>
+            </View>
+          );
+        }
+        return (
+          <View key={item.key} style={{ alignItems: 'center', width: Math.round(32 * s), gap: Math.round(1.5 * s) }}>
+            <Feather name={item.icon} size={fs(s, 9)} color={isActive ? activeColor : inactive} />
+            <Text style={{ color: isActive ? activeColor : inactive, fontSize: fs(s, 4.8), fontWeight: isActive ? '700' : '500' }}>
+              {item.label}
+            </Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Light scenes                                                        */
+/* ------------------------------------------------------------------ */
 
 function SocialScreen({ s, colors }: ScreenProps) {
   return (
@@ -276,7 +581,7 @@ function SocialScreen({ s, colors }: ScreenProps) {
           </View>
         </View>
 
-        <Text style={{ color: colors.inkSoft, fontSize: fs(s, 7), lineHeight: fs(s, 10), marginTop: Math.round(6 * s) }} numberOfLines={2}>
+        <Text style={{ color: colors.inkSoft, fontSize: fs(s, 7), marginTop: Math.round(6 * s) }} numberOfLines={2}>
           Found a quiet corner of the park today. Saving it for slow mornings.
         </Text>
 
@@ -333,7 +638,7 @@ function SocialScreen({ s, colors }: ScreenProps) {
       </View>
 
       <View style={{ flex: 1 }} />
-      <MiniTabBar s={s} colors={colors} active="home" />
+      <PhoneTabBar s={s} active="home" height={Math.round(30 * s)} />
     </LinearGradient>
   );
 }
@@ -398,56 +703,8 @@ function CreativeScreen({ s, colors }: ScreenProps) {
       </View>
 
       <View style={{ flex: 1 }} />
-      <MiniTabBar s={s} colors={colors} active="create" />
+      <PhoneTabBar s={s} active="create" height={Math.round(30 * s)} />
     </LinearGradient>
-  );
-}
-
-function MiniTabBar({ s, colors, active }: { s: number; colors: ColorPalette; active: 'home' | 'create' }) {
-  const items: { icon: 'home' | 'search' | 'plus' | 'heart' | 'user'; key: 'home' | 'search' | 'create' | 'activity' | 'profile' }[] = [
-    { icon: 'home', key: 'home' },
-    { icon: 'search', key: 'search' },
-    { icon: 'plus', key: 'create' },
-    { icon: 'heart', key: 'activity' },
-    { icon: 'user', key: 'profile' },
-  ];
-
-  return (
-    <View
-      style={{
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-around',
-        borderTopWidth: 1,
-        borderTopColor: colors.line,
-        paddingTop: Math.round(7 * s),
-        paddingBottom: Math.round(5 * s),
-        marginHorizontal: -Math.round(13 * s),
-        paddingHorizontal: Math.round(13 * s),
-      }}
-    >
-      {items.map((item) => {
-        const isActive = item.key === active;
-        if (item.key === 'create') {
-          return (
-            <View
-              key={item.key}
-              style={{
-                width: Math.round(21 * s),
-                height: Math.round(21 * s),
-                borderRadius: 7,
-                backgroundColor: brand.reelRed,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Feather name="plus" size={fs(s, 10)} color="#FFFFFF" />
-            </View>
-          );
-        }
-        return <Feather key={item.key} name={item.icon} size={fs(s, 11)} color={isActive ? colors.accent : colors.mutedLight} />;
-      })}
-    </View>
   );
 }
 
@@ -481,12 +738,12 @@ function CommunityScreen({ s, colors }: ScreenProps) {
 
       <View style={{ flex: 1, justifyContent: 'center', gap: Math.round(7 * s), marginTop: Math.round(8 * s) }}>
         <View style={{ maxWidth: '82%', backgroundColor: colors.surfaceRaised, borderWidth: 1, borderColor: colors.line, borderRadius: Math.round(10 * s), borderBottomLeftRadius: 3, padding: Math.round(7 * s) }}>
-          <Text style={{ color: colors.inkSoft, fontSize: fs(s, 7), lineHeight: fs(s, 10) }}>Anyone up for a sunset walk?</Text>
+          <Text style={{ color: colors.inkSoft, fontSize: fs(s, 7) }}>Anyone up for a sunset walk?</Text>
           <Text style={{ color: colors.mutedLight, fontSize: fs(s, 5.5), marginTop: 2 }}>June · 5:42 PM</Text>
         </View>
 
         <View style={{ alignSelf: 'flex-end', maxWidth: '82%', backgroundColor: colors.accent, borderRadius: Math.round(10 * s), borderBottomRightRadius: 3, padding: Math.round(7 * s) }}>
-          <Text style={{ color: colors.accentContrast, fontSize: fs(s, 7), lineHeight: fs(s, 10) }}>Meet at the ridge at 6?</Text>
+          <Text style={{ color: colors.accentContrast, fontSize: fs(s, 7) }}>Meet at the ridge at 6?</Text>
           <Text style={{ color: 'rgba(32,34,31,0.6)', fontSize: fs(s, 5.5), marginTop: 2 }}>You · 5:44 PM</Text>
         </View>
 
@@ -508,24 +765,28 @@ function CommunityScreen({ s, colors }: ScreenProps) {
           borderRadius: 999,
           paddingHorizontal: Math.round(8 * s),
           paddingVertical: Math.round(6 * s),
-          marginBottom: Math.round(8 * s),
+          marginBottom: Math.round(38 * s),
         }}
       >
         <Feather name="message-circle" size={fs(s, 9)} color={colors.muted} />
         <Text style={{ flex: 1, color: colors.mutedLight, fontSize: fs(s, 6.5) }}>Message your circle…</Text>
         <Feather name="send" size={fs(s, 8)} color={colors.accent} />
       </View>
+
+      <PhoneTabBar s={s} active="profile" height={Math.round(30 * s)} />
     </LinearGradient>
   );
 }
 
 const styles = StyleSheet.create({
-  frame: {
-    borderWidth: 1,
-    shadowColor: '#000000',
-    shadowOpacity: 0.32,
-    shadowRadius: 30,
-    elevation: 18,
+  device: {
+    shadowColor: '#080906',
+    shadowOpacity: 0.46,
+    elevation: 24,
+  },
+  bezel: {
+    flex: 1,
+    overflow: 'hidden',
   },
   screen: {
     flex: 1,
@@ -540,9 +801,18 @@ const styles = StyleSheet.create({
     position: 'absolute',
     alignSelf: 'center',
     backgroundColor: '#090A08',
-    alignItems: 'flex-end',
-    justifyContent: 'center',
-    paddingRight: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 4,
+    paddingRight: 5,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.1)',
+  },
+  islandLens: {
+    width: 5,
+    height: 5,
+    borderRadius: 999,
   },
   islandDot: {
     width: 3,
@@ -551,16 +821,15 @@ const styles = StyleSheet.create({
   },
   sideButton: {
     position: 'absolute',
-    width: 2,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.24)',
+    overflow: 'hidden',
+    backgroundColor: '#2C3028',
   },
   reflection: {
     position: 'absolute',
-    left: '-25%',
-    top: '-12%',
-    width: '90%',
-    height: '72%',
-    transform: [{ rotate: '-18deg' }],
+    left: '-30%',
+    top: '-14%',
+    width: '95%',
+    height: '74%',
+    transform: [{ rotate: '-19deg' }],
   },
 });

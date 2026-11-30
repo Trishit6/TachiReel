@@ -40,7 +40,8 @@ export default function CreateScreen() {
   const [media, setMedia] = useState<ImagePicker.ImagePickerAsset | null>(null);
   const [caption, setCaption] = useState('');
   const [topic, setTopic] = useState<string | null>(null);
-  const [visibility, setVisibility] = useState<Visibility>(profile?.is_minor ? 'private' : 'public');
+  // Private by default: new moments start visible only to their author.
+  const [visibility, setVisibility] = useState<Visibility>('private');
   const effectiveVisibility: Visibility = profile?.is_minor && visibility === 'public' ? 'private' : visibility;
   const [stage, setStage] = useState<Stage>(null);
   const [feedback, setFeedback] = useState<Feedback>(null);
@@ -272,7 +273,7 @@ export default function CreateScreen() {
         <Text style={[type.h3, { color: colors.ink }]}>The details</Text>
         <Text style={[type.small, { color: colors.muted, marginTop: 3, marginBottom: 14 }]}>A good caption makes a moment feel like yours.</Text>
         <ClayInput
-          label="CAPTION"
+          label="Caption"
           value={caption}
           onChangeText={setCaption}
           placeholder="What is this little moment about?"
@@ -349,7 +350,19 @@ export default function CreateScreen() {
           })}
         </View>
         {profile?.is_minor ? <View style={{ marginTop: 10 }}><Notice text="Teen accounts cannot post publicly. Your moments stay within your chosen circle." /></View> : null}
-        <Text style={[type.tiny, { color: colors.muted, marginTop: 16, marginBottom: 8 }]}>TOPIC</Text>
+        <View style={{ marginTop: 10 }}>
+          <Notice
+            tone="info"
+            text={
+              visibility === 'public'
+                ? 'Who will see this: Everyone, including people outside your circle.'
+                : visibility === 'followers'
+                  ? 'Who will see this: only the people in your circle.'
+                  : 'Who will see this: only you. This stays a private moment.'
+            }
+          />
+        </View>
+        <Text style={[type.small, { color: colors.muted, marginTop: 16, marginBottom: 8 }]}>Topic</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
           {TOPICS.map((item) => (
             <Chip key={item} label={item} active={topic === item} onPress={() => setTopic(topic === item ? null : item)} />
@@ -420,7 +433,7 @@ export default function CreateScreen() {
         <Text style={[type.smallMedium, { color: colors.ink }]}>{caption.trim() || 'Your caption will appear here.'}</Text>
         <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
           {topic ? <Chip label={`#${topic.toLowerCase()}`} active /> : null}
-          <Chip label={visibility === 'public' ? 'Everyone' : visibility === 'followers' ? 'Followers' : 'Only me'} icon="eye" />
+          <Chip label={visibility === 'public' ? 'Everyone' : visibility === 'followers' ? 'Your circle' : 'Only me'} icon={visibility === 'public' ? 'globe' : 'lock'} />
         </View>
       </Dialog>
     </ScrollView>

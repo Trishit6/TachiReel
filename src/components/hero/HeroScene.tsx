@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, AppState, Easing, Platform, StyleSheet, Text, View, useWindowDimensions, type ViewInstance } from 'react-native';
-import { brand } from '../../theme/brand';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useTheme } from '../../theme/theme';
 import { FloatingSocialObjects } from './FloatingSocialObjects';
 import { HERO_SCENES } from './heroScenes';
@@ -16,10 +16,10 @@ export function HeroScene() {
   const { width } = useWindowDimensions();
 
   const compact = width < 960;
-  const stageWidth = compact ? Math.max(276, Math.min(width - 64, 380)) : 440;
-  const phoneWidth = compact ? 176 : 214;
-  const phoneHeight = Math.round(phoneWidth * 1.98);
-  const stageHeight = compact ? Math.max(354, phoneHeight + 56) : Math.max(500, phoneHeight + 76);
+  const stageWidth = compact ? Math.max(272, Math.min(width - 56, 360)) : 440;
+  const phoneWidth = compact ? Math.round(Math.max(168, Math.min(196, stageWidth * 0.56))) : 208;
+  const phoneHeight = Math.round(phoneWidth * 1.96);
+  const stageHeight = compact ? phoneHeight + 44 : phoneHeight + 62;
   const motion = !reduceMotion;
 
   const [sceneIndex, setSceneIndex] = useState(0);
@@ -37,6 +37,7 @@ export function HeroScene() {
   const [phoneFloat] = useState(() => new Animated.Value(0));
   const [orbit] = useState(() => new Animated.Value(0));
   const [ambient] = useState(() => new Animated.Value(0));
+  const [sway] = useState(() => new Animated.Value(0));
   const [pointer] = useState(() => new Animated.ValueXY({ x: 0, y: 0 }));
 
   const scene = HERO_SCENES[sceneIndex];
@@ -46,6 +47,7 @@ export function HeroScene() {
     Platform.OS !== 'web' ||
     (typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('transform', 'perspective(1px) rotateY(1deg)'));
   const flat = !motion || !supports3D;
+  const webPointer = Platform.OS === 'web' && motion;
 
   // Entrance animation.
   useEffect(() => {
@@ -68,9 +70,11 @@ export function HeroScene() {
       phoneFloat.stopAnimation();
       orbit.stopAnimation();
       ambient.stopAnimation();
+      sway.stopAnimation();
       phoneFloat.setValue(0);
       orbit.setValue(0);
       ambient.setValue(0);
+      sway.setValue(0);
       return;
     }
 
@@ -82,22 +86,26 @@ export function HeroScene() {
         ]),
       );
 
-    const floatAnim = breathe(phoneFloat, 3400);
-    const ambientAnim = breathe(ambient, 4200);
+    const floatAnim = breathe(phoneFloat, 3800);
+    const ambientAnim = breathe(ambient, 4600);
+    // Slow automatic yaw so touch devices still see the device turn in space.
+    const swayAnim = breathe(sway, 6400);
     const orbitAnim = Animated.loop(
-      Animated.timing(orbit, { toValue: 1, duration: 28000, easing: Easing.linear, useNativeDriver: DRIVER }),
+      Animated.timing(orbit, { toValue: 1, duration: 32000, easing: Easing.linear, useNativeDriver: DRIVER }),
     );
 
     floatAnim.start();
     ambientAnim.start();
+    swayAnim.start();
     orbitAnim.start();
 
     return () => {
       floatAnim.stop();
       ambientAnim.stop();
+      swayAnim.stop();
       orbitAnim.stop();
     };
-  }, [ambient, inView, motion, orbit, phoneFloat]);
+  }, [ambient, inView, motion, orbit, phoneFloat, sway]);
 
   const markInteraction = useCallback(() => {
     interactingRef.current = true;
@@ -175,15 +183,16 @@ export function HeroScene() {
 
   // Pointer parallax (mouse only; touch input keeps the composition still).
   useEffect(() => {
-    if (Platform.OS !== 'web' || !motion) return;
+    if (!webPointer) return;
     const node = stageRef.current as unknown as HTMLElement | null;
     if (!node || typeof node.addEventListener !== 'function') return;
 
     const moveTo = (x: number, y: number) => {
       Animated.spring(pointer, {
         toValue: { x, y },
-        speed: 16,
-        bounciness: 0,
+        stiffness: 90,
+        damping: 18,
+        mass: 0.9,
         useNativeDriver: DRIVER,
       }).start();
     };
@@ -209,18 +218,22 @@ export function HeroScene() {
       node.removeEventListener('pointermove', handleMove);
       node.removeEventListener('pointerleave', handleLeave);
     };
-  }, [markInteraction, motion, pointer]);
+  }, [markInteraction, pointer, webPointer]);
 
   useEffect(() => () => {
     if (idleTimer.current) clearTimeout(idleTimer.current);
   }, []);
 
-  const phoneLift = phoneFloat.interpolate({ inputRange: [0, 1], outputRange: [0, -12] });
+  const phoneLift = phoneFloat.interpolate({ inputRange: [0, 1], outputRange: [0, -10] });
   const orbitDeg = orbit.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
   const reverseOrbitDeg = orbit.interpolate({ inputRange: [0, 1], outputRange: ['360deg', '0deg'] });
-  const glowOpacity = ambient.interpolate({ inputRange: [0, 1], outputRange: [0.3, 0.55] });
-  const ringWidth = Math.round(phoneWidth * 1.6);
-  const ringHeight = Math.round(phoneHeight * 0.62);
+  const glowOpacity = ambient.interpolate({ inputRange: [0, 1], outputRange: [0.26, 0.46] });
+  const contactScaleX = phoneFloat.interpolate({ inputRange: [0, 1], outputRange: [1, 0.92] });
+  const contactOpacity = phoneFloat.interpolate({ inputRange: [0, 1], outputRange: [0.34, 0.2] });
+  const ringWidth = Math.round(phoneWidth * 1.62);
+  const ringHeight = Math.round(phoneHeight * 0.6);
+  const pedestalWidth = Math.round(phoneWidth * 1.92);
+  const pedestalTop = (stageHeight + phoneHeight) / 2 - 52;
 
   return (
     <View style={{ width: stageWidth, alignSelf: 'center', alignItems: 'center' }}>
@@ -236,7 +249,11 @@ export function HeroScene() {
       >
         <View
           ref={stageRef as never}
-          style={[styles.stage, { width: stageWidth, height: stageHeight }]}
+          style={[
+            styles.stage,
+            { width: stageWidth, height: stageHeight },
+            Platform.OS === 'web' ? ({ perspective: 1500 } as never) : null,
+          ]}
           accessibilityElementsHidden={false}
         >
           {/* Soft ambient lighting */}
@@ -246,30 +263,44 @@ export function HeroScene() {
                 pointerEvents="none"
                 style={{
                   position: 'absolute',
-                  left: stageWidth * 0.14,
-                  top: stageHeight * 0.18,
-                  width: stageWidth * 0.72,
-                  height: stageWidth * 0.72,
+                  left: stageWidth * 0.12,
+                  top: stageHeight * 0.14,
+                  width: stageWidth * 0.78,
+                  height: stageWidth * 0.78,
                   borderRadius: 999,
-                  backgroundColor: colors.accentSoft,
+                  overflow: 'hidden',
                   opacity: glowOpacity,
                 }}
-              />
+              >
+                <LinearGradient
+                  colors={[colors.accentSoft, 'rgba(0,0,0,0)']}
+                  start={{ x: 0.25, y: 0.2 }}
+                  end={{ x: 0.9, y: 0.95 }}
+                  style={StyleSheet.absoluteFill}
+                />
+              </Animated.View>
               <Animated.View
                 pointerEvents="none"
                 style={{
                   position: 'absolute',
-                  right: stageWidth * 0.06,
-                  bottom: stageHeight * 0.14,
-                  width: stageWidth * 0.3,
-                  height: stageWidth * 0.3,
+                  right: stageWidth * 0.02,
+                  bottom: stageHeight * 0.12,
+                  width: stageWidth * 0.36,
+                  height: stageWidth * 0.36,
                   borderRadius: 999,
-                  backgroundColor: colors.dangerSoft,
-                  opacity: ambient.interpolate({ inputRange: [0, 1], outputRange: [0.28, 0.5] }),
+                  overflow: 'hidden',
+                  opacity: ambient.interpolate({ inputRange: [0, 1], outputRange: [0.24, 0.4] }),
                 }}
-              />
+              >
+                <LinearGradient
+                  colors={[colors.secondaryAccentSoft, 'rgba(0,0,0,0)']}
+                  start={{ x: 0.2, y: 0.2 }}
+                  end={{ x: 1, y: 1 }}
+                  style={StyleSheet.absoluteFill}
+                />
+              </Animated.View>
 
-              {/* Orbiting rings */}
+              {/* Orbital paths */}
               <Animated.View
                 pointerEvents="none"
                 style={{
@@ -281,30 +312,123 @@ export function HeroScene() {
                   borderRadius: 999,
                   borderWidth: 1,
                   borderColor: colors.line,
-                  borderTopColor: brand.reelRed,
+                  borderTopColor: colors.secondaryAccent,
                   borderLeftColor: 'transparent',
-                  opacity: 0.7,
-                  transform: [{ rotateX: '72deg' }, { rotateZ: orbitDeg }],
+                  opacity: 0.65,
+                  transform: [{ perspective: 900 }, { rotateX: '70deg' }, { rotateZ: orbitDeg }],
                 }}
-              />
+              >
+                <View
+                  style={{
+                    position: 'absolute',
+                    top: -3,
+                    left: '50%',
+                    width: 6,
+                    height: 6,
+                    marginLeft: -3,
+                    borderRadius: 999,
+                    backgroundColor: colors.secondaryAccent,
+                    opacity: 0.8,
+                  }}
+                />
+              </Animated.View>
               <Animated.View
                 pointerEvents="none"
                 style={{
                   position: 'absolute',
                   left: (stageWidth - ringWidth * 1.22) / 2,
-                  top: (stageHeight - ringHeight * 1.28) / 2,
+                  top: (stageHeight - ringHeight * 1.24) / 2,
                   width: ringWidth * 1.22,
-                  height: ringHeight * 1.28,
+                  height: ringHeight * 1.24,
                   borderRadius: 999,
                   borderWidth: 1,
                   borderColor: colors.line,
                   borderBottomColor: colors.accent,
                   borderRightColor: 'transparent',
-                  opacity: 0.45,
-                  transform: [{ rotateX: '68deg' }, { rotateZ: reverseOrbitDeg }],
+                  opacity: 0.4,
+                  transform: [{ perspective: 900 }, { rotateX: '66deg' }, { rotateZ: reverseOrbitDeg }],
+                }}
+              >
+                <View
+                  style={{
+                    position: 'absolute',
+                    bottom: -2,
+                    left: '50%',
+                    width: 4,
+                    height: 4,
+                    marginLeft: -2,
+                    borderRadius: 999,
+                    backgroundColor: colors.accent,
+                    opacity: 0.75,
+                  }}
+                />
+              </Animated.View>
+            </>
+          ) : null}
+
+          {/* Layered pedestal */}
+          {!flat ? (
+            <View
+              pointerEvents="none"
+              style={{ position: 'absolute', left: (stageWidth - pedestalWidth) / 2, top: pedestalTop, width: pedestalWidth, height: 92, alignItems: 'center', justifyContent: 'flex-end' }}
+            >
+              <Animated.View
+                style={{
+                  position: 'absolute',
+                  bottom: 0,
+                  width: pedestalWidth * 0.94,
+                  height: 24,
+                  borderRadius: 999,
+                  backgroundColor: '#0C0D0B',
+                  opacity: contactOpacity,
+                  transform: [{ scaleX: contactScaleX }],
                 }}
               />
-            </>
+              <View
+                style={{
+                  width: pedestalWidth * 0.9,
+                  height: 52,
+                  borderRadius: 999,
+                  backgroundColor: colors.surfaceDeep,
+                  borderWidth: 1,
+                  borderColor: colors.line,
+                  marginBottom: 6,
+                  overflow: 'hidden',
+                }}
+              >
+                <LinearGradient
+                  colors={['rgba(242,237,226,0.10)', 'rgba(0,0,0,0.16)']}
+                  start={{ x: 0.2, y: 0 }}
+                  end={{ x: 0.8, y: 1 }}
+                  style={StyleSheet.absoluteFill}
+                />
+              </View>
+              <View
+                style={{
+                  position: 'absolute',
+                  bottom: 20,
+                  width: pedestalWidth * 0.72,
+                  height: 36,
+                  borderRadius: 999,
+                  backgroundColor: colors.accentSoft,
+                  borderWidth: 1,
+                  borderColor: colors.line,
+                  opacity: 0.9,
+                }}
+              />
+              <View
+                style={{
+                  position: 'absolute',
+                  bottom: 28,
+                  width: pedestalWidth * 0.46,
+                  height: 18,
+                  borderRadius: 999,
+                  borderWidth: 1,
+                  borderColor: 'rgba(242,237,226,0.28)',
+                  backgroundColor: 'rgba(242,237,226,0.06)',
+                }}
+              />
+            </View>
           ) : null}
 
           {/* Floating 3D phone */}
@@ -318,7 +442,7 @@ export function HeroScene() {
                 {
                   translateX: pointer.x.interpolate({
                     inputRange: [-1, 1],
-                    outputRange: motion ? [4, -4] : [0, 0],
+                    outputRange: motion ? [5, -5] : [0, 0],
                   }),
                 },
               ],
@@ -328,7 +452,8 @@ export function HeroScene() {
               width={phoneWidth}
               scene={scene.id}
               ambient={motion ? ambient : undefined}
-              pointer={motion ? pointer : undefined}
+              pointer={webPointer ? pointer : undefined}
+              idle={motion ? sway : undefined}
               contentFade={motion ? contentFade : undefined}
               flat={flat}
             />
@@ -341,7 +466,7 @@ export function HeroScene() {
                 floats={scene.floats}
                 stageWidth={stageWidth}
                 stageHeight={stageHeight}
-                pointer={pointer}
+                pointer={webPointer ? pointer : undefined}
                 ambient={ambient}
                 compact={compact}
               />
@@ -351,9 +476,9 @@ export function HeroScene() {
 
         {/* Scene caption */}
         <Animated.View style={{ alignItems: 'center', marginTop: compact ? 4 : 8, opacity: contentFade }}>
-          <Text style={[type.tiny, { color: colors.accent, letterSpacing: 1.1, textTransform: 'uppercase' }]}>{scene.kicker}</Text>
-          <Text style={[type.h3, { color: colors.ink, marginTop: 5, textAlign: 'center' }]}>{scene.title}</Text>
-          <Text style={[type.small, { color: colors.muted, marginTop: 3, textAlign: 'center', maxWidth: 330 }]}>{scene.description}</Text>
+          <Text style={[type.tiny, { color: colors.accent, letterSpacing: 1.1, textTransform: 'uppercase'}]}>{scene.kicker}</Text>
+          <Text style={[type.h3, { color: colors.ink, marginTop: 4, textAlign: 'center'}]}>{scene.title}</Text>
+          <Text style={[type.small, { color: colors.muted, marginTop: 3, textAlign: 'center', maxWidth: 330}]}>{scene.description}</Text>
         </Animated.View>
       </Animated.View>
 

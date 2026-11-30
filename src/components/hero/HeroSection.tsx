@@ -13,6 +13,12 @@ type HeroSectionProps = {
 /**
  * Landing-page hero: existing brand copy and CTAs on the left, the
  * interactive 3D hero on the right (or underneath on narrow screens).
+ *
+ * Layout note: the right-hand scene is much taller than the copy column, so
+ * the columns are top-aligned (not centred) and the copy carries a small
+ * optical offset. Centring the short column against the scene used to push
+ * the welcome badge ~150px down the page, which read as dead space under the
+ * navbar.
  */
 export function HeroSection({ wide }: HeroSectionProps) {
   const { colors, type, radii } = useTheme();
@@ -21,13 +27,13 @@ export function HeroSection({ wide }: HeroSectionProps) {
     <View
       style={{
         flexDirection: wide ? 'row' : 'column',
-        alignItems: 'center',
-        gap: wide ? 48 : 20,
-        paddingTop: wide ? 44 : 24,
-        paddingBottom: wide ? 64 : 48,
+        alignItems: wide ? 'flex-start' : 'stretch',
+        gap: wide ? 48 : 26,
+        paddingTop: wide ? 12 : 14,
+        paddingBottom: wide ? 56 : 40,
       }}
     >
-      <View style={{ flex: 1, maxWidth: 580 }}>
+      <View style={{ flex: 1, maxWidth: 580, paddingTop: wide ? 30 : 0 }}>
         <View
           style={{
             alignSelf: 'flex-start',
@@ -38,22 +44,31 @@ export function HeroSection({ wide }: HeroSectionProps) {
             borderRadius: radii.pill,
             paddingHorizontal: 12,
             paddingVertical: 7,
-            marginBottom: 18,
+            marginBottom: 16,
           }}
         >
           <Feather name="star" size={12} color={colors.accent} />
-          <Text style={[type.tiny, { color: colors.accent, fontSize: 9 }]}>Your little corner of the internet</Text>
+          <Text style={[type.tiny, { color: colors.accent, fontSize: 9}]}>Your little corner of the internet</Text>
         </View>
-        <SemanticHeading style={[wide ? type.display : type.displaySm, { color: colors.ink }]}>Welcome to TachiReel</SemanticHeading>
-        <Text style={[type.h2, { color: colors.accent, marginTop: 10 }]}>Capture. Share. Explore.</Text>
-        <Text style={[type.body, { color: colors.muted, fontSize: 16, marginTop: 16, maxWidth: 480 }]}>
+        <SemanticHeading
+          style={[wide ? type.display : type.displaySm, { color: colors.ink}]}
+        >
+          Welcome to TachiReel
+        </SemanticHeading>
+        <Text style={[type.h2, { color: colors.accent, marginTop: 9}]}>Capture. Share. Explore.</Text>
+        <Text
+          style={[
+            type.body,
+            { color: colors.muted, fontSize: 16, marginTop: 14, maxWidth: 480 },
+          ]}
+        >
           A gentle social space for the photos, people, and small moments that make your world feel like yours.
         </Text>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 24, flexWrap: 'wrap' }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 22, flexWrap: 'wrap' }}>
           <ClayButton label="Create your corner" size="lg" iconRight="arrow-right" onPress={() => router.push('/auth')} />
           <ClayButton label="I already have an account" size="lg" variant="secondary" onPress={() => router.push('/auth')} />
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 18, marginTop: 28, flexWrap: 'wrap' }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 18, marginTop: 26, flexWrap: 'wrap' }}>
           {[
             { icon: 'lock' as const, label: 'Private by default' },
             { icon: 'smile' as const, label: 'No pressure' },
@@ -61,13 +76,20 @@ export function HeroSection({ wide }: HeroSectionProps) {
           ].map((item) => (
             <View key={item.label} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Feather name={item.icon} size={13} color={colors.success} />
-              <Text style={[type.small, { color: colors.muted }]}>{item.label}</Text>
+              <Text style={[type.small, { color: colors.muted}]}>{item.label}</Text>
             </View>
           ))}
         </View>
       </View>
 
-      <View style={{ width: wide ? 440 : '100%', maxWidth: 440, alignItems: 'center' }}>
+      <View
+        style={{
+          width: wide ? 440 : '100%',
+          maxWidth: 440,
+          alignItems: 'center',
+          alignSelf: wide ? 'flex-start' : 'center',
+        }}
+      >
         <HeroScene />
       </View>
     </View>

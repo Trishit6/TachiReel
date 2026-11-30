@@ -177,7 +177,7 @@ export default function GuardianConsentScreen() {
                 </View>
                 <ClayCard style={{ padding: 20 }} elevated="soft">
                   <ClayInput
-                    label="CONSENT CODE"
+                    label="Consent code"
                     value={tokenInput}
                     onChangeText={setTokenInput}
                     placeholder="Paste the code from the link"
@@ -268,7 +268,7 @@ export default function GuardianConsentScreen() {
 
                 <ClayCard style={{ padding: 20 }} elevated="soft">
                   <ClayInput
-                    label="YOUR FULL NAME"
+                    label="Your full name"
                     value={guardianName}
                     onChangeText={setGuardianName}
                     placeholder="Parent or guardian name"

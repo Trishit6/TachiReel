@@ -1,6 +1,7 @@
 import { privatePageMetadata } from '../../lib/seo';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Animated,
   Easing,
   PanResponder,
@@ -12,7 +13,9 @@ import {
 } from 'react-native';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { router, useLocalSearchParams } from 'expo-router';
+import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
+import { LinearGradient } from 'expo-linear-gradient';
 import Feather from '@expo/vector-icons/Feather';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -634,12 +637,23 @@ export default function ReelyxScreen() {
               />
             ) : null}
           </Animated.View>
-          <View style={{ position: 'absolute', right: 14, bottom: 110, gap: 16, alignItems: 'center' }}>{actions}</View>
+          <View
+            style={{
+              position: 'absolute',
+              right: Math.max(12, insets.right + 8),
+              bottom: insets.bottom + 160,
+              gap: 16,
+              alignItems: 'center',
+            }}
+          >
+            {actions}
+          </View>
           {loadingMore ? (
             <View style={{ position: 'absolute', top: insets.top + 62, alignSelf: 'center', backgroundColor: colors.mediaOverlay, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 7 }}>
               <Text style={[type.small, { color: colors.white, fontSize: 10 }]}>Loading more Reelyx…</Text>
             </View>
           ) : null}
+          <ReelyxMobileNav />
         </View>
       )}
 
@@ -663,6 +677,86 @@ export default function ReelyxScreen() {
           setVideos((items) => items.map((item) => item.id === videoId ? { ...item, comment_count: item.comment_count + 1 } : item));
         }}
       />
+    </View>
+  );
+}
+
+const REELYX_TABS = [
+  { key: 'home', label: 'Home', icon: 'home', href: '/(tabs)/home' },
+  { key: 'discover', label: 'Discover', icon: 'compass', href: '/(tabs)/discover' },
+  { key: 'create', label: 'Create', icon: 'plus', href: '/(tabs)/create' },
+  { key: 'reelyx', label: 'Reelyx', icon: 'film', href: '/(tabs)/reelyx' },
+  { key: 'profile', label: 'Profile', icon: 'user', href: '/(tabs)/profile' },
+] as const;
+
+/**
+ * Immersive mobile navigation for Reelyx. AppShell hides its own chrome on
+ * this route, so the feed owns a translucent bar that stays inside the
+ * device safe area and leaves the video full-bleed behind it.
+ */
+function ReelyxMobileNav() {
+  const insets = useSafeAreaInsets();
+  return (
+    <View
+      accessibilityRole="tablist"
+      style={{
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        bottom: 0,
+        zIndex: 20,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-around',
+        paddingTop: 7,
+        paddingBottom: Math.max(insets.bottom, 8),
+        paddingLeft: Math.max(insets.left, 0),
+        paddingRight: Math.max(insets.right, 0),
+        backgroundColor: 'rgba(14,12,10,0.72)',
+        borderTopWidth: 1,
+        borderTopColor: 'rgba(255,255,255,0.12)',
+      }}
+    >
+      {REELYX_TABS.map((item) => {
+        const active = item.key === 'reelyx';
+        const isCreate = item.key === 'create';
+        return (
+          <Pressable
+            key={item.key}
+            onPress={() => router.push(item.href)}
+            accessibilityRole="tab"
+            accessibilityLabel={item.label}
+            accessibilityState={{ selected: active }}
+            style={{ alignItems: 'center', justifyContent: 'center', width: 58, minHeight: 48, gap: 4 }}
+          >
+            {isCreate ? (
+              <View
+                style={{
+                  width: 42,
+                  height: 42,
+                  borderRadius: 14,
+                  backgroundColor: '#C8341D',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderWidth: 1,
+                  borderColor: 'rgba(242,237,226,0.35)',
+                  marginTop: -6,
+                }}
+              >
+                <Feather name="plus" size={21} color="#F5F1E9" />
+              </View>
+            ) : (
+              <>
+                <Feather name={item.icon} size={20} color={active ? '#F5F1E9' : 'rgba(245,241,233,0.55)'} />
+                <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 9, color: active ? '#F5F1E9' : 'rgba(245,241,233,0.55)' }}>
+                  {item.label}
+                </Text>
+                <View style={{ width: 14, height: 2, borderRadius: 2, backgroundColor: active ? '#C8341D' : 'transparent' }} />
+              </>
+            )}
+          </Pressable>
+        );
+      })}
     </View>
   );
 }
@@ -692,6 +786,7 @@ function ReelStage({
     instance.loop = true;
     instance.muted = muted;
   });
+  const { status } = useEvent(player, 'statusChange', { status: player.status });
 
   useEffect(() => {
     if (paused) player.pause();
@@ -749,12 +844,64 @@ function ReelStage({
         <View style={{ position: 'absolute', inset: 0, backgroundColor: colors.surfaceDeep }} />
       ) : null}
       <VideoView player={player} style={{ flex: 1 }} contentFit="cover" nativeControls={false} surfaceType="textureView" />
+      <LinearGradient
+        pointerEvents="none"
+        colors={['rgba(10,9,7,0)', 'rgba(10,9,7,0.28)', 'rgba(10,9,7,0.62)']}
+        locations={[0, 0.55, 1]}
+        style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: '46%' }}
+      />
       <Pressable
         style={{ position: 'absolute', inset: 0 }}
         onPress={handleTap as never}
         accessibilityLabel={paused ? 'Play Reelyx' : 'Pause Reelyx'}
       />
       <View pointerEvents="none" style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(12,10,15,0.10)' }} />
+      {status === 'loading' || status === 'idle' ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            top: '44%',
+            alignSelf: 'center',
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 7,
+            backgroundColor: 'rgba(16,14,12,0.6)',
+            borderWidth: 1,
+            borderColor: 'rgba(255,255,255,0.16)',
+            borderRadius: 999,
+            paddingHorizontal: 12,
+            paddingVertical: 7,
+          }}
+        >
+          <ActivityIndicator size="small" color="#F5F1E9" />
+          <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, color: '#F5F1E9' }}>Loading clip…</Text>
+        </View>
+      ) : null}
+      {status === 'error' ? (
+        <Pressable
+          onPress={() => void player.replaceAsync(reel.video).catch(() => undefined)}
+          accessibilityRole="button"
+          accessibilityLabel="Retry loading this Reelyx"
+          style={{
+            position: 'absolute',
+            top: '44%',
+            alignSelf: 'center',
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 7,
+            backgroundColor: 'rgba(16,14,12,0.72)',
+            borderWidth: 1,
+            borderColor: 'rgba(255,255,255,0.2)',
+            borderRadius: 999,
+            paddingHorizontal: 13,
+            paddingVertical: 8,
+          }}
+        >
+          <Feather name="refresh-cw" size={12} color="#F5F1E9" />
+          <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, color: '#F5F1E9' }}>Couldn’t play this clip · retry</Text>
+        </Pressable>
+      ) : null}
       {paused ? (
         <View pointerEvents="none" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center' }}>
           <View style={{ width: 62, height: 62, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.92)', alignItems: 'center', justifyContent: 'center' }}>
@@ -801,7 +948,7 @@ function ReelOverlay({
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   return (
-    <View style={{ position: 'absolute', left: 16, right: compact ? 78 : 16, bottom: compact ? insets.bottom + 24 : 20, gap: 8 }}>
+    <View style={{ position: 'absolute', left: 16, right: compact ? 78 : 16, bottom: compact ? insets.bottom + 76 : 20, gap: 8 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
         <Avatar uri={reel.author.avatar_url} name={reel.author.display_name} size={38} ring />
         <View style={{ flex: 1, minWidth: 0 }}>

@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
   useWindowDimensions,
+  type AccessibilityState,
   type StyleProp,
   type TextInputProps,
   type TextStyle,
@@ -116,6 +117,7 @@ export function PressableScale({
   onFocus,
   onBlur,
   focusRingMode = 'default',
+  accessibilityState,
 }: {
   children: ReactNode;
   onPress?: () => void;
@@ -124,6 +126,7 @@ export function PressableScale({
   style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
   accessibilityRole?: 'button' | 'link' | 'tab';
+  accessibilityState?: AccessibilityState;
   hitSlop?: number;
   onHoverIn?: () => void;
   onHoverOut?: () => void;
@@ -176,6 +179,7 @@ export function PressableScale({
     <Pressable
       accessibilityLabel={accessibilityLabel}
       accessibilityRole={accessibilityRole}
+      accessibilityState={accessibilityState}
       disabled={disabled}
       onPress={onPress}
       onLongPress={onLongPress}
@@ -243,8 +247,9 @@ export function ClayButton({
 }) {
   const { colors, radii, type, shadows } = useTheme();
   const [hovered, setHovered] = useState(false);
-  const heights: Record<ButtonSize, number> = { sm: 38, md: 48, lg: 54 };
-  const pads: Record<ButtonSize, number> = { sm: 14, md: 18, lg: 22 };
+  // 44px minimum touch target, even for the compact button.
+  const heights: Record<ButtonSize, number> = { sm: 44, md: 48, lg: 54 };
+  const pads: Record<ButtonSize, number> = { sm: 15, md: 18, lg: 22 };
   const palette: Record<ButtonVariant, { bg: string; hover: string; fg: string; border: string }> = {
     primary: { bg: colors.accent, hover: colors.accentHover, fg: colors.accentContrast, border: colors.accentHover },
     secondary: { bg: colors.surface, hover: colors.backgroundAlt, fg: colors.ink, border: colors.lineStrong },
@@ -263,6 +268,7 @@ export function ClayButton({
       onPress={onPress}
       disabled={inactive}
       accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={{ disabled: inactive, busy: loading }}
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
       style={[full ? { alignSelf: 'stretch' } : { alignSelf: 'flex-start' }, style]}
@@ -397,7 +403,11 @@ export function ClayInput({
 
   return (
     <View style={[{ gap: 6 }, style]}>
-      {label ? <Text style={[type.tiny, { color: colors.muted }]}>{label}</Text> : null}
+      {label ? (
+        <Text style={[type.smallMedium, { color: colors.inkSoft }]} nativeID={rest.nativeID ? `${rest.nativeID}-label` : undefined}>
+          {label}
+        </Text>
+      ) : null}
       <View
         style={{
           minHeight: multiline ? 112 : 48,
@@ -411,11 +421,15 @@ export function ClayInput({
           paddingHorizontal: 14,
           paddingVertical: multiline ? 10 : 0,
           gap: 10,
+          ...(Platform.OS === 'web' && focused && !error
+            ? { outlineStyle: 'solid' as const, outlineWidth: 2, outlineColor: colors.focus, outlineOffset: 2 }
+            : {}),
         }}
       >
         {icon ? <Feather name={icon} size={17} color={focused ? colors.focus : colors.muted} style={{ marginTop: multiline ? 4 : 0 }} /> : null}
         <TextInput
           {...rest}
+          accessibilityLabel={rest.accessibilityLabel ?? label}
           multiline={multiline}
           secureTextEntry={secureTextEntry}
           placeholderTextColor={colors.mutedLight}
@@ -445,7 +459,12 @@ export function ClayInput({
         />
         {rightAccessory}
       </View>
-      {error ? <Text style={[type.small, { color: colors.danger }]}>{error}</Text> : null}
+      {error ? (
+        <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 5 }}>
+          <Feather name="alert-circle" size={13} color={colors.danger} style={{ marginTop: 3 }} />
+          <Text style={[type.small, { color: colors.danger, flex: 1 }]}>{error}</Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -567,7 +586,7 @@ export function Chip({
     <PressableScale onPress={onPress} accessibilityLabel={label}>
       <View
         style={{
-          height: 36,
+          height: 40,
           paddingHorizontal: 14,
           borderRadius: radii.pill,
           backgroundColor: active ? colors.accent : colors.surface,
@@ -655,20 +674,30 @@ export function EmptyState({
 }) {
   const { colors, type } = useTheme();
   return (
-    <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 32, paddingHorizontal: 20, gap: 10 }}>
-      <View
-        style={{
-          width: 66,
-          height: 66,
-          borderRadius: 24,
-          backgroundColor: colors[`${tone}Soft` as 'sageSoft'],
-          alignItems: 'center',
-          justifyContent: 'center',
-          borderWidth: 1,
-          borderColor: colors.highlight,
-        }}
-      >
-        <Feather name={icon} size={26} color={colors[tone === 'sage' ? 'sage' : tone === 'mint' ? 'success' : tone === 'peach' ? 'danger' : 'inkSoft']} />
+    <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 36, paddingHorizontal: 20, gap: 10 }}>
+      <View style={{ width: 104, height: 96, alignItems: 'center', justifyContent: 'center', marginBottom: 2 }}>
+        <View
+          pointerEvents="none"
+          style={{ position: 'absolute', width: 88, height: 88, borderRadius: 44, backgroundColor: colors[`${tone}Soft` as 'sageSoft'], opacity: 0.7, top: 0, left: 2 }}
+        />
+        <View
+          pointerEvents="none"
+          style={{ position: 'absolute', width: 28, height: 28, borderRadius: 14, backgroundColor: colors.butterSoft, bottom: 0, right: 2 }}
+        />
+        <View
+          style={{
+            width: 66,
+            height: 66,
+            borderRadius: 24,
+            backgroundColor: colors.surface,
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderWidth: 1,
+            borderColor: colors.highlight,
+          }}
+        >
+          <Feather name={icon} size={26} color={colors[tone === 'sage' ? 'sage' : tone === 'mint' ? 'success' : tone === 'peach' ? 'danger' : 'inkSoft']} />
+        </View>
       </View>
       <Text style={[type.h3, { color: colors.ink, textAlign: 'center' }]}>{title}</Text>
       {description ? <Text style={[type.small, { color: colors.muted, textAlign: 'center', maxWidth: 380 }]}>{description}</Text> : null}
@@ -677,12 +706,36 @@ export function EmptyState({
   );
 }
 
+/**
+ * Content placeholder. Loaded surfaces use skeleton rows rather than a spinner
+ * so the page keeps its shape and nothing jumps when data arrives.
+ */
 export function LoadingState({ label = 'Loading' }: { label?: string }) {
-  const { colors, type } = useTheme();
+  const { type, colors } = useTheme();
   return (
-    <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 36, gap: 12 }}>
-      <ActivityIndicator color={colors.accent} />
+    <View accessibilityLabel={label} accessibilityLiveRegion="polite" style={{ gap: 18, paddingVertical: 10 }}>
       <Text style={[type.small, { color: colors.muted }]}>{label}</Text>
+      {[0, 1, 2].map((item) => (
+        <View
+          key={item}
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 12,
+            padding: 16,
+            borderRadius: 20,
+            backgroundColor: colors.surface,
+            borderWidth: 1,
+            borderColor: colors.highlight,
+          }}
+        >
+          <Skeleton width={44} height={44} radius={22} />
+          <View style={{ flex: 1, gap: 8 }}>
+            <Skeleton width="55%" height={12} radius={6} />
+            <Skeleton width="80%" height={10} radius={5} />
+          </View>
+        </View>
+      ))}
     </View>
   );
 }
@@ -725,17 +778,22 @@ export function Skeleton({ width = '100%', height = 16, radius = 10, style }: { 
   );
 }
 
-export function Notice({ text, tone = 'info' }: { text: string; tone?: 'info' | 'success' | 'error' }) {
+export function Notice({ text, tone = 'info', action }: { text: string; tone?: 'info' | 'success' | 'warning' | 'error'; action?: ReactNode }) {
   const { colors, radii, type } = useTheme();
   const map = {
     info: { bg: colors.accentSoft, fg: colors.accent, icon: 'info' as IconName },
     success: { bg: colors.successSoft, fg: colors.success, icon: 'check-circle' as IconName },
+    warning: { bg: colors.warningSoft, fg: colors.warning, icon: 'alert-triangle' as IconName },
     error: { bg: colors.dangerSoft, fg: colors.danger, icon: 'alert-circle' as IconName },
   };
   return (
-    <View style={{ backgroundColor: map[tone].bg, borderRadius: radii.input, paddingHorizontal: 13, paddingVertical: 11, flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
+    <View
+      accessibilityLiveRegion={tone === 'error' ? 'assertive' : 'polite'}
+      style={{ backgroundColor: map[tone].bg, borderRadius: radii.input, paddingHorizontal: 13, paddingVertical: 11, flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}
+    >
       <Feather name={map[tone].icon} size={14} color={map[tone].fg} style={{ marginTop: 2 }} />
       <Text style={[type.small, { color: map[tone].fg, flex: 1 }]}>{text}</Text>
+      {action}
     </View>
   );
 }
@@ -939,6 +997,7 @@ export function useHover(): { hovered: boolean; hoverProps: { onHoverIn: () => v
  * ========================================================================== */
 
 export function PasswordInput({ label, error, ...rest }: TextInputProps & { label?: string; error?: string | null }) {
+  const { colors } = useTheme();
   const [visible, setVisible] = useState(false);
   return (
     <ClayInput
@@ -952,9 +1011,10 @@ export function PasswordInput({ label, error, ...rest }: TextInputProps & { labe
           onPress={() => setVisible((current) => !current)}
           accessibilityLabel={visible ? 'Hide password' : 'Show password'}
           accessibilityRole="button"
-          hitSlop={8}
+          hitSlop={10}
+          style={{ width: 34, height: 44, alignItems: 'center', justifyContent: 'center' }}
         >
-          <Feather name={visible ? 'eye-off' : 'eye'} size={17} color="#77766E" />
+          <Feather name={visible ? 'eye-off' : 'eye'} size={18} color={colors.muted} />
         </Pressable>
       }
     />
@@ -1267,7 +1327,12 @@ export function Tabs({
 }) {
   const { colors, radii, type } = useTheme();
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={{ gap: 6 }}
+      accessibilityRole="tablist"
+    >
       {items.map((item) => {
         const selected = item.key === active;
         return (
@@ -1281,12 +1346,13 @@ export function Tabs({
               flexDirection: 'row',
               alignItems: 'center',
               gap: 6,
-              paddingHorizontal: 13,
-              height: 36,
+              paddingHorizontal: 14,
+              height: 44,
               borderRadius: radii.pill,
               backgroundColor: selected ? colors.accent : hovered || pressed ? colors.backgroundAlt : colors.surface,
               borderWidth: 1,
               borderColor: selected ? colors.accent : colors.line,
+              ...(Platform.OS === 'web' ? { cursor: 'pointer' as const } : {}),
             })}
           >
             {item.icon ? <Feather name={item.icon} size={14} color={selected ? colors.accentContrast : colors.muted} /> : null}

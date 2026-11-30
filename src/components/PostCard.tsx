@@ -133,7 +133,12 @@ export function PostCard({
       <Pressable
         onPress={post.media_type === 'video' ? onPlay : undefined}
         disabled={post.media_type !== 'video' || !onPlay}
-        accessibilityLabel={post.media_type === 'video' ? 'Play video in Reels' : 'Post media'}
+        accessibilityRole={post.media_type === 'video' ? 'button' : 'image'}
+        accessibilityLabel={
+          post.media_type === 'video'
+            ? `Video from ${authorName}. Play in Reelyx.`
+            : `Photo from ${authorName}${post.caption ? `: ${post.caption}` : ''}`
+        }
         style={{ backgroundColor: colors.surfaceDeep, width: '100%', height: mediaHeight, maxHeight: mediaHeight }}
       >
         {post.media_type === 'video' ? (
@@ -161,10 +166,31 @@ export function PostCard({
           </View>
         ) : null}
 
+        {/* Privacy cue: viewers always know who the moment was shared with. */}
+        <View
+          style={{
+            position: 'absolute',
+            top: 10,
+            right: 10,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 5,
+            backgroundColor: colors.mediaOverlay,
+            borderRadius: radii.pill,
+            paddingHorizontal: 9,
+            paddingVertical: 5,
+            borderWidth: 1,
+            borderColor: 'rgba(255,255,255,0.18)',
+          }}
+        >
+          <Feather name="lock" size={9} color={colors.white} />
+          <Text style={[type.tiny, { color: colors.white, fontSize: 9}]}>Your circle</Text>
+        </View>
+
         {post.topic ? (
           <View style={{ position: 'absolute', left: 12, bottom: 12, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: colors.mediaOverlay, borderRadius: radii.pill, paddingHorizontal: 10, paddingVertical: 5 }}>
             <Feather name="hash" size={10} color={colors.white} />
-            <Text style={[type.tiny, { color: colors.white, fontSize: 8 }]}>{post.topic}</Text>
+            <Text style={[type.tiny, { color: colors.white, fontSize: 9}]}>{post.topic}</Text>
           </View>
         ) : null}
       </Pressable>
@@ -240,14 +266,15 @@ function Action({
     <Pressable
       onPress={onPress}
       accessibilityLabel={accessibilityLabel}
-      style={({ pressed }) => ({
+      style={({ pressed, hovered }) => ({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 6,
-        paddingVertical: 7,
-        paddingHorizontal: Platform.OS === 'web' ? 9 : 6,
+        minHeight: 44,
+        paddingVertical: 9,
+        paddingHorizontal: Platform.OS === 'web' ? 10 : 8,
         borderRadius: 12,
-        backgroundColor: pressed ? colors.backgroundAlt : 'transparent',
+        backgroundColor: pressed || hovered ? colors.backgroundAlt : 'transparent',
       })}
     >
       <Feather name={icon} size={20} color={active && activeColor ? activeColor : colors.inkSoft} />

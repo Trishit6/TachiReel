@@ -518,7 +518,7 @@ function TopNav({ compact }: { compact: boolean }) {
         <View>
           <IconButton icon="bell" label="Notifications" variant="ghost" size={38} onPress={() => router.push('/(tabs)/notifications')} />
           {profile?.account_status === 'active' ? (
-            <View style={{ position: 'absolute', top: 8, right: 9, width: 6, height: 6, borderRadius: 3, backgroundColor: colors.peach, borderWidth: 1, borderColor: colors.surface }} />
+            <View style={{ position: 'absolute', top: 9, right: 10, width: 5, height: 5, borderRadius: 3, backgroundColor: colors.accent, borderWidth: 1, borderColor: colors.nav }} />
           ) : null}
         </View>
         <Dropdown

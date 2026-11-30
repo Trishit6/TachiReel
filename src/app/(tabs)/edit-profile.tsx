@@ -192,9 +192,9 @@ export default function EditProfileScreen() {
             <Text style={[type.h3, { color: colors.ink }]}>The basics</Text>
             <Text style={[type.small, { color: colors.muted, marginTop: 3, marginBottom: 16 }]}>How people see you around TachiReel</Text>
             <View style={{ gap: 13 }}>
-              <ClayInput label="DISPLAY NAME" value={displayName} onChangeText={setDisplayName} placeholder="Your name" maxLength={60} autoComplete="name" />
+              <ClayInput label="Display name" value={displayName} onChangeText={setDisplayName} placeholder="Your name" maxLength={60} autoComplete="name" />
               <ClayInput
-                label="USERNAME"
+                label="Username"
                 value={username}
                 onChangeText={(value) => setUsername(value.toLowerCase().replace(/\s/g, ''))}
                 placeholder="your.handle"
@@ -204,7 +204,7 @@ export default function EditProfileScreen() {
                 maxLength={30}
               />
               <ClayInput
-                label="BIO"
+                label="Bio"
                 value={bio}
                 onChangeText={setBio}
                 placeholder="A little about you"

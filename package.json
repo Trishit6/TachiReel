@@ -41,10 +41,10 @@
     "typescript": "~6.0.3"
   },
   "scripts": {
-    "start": "expo start",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
-    "web": "expo start --web",
+    "start": "node scripts/free-dev-port.mjs && expo start",
+    "android": "node scripts/free-dev-port.mjs && expo start --android",
+    "ios": "node scripts/free-dev-port.mjs && expo start --ios",
+    "web": "node scripts/free-dev-port.mjs && expo start --web",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
     "seed:super-admin": "node scripts/seed-super-admin.mjs",

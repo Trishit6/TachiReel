@@ -124,7 +124,7 @@ export default function NewSupportTicketScreen() {
           disabled={saving}
         />
         <ClayInput
-          label="SUBJECT"
+          label="Subject"
           value={subject}
           onChangeText={setSubject}
           placeholder="A short summary of the problem"

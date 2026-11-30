@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { Animated, Easing, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Feather from '@expo/vector-icons/Feather';
 import { brand } from '../../theme/brand';
@@ -27,7 +27,15 @@ const TONE_ICONS: Record<HeroFloatKind, 'heart' | 'message-circle' | 'user-plus'
   play: 'play',
 };
 
+const LIFT_PATHS: number[][] = [
+  [0, -9, 0],
+  [0, 6, 0],
+  [0, -4, 5, 0],
+];
+
 export function FloatingSocialObjects({ floats, stageWidth, stageHeight, pointer, ambient, compact }: FloatingSocialObjectsProps) {
+  // On narrow screens keep the two anchored callouts so the phone stays the
+  // subject and nothing collides with the heading above.
   const visible = compact ? floats.slice(0, 2) : floats;
 
   return (
@@ -66,25 +74,41 @@ function FloatChip({
   compact: boolean;
 }) {
   const { colors, shadows } = useTheme();
-  const [hovered, setHovered] = useState(false);
+  const [hover] = useState(() => new Animated.Value(0));
+
+  useEffect(() => {
+    Animated.timing(hover, {
+      toValue: 0,
+      duration: 220,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: Platform.OS !== 'web',
+    }).start();
+  }, [hover]);
+
+  const animateHover = (toValue: number) => {
+    Animated.timing(hover, {
+      toValue,
+      duration: 220,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: Platform.OS !== 'web',
+    }).start();
+  };
 
   const drift = useMemo(() => {
-    const paths: number[][] = [
-      [0, -9, 0],
-      [0, 5, 0],
-      [0, -4, 4, 0],
-    ];
-    const path = paths[index % paths.length];
+    const path = LIFT_PATHS[index % LIFT_PATHS.length];
     const inputRange = path.map((_, i) => i / (path.length - 1));
     return ambient.interpolate({ inputRange, outputRange: path });
   }, [ambient, index]);
 
   const parallaxX = pointer
-    ? pointer.x.interpolate({ inputRange: [-1, 1], outputRange: [-item.depth * 7, item.depth * 7] })
+    ? pointer.x.interpolate({ inputRange: [-1, 1], outputRange: [-item.depth * 8, item.depth * 8] })
     : 0;
   const parallaxY = pointer
-    ? pointer.y.interpolate({ inputRange: [-1, 1], outputRange: [-item.depth * 5, item.depth * 5] })
+    ? pointer.y.interpolate({ inputRange: [-1, 1], outputRange: [-item.depth * 6, item.depth * 6] })
     : 0;
+  const tilt = pointer
+    ? pointer.x.interpolate({ inputRange: [-1, 1], outputRange: [`${5 - index * 1.5}deg`, `${-5 + index * 1.5}deg`] })
+    : `${-3 + index * 2.5}deg`;
 
   const tone = toneColor(item.tone, colors.accent, colors.secondaryAccent, colors.butter, colors.mint);
   const size = compact ? 10 : 11;
@@ -96,17 +120,17 @@ function FloatChip({
         left: Math.round(stageWidth * item.x),
         top: Math.round(stageHeight * item.y),
         transform: [
+          { perspective: 900 },
+          { rotateY: tilt },
           { translateX: parallaxX },
-          {
-            translateY: pointer ? Animated.add(drift, parallaxY) : drift,
-          },
-          { scale: hovered ? 1.05 : 1 },
+          { translateY: pointer ? Animated.add(drift, parallaxY) : drift },
+          { scale: hover.interpolate({ inputRange: [0, 1], outputRange: [1, 1.045] }) },
         ],
       }}
     >
       <Pressable
-        onHoverIn={() => setHovered(true)}
-        onHoverOut={() => setHovered(false)}
+        onHoverIn={() => animateHover(1)}
+        onHoverOut={() => animateHover(0)}
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
         style={styles.chipPress}
@@ -117,15 +141,21 @@ function FloatChip({
             shadows.md,
             {
               backgroundColor: colors.surface,
-              borderColor: colors.line,
-              maxWidth: compact ? 118 : 132,
-              paddingVertical: compact ? 7 : 8,
-              paddingHorizontal: compact ? 8 : 9,
+              borderColor: colors.glassBorder,
+              maxWidth: compact ? 112 : 128,
+              paddingVertical: compact ? 6 : 7,
+              paddingHorizontal: compact ? 7 : 8,
               borderRadius: 14,
-              opacity: 0.97,
             },
           ]}
         >
+          <LinearGradient
+            pointerEvents="none"
+            colors={['rgba(255,255,255,0.16)', 'rgba(255,255,255,0.02)']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[StyleSheet.absoluteFill, { borderRadius: 14 }]}
+          />
           {item.kind === 'photo' ? (
             <LinearGradient
               colors={[colors.butterSoft, colors.butter, colors.secondaryAccent]}
@@ -142,11 +172,11 @@ function FloatChip({
           )}
 
           <View style={{ flexShrink: 1 }}>
-            <Text numberOfLines={1} style={{ color: colors.ink, fontSize: compact ? 8 : 9, fontWeight: '700' }}>
+            <Text numberOfLines={1} style={{ color: colors.ink, fontSize: compact ? 7.5 : 8.5, fontWeight: '700' }}>
               {item.label}
             </Text>
             {item.sub ? (
-              <Text numberOfLines={1} style={{ color: colors.muted, fontSize: compact ? 7 : 7.5, marginTop: 1 }}>
+              <Text numberOfLines={1} style={{ color: colors.muted, fontSize: compact ? 6.5 : 7, marginTop: 1 }}>
                 {item.sub}
               </Text>
             ) : null}
@@ -180,24 +210,25 @@ const styles = StyleSheet.create({
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: 6,
     borderWidth: 1,
+    overflow: 'hidden',
     shadowColor: '#1B1C19',
-    shadowOpacity: 0.16,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 5,
+    shadowOpacity: 0.18,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 7 },
+    elevation: 6,
   },
   iconWrap: {
-    width: 27,
-    height: 27,
+    width: 25,
+    height: 25,
     borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
   },
   thumb: {
-    width: 29,
-    height: 29,
+    width: 26,
+    height: 26,
     borderRadius: 9,
     borderWidth: 1,
     alignItems: 'center',

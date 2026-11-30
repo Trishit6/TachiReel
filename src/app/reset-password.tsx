@@ -124,7 +124,7 @@ export default function ResetPasswordScreen() {
                   </Text>
                   <View style={{ gap: 12 }}>
                     <ClayInput
-                      label="NEW PASSWORD"
+                      label="New password"
                       value={password}
                       onChangeText={setPassword}
                       placeholder="At least 8 characters"
@@ -138,7 +138,7 @@ export default function ResetPasswordScreen() {
                       }
                     />
                     <ClayInput
-                      label="CONFIRM PASSWORD"
+                      label="Confirm password"
                       value={confirm}
                       onChangeText={setConfirm}
                       placeholder="Type it again"

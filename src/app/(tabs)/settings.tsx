@@ -183,7 +183,7 @@ export default function SettingsScreen() {
           </SettingsCard>
 
           <SettingsCard icon="shield" title="Privacy" subtitle="Who sees your moments, and what you see.">
-            <Text style={[type.tiny, { color: colors.muted, marginBottom: 8 }]}>PROFILE VISIBILITY</Text>
+            <Text style={[type.tiny, { color: colors.muted, marginBottom: 8 }]}>Profile visibility</Text>
             <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
               {([
                 { value: 'public', label: 'Everyone', icon: 'globe' as const },
@@ -235,7 +235,7 @@ export default function SettingsScreen() {
           <SettingsCard icon="lock" title="Security" subtitle="Passwords and active sessions.">
             <View style={{ gap: 10 }}>
               <ClayInput
-                label="NEW PASSWORD"
+                label="New password"
                 value={newPassword}
                 onChangeText={setNewPassword}
                 placeholder="At least 8 characters"
@@ -249,7 +249,7 @@ export default function SettingsScreen() {
                 }
               />
               <ClayInput
-                label="CONFIRM NEW PASSWORD"
+                label="Confirm new password"
                 value={confirmPassword}
                 onChangeText={setConfirmPassword}
                 placeholder="Type it again"

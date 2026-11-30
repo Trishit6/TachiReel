@@ -30,14 +30,32 @@ const fontFamily = {
   semiBold: 'PlusJakartaSans_600SemiBold',
   bold: 'PlusJakartaSans_700Bold',
   extraBold: 'PlusJakartaSans_800ExtraBold',
+  /** Display face for hero and page titles only. One weight is bundled. */
+  display: 'BricolageGrotesque_800ExtraBold',
 } as const;
 
+/**
+ * Type scale. Line height is intentionally left to the platform default, and
+ * copy stays sentence case (no all-caps labels).
+ */
 const typography = {
+  display: {
+    fontFamily: fontFamily.display,
+    fontSize: 42,
+    letterSpacing: -1.1,
+    fontWeight: 800,
+  },
+  displaySm: {
+    fontFamily: fontFamily.display,
+    fontSize: 26,
+    letterSpacing: -0.6,
+    fontWeight: 800,
+  },
   h1: {
-    fontFamily: fontFamily.bold,
-    fontSize: 32,
-    letterSpacing: -0.5,
-    fontWeight: 700,
+    fontFamily: fontFamily.display,
+    fontSize: 34,
+    letterSpacing: -0.8,
+    fontWeight: 800,
   },
   h2: {
     fontFamily: fontFamily.semiBold,
@@ -46,7 +64,7 @@ const typography = {
     fontWeight: 600,
   },
   h3: {
-    fontFamily: fontFamily.medium,
+    fontFamily: fontFamily.semiBold,
     fontSize: 19,
     letterSpacing: -0.25,
     fontWeight: 600,
@@ -71,10 +89,9 @@ const typography = {
   },
   overline: {
     fontFamily: fontFamily.medium,
-    fontSize: 10,
-    letterSpacing: 1.2,
+    fontSize: 11,
+    letterSpacing: 0.4,
     fontWeight: 600,
-    textTransform: 'uppercase' as const,
   },
   tiny: {
     fontFamily: fontFamily.medium,
@@ -84,7 +101,7 @@ const typography = {
   },
   small: {
     fontFamily: fontFamily.medium,
-    fontSize: 12,
+    fontSize: 13,
     letterSpacing: 0.1,
     fontWeight: 500,
   },
@@ -114,7 +131,7 @@ const typography = {
   },
   buttonSmall: {
     fontFamily: fontFamily.medium,
-    fontSize: 12,
+    fontSize: 13,
     letterSpacing: 0.3,
     fontWeight: 600,
   },
@@ -122,18 +139,6 @@ const typography = {
     fontFamily: fontFamily.medium,
     fontSize: 14,
     letterSpacing: 0.3,
-    fontWeight: 600,
-  },
-  display: {
-    fontFamily: fontFamily.bold,
-    fontSize: 32,
-    letterSpacing: -0.6,
-    fontWeight: 700,
-  },
-  displaySm: {
-    fontFamily: fontFamily.semiBold,
-    fontSize: 22,
-    letterSpacing: -0.35,
     fontWeight: 600,
   },
 } as const;
@@ -219,16 +224,16 @@ const spacing = { xs: 4, sm: 8, md: 16, lg: 24, xl: 32, xxl: 48 } as const;
 
 const shadows = {
   none: {},
-  sm: { shadowColor: '#1B1C19', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 3, elevation: 1 },
-  md: { shadowColor: '#1B1C19', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.08, shadowRadius: 10, elevation: 3 },
-  lg: { shadowColor: '#1B1C19', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.1, shadowRadius: 24, elevation: 6 },
-  soft: { shadowColor: '#1B1C19', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
-  floating: { shadowColor: '#1B1C19', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.12, shadowRadius: 28, elevation: 8 },
-  clay: { shadowColor: '#1B1C19', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.06, shadowRadius: 9, elevation: 2 },
-  lifted: { shadowColor: '#1B1C19', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.07, shadowRadius: 14, elevation: 4 },
+  sm: { shadowColor: '#1B1C19', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 1 },
+  md: { shadowColor: '#1B1C19', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 3 },
+  lg: { shadowColor: '#1B1C19', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.08, shadowRadius: 28, elevation: 6 },
+  soft: { shadowColor: '#1B1C19', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.04, shadowRadius: 10, elevation: 2 },
+  floating: { shadowColor: '#1B1C19', shadowOffset: { width: 0, height: 12 }, shadowOpacity: 0.09, shadowRadius: 32, elevation: 8 },
+  clay: { shadowColor: '#1B1C19', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.05, shadowRadius: 12, elevation: 2 },
+  lifted: { shadowColor: '#1B1C19', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.06, shadowRadius: 18, elevation: 4 },
 } as const;
 
-const radii = { xs: 8, sm: 10, md: 14, lg: 20, xl: 28, input: 14, pill: 999, control: 12, card: 18, floating: 20 } as const;
+const radii = { xs: 8, sm: 10, md: 12, lg: 20, xl: 28, input: 12, pill: 999, control: 12, card: 20, floating: 20 } as const;
 
 /**
  * One motion vocabulary for the whole app. Timings are deliberately tiered so
@@ -238,10 +243,10 @@ const radii = { xs: 8, sm: 10, md: 14, lg: 20, xl: 28, input: 14, pill: 999, con
  */
 const motion = {
   duration: {
-    instant: 120,
-    fast: 160,
+    instant: 150,
+    fast: 180,
     standard: 220,
-    panel: 280,
+    panel: 250,
     page: 300,
   },
   easing: Easing.bezier(0.22, 1, 0.36, 1),

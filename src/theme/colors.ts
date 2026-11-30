@@ -7,6 +7,16 @@
  */
 
 export const light = {
+  // Semantic aliases — the names screens should reach for first.
+  bg: '#F5F1E9',
+  textPrimary: '#292B28',
+  textMuted: '#6F6D64',
+  primary: '#657457',
+  primaryHover: '#55644A',
+  warning: '#8A6229',
+  warningSoft: '#F6EBD9',
+  focusRing: '#55644A',
+
   // Core surfaces
   mainBackground: '#F5F1E9',
   secondaryBackground: '#EEEAE1',
@@ -32,20 +42,20 @@ export const light = {
   borderStrong: '#D6CFC2',
   line: '#E4DED3',
   lineStrong: '#D6CFC2',
-  focus: '#899579',
+  focus: '#55644A',
   highlight: '#E4DED3',
   skeleton: '#EAE5DB',
 
   // Brand accents
-  accent: '#899579',
-  accentHover: '#748366',
+  accent: '#657457',
+  accentHover: '#55644A',
   accentSoft: '#E7EBDD',
-  accentContrast: '#20221F',
-  secondaryAccent: '#C98269',
+  accentContrast: '#FBFAF5',
+  secondaryAccent: '#9A5A43',
   secondaryAccentSoft: '#F3E2DA',
-  success: '#748366',
+  success: '#5D6E50',
   successSoft: '#E7EBDD',
-  danger: '#B85C4A',
+  danger: '#A94B39',
   dangerContrast: '#FFFFFF',
   dangerSoft: '#F6E1DB',
 
@@ -53,10 +63,10 @@ export const light = {
   background: '#F5F1E9',
   backgroundAlt: '#EEEAE1',
   ink: '#292B28',
-  inkSoft: '#77766E',
-  muted: '#99968D',
-  mutedLight: '#A8A499',
-  sage: '#899579',
+  inkSoft: '#4F514A',
+  muted: '#6F6D64',
+  mutedLight: '#6C6A62',
+  sage: '#657457',
   sageSoft: '#E7EBDD',
   mint: '#8FA39A',
   mintSoft: '#E6ECE6',
@@ -72,6 +82,16 @@ export const light = {
 } as const;
 
 export const dark = {
+  // Semantic aliases — the names screens should reach for first.
+  bg: '#20221F',
+  textPrimary: '#F5F1E9',
+  textMuted: '#B9B8AC',
+  primary: '#A5B294',
+  primaryHover: '#B8C5A5',
+  warning: '#D9B57E',
+  warningSoft: '#3A3223',
+  focusRing: '#B8C5A5',
+
   // Core surfaces
   mainBackground: '#20221F',
   secondaryBackground: '#272A25',
@@ -119,8 +139,8 @@ export const dark = {
   backgroundAlt: '#272A25',
   ink: '#F5F1E9',
   inkSoft: '#B9B8AC',
-  muted: '#92958A',
-  mutedLight: '#75786E',
+  muted: '#A8AB9F',
+  mutedLight: '#8F9387',
   sage: '#A5B294',
   sageSoft: '#343A31',
   mint: '#9DB3AB',
