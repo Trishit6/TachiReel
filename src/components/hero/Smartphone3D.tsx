@@ -1,7 +1,9 @@
 import { Animated, Platform, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { Image } from 'expo-image';
 import Feather from '@expo/vector-icons/Feather';
 import { brand } from '../../theme/brand';
+import { HERO_IMAGES } from './heroTheme';
 import type { ColorPalette } from '../../theme/colors';
 import { useTheme } from '../../theme/theme';
 import type { HeroSceneId } from './heroScenes';
@@ -231,40 +233,26 @@ function ReelyxScreen({ s, colors, ambient }: ScreenProps) {
   return (
     <View style={styles.fill}>
       {/* Immersive vertical media */}
+      <Image
+        source={HERO_IMAGES.sunset}
+        contentFit="cover"
+        transition={280}
+        style={StyleSheet.absoluteFill}
+        accessibilityLabel="Sunset over a mountain ridge"
+      />
+      {/* Warm cinematic grade keeps the photograph in the hero palette */}
       <LinearGradient
-        colors={['#48583F', '#2B362B', '#6E4A36', '#221B16']}
-        locations={[0, 0.4, 0.76, 1]}
-        start={{ x: 0.12, y: 0 }}
-        end={{ x: 0.9, y: 1 }}
+        pointerEvents="none"
+        colors={['rgba(34,37,34,0.5)', 'rgba(34,37,34,0.04)', 'rgba(28,24,20,0.46)']}
+        locations={[0, 0.42, 1]}
         style={StyleSheet.absoluteFill}
       />
-      <View
+      <LinearGradient
         pointerEvents="none"
-        style={{
-          position: 'absolute',
-          left: '-28%',
-          top: '42%',
-          width: '112%',
-          height: '58%',
-          borderRadius: 999,
-          backgroundColor: '#3A4A37',
-          transform: [{ rotate: '-9deg' }],
-          opacity: 0.9,
-        }}
-      />
-      <View
-        pointerEvents="none"
-        style={{
-          position: 'absolute',
-          right: '-34%',
-          top: '58%',
-          width: '96%',
-          height: '44%',
-          borderRadius: 999,
-          backgroundColor: '#263327',
-          transform: [{ rotate: '12deg' }],
-          opacity: 0.9,
-        }}
+        colors={['rgba(217,149,127,0.24)', 'rgba(0,0,0,0)']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 0.85, y: 0.7 }}
+        style={StyleSheet.absoluteFill}
       />
       <Animated.View
         pointerEvents="none"
@@ -320,10 +308,10 @@ function ReelyxScreen({ s, colors, ambient }: ScreenProps) {
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Math.round(16 * s), marginTop: Math.round(9 * s) }}>
         <Text style={{ color: 'rgba(242,237,226,0.55)', fontSize: fs(s, 7.5), fontWeight: '600' }}>Following</Text>
         <View style={{ alignItems: 'center' }}>
-          <Text style={{ color: CREAM, fontSize: fs(s, 8), fontWeight: '800' }}>For you</Text>
+          <Text style={{ color: CREAM, fontSize: fs(s, 8), fontWeight: '800' }}>For You</Text>
           <View style={{ width: '100%', height: Math.max(1.5, Math.round(2 * s)), borderRadius: 2, backgroundColor: brand.reelRed, marginTop: Math.round(3 * s) }} />
         </View>
-        <Text style={{ color: 'rgba(242,237,226,0.55)', fontSize: fs(s, 7.5), fontWeight: '600' }}>Nearby</Text>
+        <Text style={{ color: 'rgba(242,237,226,0.55)', fontSize: fs(s, 7.5), fontWeight: '600' }}>Trending</Text>
       </View>
 
       {/* Playback progress */}
@@ -368,6 +356,19 @@ function ReelyxScreen({ s, colors, ambient }: ScreenProps) {
       {/* Creator + caption, clear of the action rail */}
       <View style={{ position: 'absolute', left: Math.round(14 * s), right: Math.round(46 * s), bottom: navHeight + Math.round(13 * s) }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: Math.round(5 * s), marginBottom: Math.round(4 * s) }}>
+          <Image
+            source={HERO_IMAGES.avatar}
+            contentFit="cover"
+            transition={200}
+            style={{
+              width: Math.round(15 * s),
+              height: Math.round(15 * s),
+              borderRadius: 999,
+              borderWidth: 1,
+              borderColor: 'rgba(242,237,226,0.7)',
+            }}
+            accessibilityLabel="Mira profile photo"
+          />
           <Text style={{ color: CREAM, fontSize: fs(s, 9), fontWeight: '800' }}>@mira</Text>
           <View style={{ borderWidth: 1, borderColor: 'rgba(242,237,226,0.55)', borderRadius: 4, paddingHorizontal: Math.round(4 * s), paddingVertical: Math.round(1.5 * s) }}>
             <Text style={{ color: CREAM, fontSize: fs(s, 5.5), fontWeight: '700' }}>Follow</Text>
@@ -395,7 +396,19 @@ function ReelyxScreen({ s, colors, ambient }: ScreenProps) {
         }}
       >
         <View style={{ alignItems: 'center' }}>
-          <View style={{ width: Math.round(22 * s), height: Math.round(22 * s), borderRadius: 999, backgroundColor: colors.accent, borderWidth: 1.5, borderColor: CREAM }} />
+          <Image
+            source={HERO_IMAGES.avatar}
+            contentFit="cover"
+            transition={200}
+            style={{
+              width: Math.round(22 * s),
+              height: Math.round(22 * s),
+              borderRadius: 999,
+              borderWidth: 1.5,
+              borderColor: CREAM,
+            }}
+            accessibilityLabel="Mira profile photo"
+          />
           <View
             style={{
               width: Math.round(10 * s),
@@ -412,7 +425,7 @@ function ReelyxScreen({ s, colors, ambient }: ScreenProps) {
             <Feather name="plus" size={fs(s, 5)} color={CREAM} />
           </View>
         </View>
-        <RailAction s={s} icon="heart" label="12.4k" color={brand.reelRed} />
+        <RailAction s={s} icon="heart" label="123K" color={brand.reelRed} />
         <RailAction s={s} icon="message-circle" label="318" color={CREAM} />
         <RailAction s={s} icon="send" label="Share" color={CREAM} />
         <RailAction s={s} icon="bookmark" label="Save" color={CREAM} />

@@ -64,6 +64,25 @@ function listenerPids() {
   return [...pids];
 }
 
+function processCommandLine(pid) {
+  try {
+    if (process.platform === 'win32') {
+      const script = `(Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}").CommandLine`;
+      return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' }).trim();
+    }
+    return execFileSync('ps', ['-p', pid, '-o', 'command='], { encoding: 'utf8' }).trim();
+  } catch {
+    return '';
+  }
+}
+
+function isProjectExpoProcess(pid) {
+  const command = processCommandLine(pid).replace(/\\/g, '/').toLowerCase();
+  if (!command) return false;
+  const root = process.cwd().replace(/\\/g, '/').toLowerCase();
+  return command.includes(root) && command.includes('expo') && command.includes('start');
+}
+
 function stopListeners(pids) {
   for (const pid of pids) {
     if (!/^\d+$/.test(pid)) continue;
@@ -89,8 +108,16 @@ async function waitUntilFree(attempts = 20) {
 }
 
 if (await isPortBusy()) {
-  if (await isMetroServer()) {
-    stopListeners(listenerPids());
+  const pids = listenerPids();
+  const projectExpoPids = pids.filter(isProjectExpoProcess);
+  if (projectExpoPids.length > 0) {
+    stopListeners(projectExpoPids);
+    if (!(await waitUntilFree())) {
+      console.error(`free-dev-port: port ${PORT} is still busy after stopping Expo.`);
+      process.exit(1);
+    }
+  } else if (await isMetroServer()) {
+    stopListeners(pids);
     if (!(await waitUntilFree())) {
       console.error(`free-dev-port: port ${PORT} is still busy after stopping Metro.`);
       process.exit(1);

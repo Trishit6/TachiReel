@@ -40,7 +40,7 @@ const HIGHLIGHTS = [
 ];
 
 export default function IndexScreen() {
-  const { colors, type } = useTheme();
+  const { colors, type, resolved, toggleTheme } = useTheme();
   const { width } = useWindowDimensions();
   const wide = width >= 960;
   const scrollRef = useRef<ScrollViewInstance | null>(null);
@@ -120,6 +120,22 @@ export default function IndexScreen() {
               </View>
             ) : null}
             <View style={{ flex: 1 }} />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={resolved === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              onPress={toggleTheme}
+              hitSlop={6}
+              style={({ pressed }) => ({
+                width: 40,
+                height: 40,
+                borderRadius: 12,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: pressed ? colors.backgroundAlt : 'transparent',
+              })}
+            >
+              <Feather name={resolved === 'dark' ? 'sun' : 'moon'} size={18} color={colors.inkSoft} />
+            </Pressable>
             {wide ? (
               <Pressable onPress={() => router.push('/auth')} style={{ paddingHorizontal: 14, paddingVertical: 9 }}>
                 <Text style={[type.buttonSmall, { color: colors.inkSoft }]}>Log in</Text>
@@ -128,8 +144,9 @@ export default function IndexScreen() {
             <ClayButton label={wide ? 'Get started' : 'Join'} size="sm" onPress={() => router.push('/auth')} />
           </View>
 
-          <HeroSection wide={wide} />
         </View>
+
+        <HeroSection wide={wide} />
 
         <View
           onLayout={(event) => { sectionY.current.discover = event.nativeEvent.layout.y; }}

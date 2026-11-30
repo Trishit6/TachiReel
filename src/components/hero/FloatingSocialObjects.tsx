@@ -1,22 +1,24 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Animated, Easing, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Animated, Easing, Platform, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
-import { brand } from '../../theme/brand';
-import { useTheme } from '../../theme/theme';
-import type { HeroFloat, HeroFloatKind, HeroFloatTone } from './heroScenes';
+import { HERO } from './heroTheme';
+import type { HeroFloatKind, HeroFloatTone, HeroSceneConfig } from './heroScenes';
 
 type FloatingSocialObjectsProps = {
-  floats: HeroFloat[];
+  scene: HeroSceneConfig;
+  compact: boolean;
   stageWidth: number;
   stageHeight: number;
   pointer?: Animated.ValueXY;
-  /** Shared ambient 0→1→0 loop. */
   ambient: Animated.Value;
-  compact: boolean;
+  motion: boolean;
 };
 
-const TONE_ICONS: Record<HeroFloatKind, 'heart' | 'message-circle' | 'user-plus' | 'users' | 'image' | 'camera' | 'message-square' | 'play'> = {
+const DRIVER = Platform.OS !== 'web';
+
+type NoteIcon = 'heart' | 'message-circle' | 'user-plus' | 'users' | 'image' | 'camera' | 'message-square' | 'play';
+
+const FLOAT_ICONS: Record<HeroFloatKind, NoteIcon> = {
   heart: 'heart',
   comment: 'message-circle',
   follow: 'user-plus',
@@ -27,211 +29,339 @@ const TONE_ICONS: Record<HeroFloatKind, 'heart' | 'message-circle' | 'user-plus'
   play: 'play',
 };
 
-const LIFT_PATHS: number[][] = [
-  [0, -9, 0],
-  [0, 6, 0],
-  [0, -4, 5, 0],
-];
+const webGlass =
+  Platform.OS === 'web'
+    ? ({ backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)' } as unknown as ViewStyle)
+    : null;
 
-export function FloatingSocialObjects({ floats, stageWidth, stageHeight, pointer, ambient, compact }: FloatingSocialObjectsProps) {
-  // On narrow screens keep the two anchored callouts so the phone stays the
-  // subject and nothing collides with the heading above.
-  const visible = compact ? floats.slice(0, 2) : floats;
-
-  return (
-    <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-      {visible.map((item, index) => (
-        <FloatChip
-          key={`${item.kind}-${item.label}`}
-          item={item}
-          index={index}
-          stageWidth={stageWidth}
-          stageHeight={stageHeight}
-          pointer={pointer}
-          ambient={ambient}
-          compact={compact}
-        />
-      ))}
-    </View>
-  );
-}
-
-function FloatChip({
-  item,
-  index,
+export function FloatingSocialObjects({
+  scene,
+  compact,
   stageWidth,
   stageHeight,
   pointer,
   ambient,
-  compact,
+  motion,
+}: FloatingSocialObjectsProps) {
+  const isReelyx = scene.id === 'reelyx';
+  const generic = compact ? scene.floats.slice(0, 2) : scene.floats.slice(0, 3);
+
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      {isReelyx ? (
+        <>
+          <FloatLayer
+            left={0}
+            top={compact ? 12 : 22}
+            delay={0}
+            depth={1.1}
+            pointer={pointer}
+            ambient={ambient}
+            motion={motion}
+          >
+            <GlassNote
+              compact={compact}
+              icon="heart"
+              iconColor={HERO.reelRed}
+              iconBackground="rgba(200,52,29,0.16)"
+              label="123K liked this"
+            />
+          </FloatLayer>
+
+          <FloatLayer
+            right={0}
+            top={compact ? 40 : 58}
+            delay={700}
+            depth={0.8}
+            pointer={pointer}
+            ambient={ambient}
+            motion={motion}
+          >
+            <GlassNote
+              compact={compact}
+              icon="message-circle"
+              iconColor={HERO.sage}
+              iconBackground="rgba(168,185,155,0.16)"
+              label="so peaceful"
+              sub="just now"
+            />
+          </FloatLayer>
+
+          <FloatLayer
+            left={0}
+            top={Math.round(stageHeight * 0.65)}
+            delay={1400}
+            depth={0.6}
+            pointer={pointer}
+            ambient={ambient}
+            motion={motion}
+          >
+            <GlassNote
+              compact={compact}
+              icon="play"
+              iconColor={HERO.ink}
+              iconBackground={HERO.sage}
+              label="Now playing"
+              sub="golden hour"
+              equalizer
+            />
+          </FloatLayer>
+
+          <FloatLayer
+            right={compact ? 2 : 6}
+            top={Math.round(stageHeight * 0.58)}
+            delay={1900}
+            depth={0.95}
+            pointer={pointer}
+            ambient={ambient}
+            motion={motion}
+          >
+            <View
+              style={[
+                styles.share,
+                {
+                  width: compact ? 38 : 44,
+                  height: compact ? 38 : 44,
+                  borderRadius: 14,
+                },
+              ]}
+            >
+              <Feather name="share-2" size={compact ? 14 : 17} color="#FFFFFF" />
+            </View>
+          </FloatLayer>
+        </>
+      ) : (
+        generic.map((item, index) => {
+          const chipWidth = compact ? 112 : 132;
+          const left = Math.max(0, Math.min(stageWidth - chipWidth, Math.round(item.x * stageWidth)));
+          const tone = toneColor(item.tone);
+          return (
+            <FloatLayer
+              key={`${item.kind}-${item.label}`}
+              left={left}
+              top={Math.round(item.y * stageHeight)}
+              delay={index * 550}
+              depth={item.depth}
+              pointer={pointer}
+              ambient={ambient}
+              motion={motion}
+            >
+              <GlassNote
+                compact={compact}
+                icon={FLOAT_ICONS[item.kind]}
+                iconColor={tone.strong}
+                iconBackground={tone.soft}
+                label={item.label}
+                sub={item.sub}
+              />
+            </FloatLayer>
+          );
+        })
+      )}
+    </View>
+  );
+}
+
+function toneColor(tone: HeroFloatTone): { strong: string; soft: string } {
+  switch (tone) {
+    case 'red':
+      return { strong: HERO.reelRed, soft: 'rgba(200,52,29,0.16)' };
+    case 'peach':
+      return { strong: HERO.peach, soft: 'rgba(217,149,127,0.16)' };
+    case 'butter':
+      return { strong: HERO.peach, soft: 'rgba(217,149,127,0.14)' };
+    case 'mint':
+      return { strong: HERO.sageStrong, soft: 'rgba(143,163,154,0.16)' };
+    case 'sage':
+    default:
+      return { strong: HERO.sage, soft: 'rgba(168,185,155,0.16)' };
+  }
+}
+
+function FloatLayer({
+  children,
+  left,
+  right,
+  top,
+  delay,
+  depth,
+  pointer,
+  ambient,
+  motion,
 }: {
-  item: HeroFloat;
-  index: number;
-  stageWidth: number;
-  stageHeight: number;
+  children: ReactNode;
+  left?: number;
+  right?: number;
+  top: number;
+  delay: number;
+  depth: number;
   pointer?: Animated.ValueXY;
   ambient: Animated.Value;
-  compact: boolean;
+  motion: boolean;
 }) {
-  const { colors, shadows } = useTheme();
-  const [hover] = useState(() => new Animated.Value(0));
+  const [drift] = useState(() => new Animated.Value(0));
+  const [shown] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
-    Animated.timing(hover, {
-      toValue: 0,
-      duration: 220,
+    if (!motion) {
+      shown.setValue(1);
+      drift.setValue(0);
+      return;
+    }
+
+    const enter = Animated.timing(shown, {
+      toValue: 1,
+      duration: 520,
+      delay,
       easing: Easing.out(Easing.cubic),
-      useNativeDriver: Platform.OS !== 'web',
-    }).start();
-  }, [hover]);
+      useNativeDriver: DRIVER,
+    });
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.delay(delay),
+        Animated.timing(drift, {
+          toValue: 1,
+          duration: 3600,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: DRIVER,
+        }),
+        Animated.timing(drift, {
+          toValue: 0,
+          duration: 3600,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: DRIVER,
+        }),
+        Animated.delay(600),
+      ]),
+    );
 
-  const animateHover = (toValue: number) => {
-    Animated.timing(hover, {
-      toValue,
-      duration: 220,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: Platform.OS !== 'web',
-    }).start();
-  };
+    enter.start();
+    loop.start();
+    return () => {
+      enter.stop();
+      loop.stop();
+    };
+  }, [delay, drift, motion, shown]);
 
-  const drift = useMemo(() => {
-    const path = LIFT_PATHS[index % LIFT_PATHS.length];
-    const inputRange = path.map((_, i) => i / (path.length - 1));
-    return ambient.interpolate({ inputRange, outputRange: path });
-  }, [ambient, index]);
-
+  const driftY = drift.interpolate({ inputRange: [0, 1], outputRange: [0, -7] });
+  const riseY = shown.interpolate({ inputRange: [0, 1], outputRange: [8, 0] });
+  const scale = ambient.interpolate({ inputRange: [0, 1], outputRange: [1, 1.02] });
   const parallaxX = pointer
-    ? pointer.x.interpolate({ inputRange: [-1, 1], outputRange: [-item.depth * 8, item.depth * 8] })
+    ? pointer.x.interpolate({ inputRange: [-1, 1], outputRange: [-6 * depth, 6 * depth] })
     : 0;
   const parallaxY = pointer
-    ? pointer.y.interpolate({ inputRange: [-1, 1], outputRange: [-item.depth * 6, item.depth * 6] })
+    ? pointer.y.interpolate({ inputRange: [-1, 1], outputRange: [-4 * depth, 4 * depth] })
     : 0;
-  const tilt = pointer
-    ? pointer.x.interpolate({ inputRange: [-1, 1], outputRange: [`${5 - index * 1.5}deg`, `${-5 + index * 1.5}deg`] })
-    : `${-3 + index * 2.5}deg`;
-
-  const tone = toneColor(item.tone, colors.accent, colors.secondaryAccent, colors.butter, colors.mint);
-  const size = compact ? 10 : 11;
 
   return (
     <Animated.View
       style={{
         position: 'absolute',
-        left: Math.round(stageWidth * item.x),
-        top: Math.round(stageHeight * item.y),
+        left,
+        right,
+        top,
+        opacity: shown,
         transform: [
-          { perspective: 900 },
-          { rotateY: tilt },
           { translateX: parallaxX },
-          { translateY: pointer ? Animated.add(drift, parallaxY) : drift },
-          { scale: hover.interpolate({ inputRange: [0, 1], outputRange: [1, 1.045] }) },
+          { translateY: Animated.add(Animated.add(driftY, riseY), parallaxY) },
+          { scale },
         ],
       }}
     >
-      <Pressable
-        onHoverIn={() => animateHover(1)}
-        onHoverOut={() => animateHover(0)}
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        style={styles.chipPress}
-      >
-        <View
-          style={[
-            styles.chip,
-            shadows.md,
-            {
-              backgroundColor: colors.surface,
-              borderColor: colors.glassBorder,
-              maxWidth: compact ? 112 : 128,
-              paddingVertical: compact ? 6 : 7,
-              paddingHorizontal: compact ? 7 : 8,
-              borderRadius: 14,
-            },
-          ]}
-        >
-          <LinearGradient
-            pointerEvents="none"
-            colors={['rgba(255,255,255,0.16)', 'rgba(255,255,255,0.02)']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={[StyleSheet.absoluteFill, { borderRadius: 14 }]}
-          />
-          {item.kind === 'photo' ? (
-            <LinearGradient
-              colors={[colors.butterSoft, colors.butter, colors.secondaryAccent]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={[styles.thumb, { borderColor: colors.line }]}
-            >
-              <Feather name="sun" size={size} color={colors.ink} />
-            </LinearGradient>
-          ) : (
-            <View style={[styles.iconWrap, { backgroundColor: tone.soft }]}>
-              <Feather name={TONE_ICONS[item.kind]} size={size} color={item.kind === 'heart' ? brand.reelRed : tone.strong} />
-            </View>
-          )}
-
-          <View style={{ flexShrink: 1 }}>
-            <Text numberOfLines={1} style={{ color: colors.ink, fontSize: compact ? 7.5 : 8.5, fontWeight: '700' }}>
-              {item.label}
-            </Text>
-            {item.sub ? (
-              <Text numberOfLines={1} style={{ color: colors.muted, fontSize: compact ? 6.5 : 7, marginTop: 1 }}>
-                {item.sub}
-              </Text>
-            ) : null}
-          </View>
-        </View>
-      </Pressable>
+      {children}
     </Animated.View>
   );
 }
 
-function toneColor(tone: HeroFloatTone, accent: string, secondary: string, butter: string, mint: string) {
-  switch (tone) {
-    case 'red':
-      return { strong: brand.reelRed, soft: 'rgba(200,52,29,0.12)' };
-    case 'peach':
-      return { strong: secondary, soft: 'rgba(201,130,105,0.16)' };
-    case 'butter':
-      return { strong: butter, soft: 'rgba(198,166,107,0.18)' };
-    case 'mint':
-      return { strong: mint, soft: 'rgba(143,163,154,0.18)' };
-    case 'sage':
-    default:
-      return { strong: accent, soft: 'rgba(137,149,121,0.16)' };
-  }
+function GlassNote({
+  compact,
+  icon,
+  iconColor,
+  iconBackground,
+  label,
+  sub,
+  equalizer = false,
+}: {
+  compact: boolean;
+  icon: NoteIcon;
+  iconColor: string;
+  iconBackground: string;
+  label: string;
+  sub?: string;
+  equalizer?: boolean;
+}) {
+  return (
+    <View
+      style={[
+        styles.note,
+        webGlass,
+        {
+          maxWidth: compact ? 118 : 142,
+          borderRadius: 14,
+          paddingVertical: compact ? 6 : 7,
+          paddingHorizontal: compact ? 7 : 8,
+          gap: compact ? 5 : 6,
+        },
+      ]}
+    >
+      <View
+        style={{
+          width: compact ? 22 : 26,
+          height: compact ? 22 : 26,
+          borderRadius: 8,
+          backgroundColor: iconBackground,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Feather name={icon} size={compact ? 10 : 11} color={iconColor} />
+      </View>
+      <View style={{ flexShrink: 1 }}>
+        <Text numberOfLines={1} style={{ color: HERO.cream, fontSize: compact ? 8 : 9.5, fontWeight: '700' }}>
+          {label}
+        </Text>
+        {sub ? (
+          <Text numberOfLines={1} style={{ color: HERO.creamFaint, fontSize: compact ? 6.5 : 7.5, marginTop: 1 }}>
+            {sub}
+          </Text>
+        ) : null}
+      </View>
+      {equalizer ? (
+        <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 1.5, marginLeft: 3, paddingBottom: 2 }}>
+          {[4, 8, 5].map((bar, index) => (
+            <View
+              key={index}
+              style={{ width: 2, height: compact ? bar * 0.7 : bar, borderRadius: 2, backgroundColor: HERO.sage }}
+            />
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
+
 const styles = StyleSheet.create({
-  chipPress: {
-    alignItems: 'flex-start',
-  },
-  chip: {
+  note: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    backgroundColor: HERO.surfaceGlass,
     borderWidth: 1,
-    overflow: 'hidden',
-    shadowColor: '#1B1C19',
-    shadowOpacity: 0.18,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 7 },
-    elevation: 6,
+    borderColor: HERO.lineStrong,
+    shadowColor: HERO.shadow,
+    shadowOpacity: 0.45,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 10,
   },
-  iconWrap: {
-    width: 25,
-    height: 25,
-    borderRadius: 9,
+  share: {
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  thumb: {
-    width: 26,
-    height: 26,
-    borderRadius: 9,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: HERO.sage,
+    shadowColor: HERO.shadow,
+    shadowOpacity: 0.45,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 10,
   },
 });
