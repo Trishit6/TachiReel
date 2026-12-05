@@ -8,13 +8,15 @@ import {
   TextInput,
   View,
   type ScrollViewInstance,
+  type TextInputProps,
 } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import { SemanticHeading } from './SemanticHeading';
 import { Avatar, EmptyState, ErrorState, Notice, PressableScale } from './ui';
+import { isKeyboardFocus } from '../lib/a11y';
 import { activeRecently, fetchMessages, messageDay, messageTime, sendMessage, type Message } from '../lib/messages';
 import { useSession } from '../lib/session';
-import { supabase } from '../lib/supabase';
+import { neon } from '../lib/neon';
 import { surfaceTransition, useTheme } from '../theme/theme';
 
 const EMOJIS = ['😊', '🌿', '✨', '💛', '☕', '🌙', '🫶', '🌼'];
@@ -52,27 +54,32 @@ export function ChatWindow({
     : [];
 
   const [messages, setMessages] = useState<Message[]>(initial);
-  const [loading, setLoading] = useState(!demoMessages && Boolean(supabase));
+  const [loading, setLoading] = useState(!demoMessages && Boolean(neon));
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
-  const [composing, setComposing] = useState(false);
+  const [keyboardFocus, setKeyboardFocus] = useState(false);
+  const [pointerFocus, setPointerFocus] = useState(false);
+  const pointerProps = Platform.OS === 'web'
+    ? ({ onPointerDown: () => setPointerFocus(true) } as unknown as TextInputProps)
+    : {};
+  const showKeyboardRing = keyboardFocus && !pointerFocus;
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    if (!supabase || isDemo) return;
-    const next = await fetchMessages(supabase, conversationId);
+    if (!neon || isDemo) return;
+    const next = await fetchMessages(neon, conversationId);
     setMessages(next);
     setError(null);
   }, [conversationId, isDemo]);
 
   useEffect(() => {
-    if (!supabase || demoMessages) return;
+    if (!neon || demoMessages) return;
     let active = true;
     void (async () => {
       try {
-        const next = await fetchMessages(supabase, conversationId);
+        const next = await fetchMessages(neon, conversationId);
         if (!active) return;
         setMessages(next);
         setError(null);
@@ -108,7 +115,7 @@ export function ChatWindow({
     setNotice(null);
     const createdAt = new Date().toISOString();
 
-    if (isDemo || !supabase) {
+    if (isDemo || !neon) {
       setMessages((current) => [...current, { id: `demo-${Date.now()}`, sender_id: me, body, created_at: createdAt }]);
       onSent?.(body);
       return;
@@ -118,7 +125,7 @@ export function ChatWindow({
     setMessages((current) => [...current, { id: tempId, sender_id: me, body, created_at: createdAt }]);
     setSending(true);
     try {
-      const saved = await sendMessage(supabase, conversationId, me, body);
+      const saved = await sendMessage(neon, conversationId, me, body);
       setMessages((current) => current.map((message) => (message.id === tempId ? saved : message)));
       onSent?.(body);
     } catch (sendError) {
@@ -263,6 +270,7 @@ export function ChatWindow({
           <Feather name="smile" size={17} color={emojiOpen ? colors.accent : colors.muted} />
         </Pressable>
         <TextInput
+          {...pointerProps}
           value={text}
           onChangeText={(value) => { setText(value); if (notice) setNotice(null); }}
           placeholder="Write a message…"
@@ -270,8 +278,11 @@ export function ChatWindow({
           multiline
           maxLength={4000}
           onSubmitEditing={() => void send()}
-          onFocus={() => setComposing(true)}
-          onBlur={() => setComposing(false)}
+          onFocus={(event) => setKeyboardFocus(isKeyboardFocus(event))}
+          onBlur={() => {
+            setKeyboardFocus(false);
+            setPointerFocus(false);
+          }}
           onKeyPress={(event) => {
             if (Platform.OS === 'web' && event.nativeEvent.key === 'Enter' && !(event.nativeEvent as { shiftKey?: boolean }).shiftKey) {
               void send();
@@ -288,12 +299,13 @@ export function ChatWindow({
               backgroundColor: colors.backgroundAlt,
               borderRadius: 14,
               borderWidth: 1,
-              borderColor: composing ? colors.focus : colors.line,
+              borderColor: showKeyboardRing ? colors.focus : colors.line,
               paddingHorizontal: 12,
               paddingVertical: 9,
               outlineStyle: 'solid' as const,
-              outlineWidth: 0,
-              outlineColor: 'transparent',
+              outlineWidth: showKeyboardRing ? 2 : 0,
+              outlineColor: showKeyboardRing ? colors.focus : 'transparent',
+              outlineOffset: 2,
             },
           ]}
         />

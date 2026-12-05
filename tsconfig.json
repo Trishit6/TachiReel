@@ -12,6 +12,8 @@
   "exclude": [
     "node_modules",
     "dist",
-    "supabase/functions"
+    "functions",
+    "workers",
+    "neon"
   ]
 }

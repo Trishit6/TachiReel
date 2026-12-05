@@ -24,7 +24,7 @@ import {
   type FeedPost,
 } from '../../lib/posts';
 import { useSession } from '../../lib/session';
-import { supabase } from '../../lib/supabase';
+import { neon } from '../../lib/neon';
 import { useTheme } from '../../theme/theme';
 
 type Person = { id: string; username: string; display_name: string; avatar_url: string | null; bio?: string | null };
@@ -80,8 +80,8 @@ export default function HomeScreen() {
       return;
     }
 
-    const client = supabase;
-    if (!client) throw new Error('Connect your Supabase project to load the live feed.');
+    const client = neon;
+    if (!client) throw new Error('Connect your Neon project to load the live feed.');
     if (!userId) throw new Error('Log in to see your feed.');
 
     const [feed, followsResult, suggestions] = await Promise.all([
@@ -168,9 +168,9 @@ export default function HomeScreen() {
     };
     apply(delta);
     if (isDemoMode) return;
-    if (!supabase || !userId) return;
+    if (!neon || !userId) return;
     try {
-      await toggleLike(supabase, userId, post.id, !wasLiked);
+      await toggleLike(neon, userId, post.id, !wasLiked);
     } catch (likeError) {
       apply(-delta);
       setNotice({ text: likeError instanceof Error ? likeError.message : 'Could not save that like.', tone: 'error' });
@@ -189,9 +189,9 @@ export default function HomeScreen() {
       setNotice({ text: wasSaved ? 'Removed from your saved posts.' : 'Saved for later.', tone: 'success' });
       return;
     }
-    if (!supabase || !userId) return;
+    if (!neon || !userId) return;
     try {
-      await toggleSaved(supabase, userId, post.id, !wasSaved);
+      await toggleSaved(neon, userId, post.id, !wasSaved);
       setNotice({ text: wasSaved ? 'Removed from your saved posts.' : 'Saved for later.', tone: 'success' });
     } catch (saveError) {
       setSaved((current) => {
@@ -210,9 +210,9 @@ export default function HomeScreen() {
       setNotice({ text: `Following ${person.display_name}.`, tone: 'success' });
       return;
     }
-    if (!supabase || !userId) return;
+    if (!neon || !userId) return;
     try {
-      await followUser(supabase, userId, person.id);
+      await followUser(neon, userId, person.id);
       setSuggested((current) => current.filter((item) => item.id !== person.id));
       setNotice({ text: `Following ${person.display_name}.`, tone: 'success' });
     } catch (followError) {
@@ -470,7 +470,7 @@ export default function HomeScreen() {
 
       {isDemo ? (
         <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, textAlign: 'center' }]}>
-          Preview mode uses sample content. Connect Supabase for live data.
+          Preview mode uses sample content. Connect Neon for live data.
         </Text>
       ) : null}
     </View>

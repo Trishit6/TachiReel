@@ -1,49 +1,28 @@
 import { privatePageMetadata } from '../lib/seo';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { TachiReelMark, TachiReelWordmark } from '../components/Brand';
 import { SemanticHeading } from '../components/SemanticHeading';
 import { ClayButton, ClayCard, ClayInput, IconButton, Notice } from '../components/ui';
-import { supabase } from '../lib/supabase';
+import { resetPassword } from '../lib/auth';
+import { neon } from '../lib/neon';
 import { useTheme } from '../theme/theme';
 
 export default function ResetPasswordScreen() {
   const { colors, type, resolved, toggleTheme } = useTheme();
-  const [checking, setChecking] = useState(true);
-  const [hasRecoverySession, setHasRecoverySession] = useState(false);
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
-
-  useEffect(() => {
-    const client = supabase;
-    if (!client) return;
-    let active = true;
-    // A normal signed-in session must not be enough to change a password.
-    // Only Supabase's explicit PASSWORD_RECOVERY event grants this screen.
-    const { data: { subscription } } = client.auth.onAuthStateChange((event) => {
-      if (event === 'PASSWORD_RECOVERY' && active) {
-        setHasRecoverySession(true);
-        setChecking(false);
-      }
-    });
-    void client.auth.getSession().then(({ data }) => {
-      if (active && !data.session) setChecking(false);
-    });
-    const timeout = setTimeout(() => {
-      if (active) setChecking(false);
-    }, 3000);
-    return () => {
-      active = false;
-      clearTimeout(timeout);
-      subscription.unsubscribe();
-    };
-  }, []);
+  const params = useLocalSearchParams<{ token?: string }>();
+  const resetToken = typeof params.token === 'string' ? params.token : null;
+  // Better Auth emails a single-use token instead of establishing a recovery
+  // session, so the token in the link is what unlocks this form.
+  const hasRecoverySession = Boolean(resetToken);
 
   const submit = async () => {
     setError(null);
@@ -55,11 +34,13 @@ export default function ResetPasswordScreen() {
       setError('The two passwords do not match.');
       return;
     }
-    if (!supabase) return;
+    if (!resetToken) {
+      setError('This reset link is missing its token. Request a fresh one.');
+      return;
+    }
     setBusy(true);
     try {
-      const { error: updateError } = await supabase.auth.updateUser({ password });
-      if (updateError) throw updateError;
+      await resetPassword(resetToken, password);
       setDone(true);
     } catch (updateError) {
       setError(updateError instanceof Error ? updateError.message : 'Could not update your password.');
@@ -69,7 +50,7 @@ export default function ResetPasswordScreen() {
   };
 
   const finish = async () => {
-    await supabase?.auth.signOut();
+    await neon?.auth.signOut();
     router.replace('/auth');
   };
 
@@ -87,16 +68,11 @@ export default function ResetPasswordScreen() {
             </View>
 
             <ClayCard style={{ padding: 24 }} elevated="lifted" radius={28}>
-              {!supabase ? (
+              {!neon ? (
                 <View style={{ gap: 12 }}>
                   <SemanticHeading style={[type.h1, { color: colors.ink }]}>Password reset unavailable.</SemanticHeading>
-                  <Notice text="Connect your Supabase project in .env to enable password reset emails." />
+                  <Notice text="Connect your Neon project in .env to enable password reset emails." />
                   <ClayButton label="Back to log in" variant="secondary" onPress={() => router.replace('/auth')} />
-                </View>
-              ) : checking ? (
-                <View style={{ gap: 8 }}>
-                  <SemanticHeading visuallyHidden>Reset password</SemanticHeading>
-                  <Text style={[type.body, { color: colors.muted }]}>Checking your reset link…</Text>
                 </View>
               ) : done ? (
                 <View style={{ gap: 14, alignItems: 'center' }}>

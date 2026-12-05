@@ -6,7 +6,7 @@ import { ClayCard } from './ClayCard';
 import { Avatar, ClayButton, ClayInput, Chip, Dialog, Notice, PressableScale, type IconName } from './ui';
 import { formatRelativeTime } from '../lib/format';
 import { postLink, shareLink } from '../lib/share';
-import { supabase } from '../lib/supabase';
+import { neon } from '../lib/neon';
 import { useSession } from '../lib/session';
 import { useTheme } from '../theme/theme';
 
@@ -72,14 +72,14 @@ export function PostCard({
       setReportError('Tell us briefly what is wrong with this post.');
       return;
     }
-    if (!supabase || !userId) {
+    if (!neon || !userId) {
       setReportError('Reporting needs a connected account.');
       return;
     }
     setReporting(true);
     setReportError(null);
     try {
-      const { error } = await supabase.from('reports').insert({
+      const { error } = await neon.from('reports').insert({
         reporter_id: userId,
         post_id: post.id,
         reason: reason.trim(),
@@ -220,7 +220,7 @@ export function PostCard({
         <View style={{ gap: 8 }}>
           <ClayButton label="Copy link" variant="secondary" icon="link" onPress={() => { setMenuOpen(false); void doShare(); }} />
           <ClayButton label="Report post" variant="danger" icon="flag" onPress={() => { setMenuOpen(false); setReportOpen(true); }} />
-          {isDemo ? <Notice text="Preview mode: reports are only sent to a connected Supabase project." /> : null}
+          {isDemo ? <Notice text="Preview mode: reports are only sent to a connected Neon project." /> : null}
         </View>
       </Dialog>
 

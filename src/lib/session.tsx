@@ -4,7 +4,7 @@ import { AppState } from 'react-native';
 import { adminApi } from './admin';
 import { DEMO_PROFILE, isDemoMode } from './demo-data';
 import { endDemoSession, hasDemoSession } from './demo-session';
-import { supabase } from './supabase';
+import { neon } from './neon';
 
 export type Profile = {
   id: string;
@@ -48,7 +48,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       return;
     }
 
-    const client = supabase;
+    const client = neon;
     if (!client) {
       setUserId(null);
       setEmail(null);
@@ -95,8 +95,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
   }, [load]);
 
   useEffect(() => {
-    if (!supabase) return;
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+    if (!neon) return;
+    const { data: { subscription } } = neon.auth.onAuthStateChange((event) => {
       if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
         void load();
       }
@@ -118,7 +118,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     } catch {
       // Auditing must never block the user from signing out.
     }
-    await supabase?.auth.signOut();
+    await neon?.auth.signOut();
     setUserId(null);
     setEmail(null);
     setProfile(null);

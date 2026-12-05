@@ -11,7 +11,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { NeonClient } from '../../lib/neon';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -49,7 +49,7 @@ import {
 } from '../../lib/reelyx';
 import { postLink, shareLink } from '../../lib/share';
 import { useSession } from '../../lib/session';
-import { supabase } from '../../lib/supabase';
+import { neon } from '../../lib/neon';
 import { useTheme } from '../../theme/theme';
 
 const NAV_COOLDOWN = 220;
@@ -103,7 +103,7 @@ export default function ReelyxScreen() {
     videosRef.current = videos;
   }, [videos]);
 
-  const hydrateEngagement = useCallback(async (items: ReelyxVideo[], client: SupabaseClient | null, viewerId: string | null) => {
+  const hydrateEngagement = useCallback(async (items: ReelyxVideo[], client: NeonClient | null, viewerId: string | null) => {
     const ids = items.map((item) => item.id);
     const authorIds = items.map((item) => item.author.id);
     if (isDemoMode || !client || !viewerId) {
@@ -141,8 +141,8 @@ export default function ReelyxScreen() {
       setFollowed(new Set());
       setCreatorStats({});
       try {
-        const client = isDemoMode ? null : supabase;
-        if (!isDemoMode && !client) throw new Error('Connect your Supabase project to watch Reelyx.');
+        const client = isDemoMode ? null : neon;
+        if (!isDemoMode && !client) throw new Error('Connect your Neon project to watch Reelyx.');
         if (!isDemoMode && !userId) throw new Error('Log in to watch Reelyx.');
 
         const page = await fetchReelyxPage({ client, offset: 0 });
@@ -178,14 +178,14 @@ export default function ReelyxScreen() {
     loadingMoreRef.current = true;
     setLoadingMore(true);
     try {
-      const client = isDemoMode ? null : supabase;
+      const client = isDemoMode ? null : neon;
       const page = await fetchReelyxPage({ client, offset: nextOffset });
       setVideos((previous) => {
         const known = new Set(previous.map((item) => item.id));
         return [...previous, ...page.items.filter((item) => !known.has(item.id))];
       });
       setNextOffset(page.nextOffset);
-      if (!isDemoMode && supabase && userId) await hydrateEngagement(page.items, supabase, userId);
+      if (!isDemoMode && neon && userId) await hydrateEngagement(page.items, neon, userId);
     } catch {
       setNextOffset(null);
       show('Could not load more Reelyx right now.', 'error');
@@ -349,9 +349,9 @@ export default function ReelyxScreen() {
     });
     setVideos((items) => items.map((item) => item.id === video.id ? { ...item, like_count: Math.max(0, item.like_count + delta) } : item));
     if (isDemoMode) return;
-    if (!supabase || !userId) return;
+    if (!neon || !userId) return;
     try {
-      await toggleReelyxLike(supabase, userId, video.id, !wasLiked);
+      await toggleReelyxLike(neon, userId, video.id, !wasLiked);
     } catch {
       setLiked((previous) => {
         const next = new Set(previous);
@@ -378,9 +378,9 @@ export default function ReelyxScreen() {
       show(wasSaved ? 'Removed from saved.' : 'Saved for later.', 'success');
       return;
     }
-    if (!supabase || !userId) return;
+    if (!neon || !userId) return;
     try {
-      await toggleReelyxSave(supabase, userId, video.id, !wasSaved);
+      await toggleReelyxSave(neon, userId, video.id, !wasSaved);
       show(wasSaved ? 'Removed from saved.' : 'Saved for later.', 'success');
     } catch (saveError) {
       setSaved((previous) => {
@@ -416,9 +416,9 @@ export default function ReelyxScreen() {
       };
     });
     try {
-      if (!isDemoMode && supabase && userId) {
-        if (next) await followReelyxCreator(supabase, userId, creatorId);
-        else await unfollowReelyxCreator(supabase, userId, creatorId);
+      if (!isDemoMode && neon && userId) {
+        if (next) await followReelyxCreator(neon, userId, creatorId);
+        else await unfollowReelyxCreator(neon, userId, creatorId);
       }
       setUnfollowTarget(null);
       show(next ? `Following ${creator.display_name}.` : `Unfollowed ${creator.display_name}.`, 'success');

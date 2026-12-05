@@ -9,7 +9,7 @@ import { DEMO_CONVERSATIONS, isDemoMode } from '../../../lib/demo-data';
 import { fetchConversation, type Conversation } from '../../../lib/messages';
 import { useSession } from '../../../lib/session';
 import { readPreference, writePreference } from '../../../lib/storage';
-import { supabase } from '../../../lib/supabase';
+import { neon } from '../../../lib/neon';
 import { useTheme } from '../../../theme/theme';
 
 export default function ChatScreen() {
@@ -47,11 +47,11 @@ export default function ChatScreen() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (isDemoMode || !supabase || !userId) return;
+    if (isDemoMode || !neon || !userId) return;
     let active = true;
     void (async () => {
       try {
-        const row = await fetchConversation(supabase, userId, id);
+        const row = await fetchConversation(neon, userId, id);
         if (!active) return;
         if (!row) setError('This conversation is not available.');
         else setConversation(row);

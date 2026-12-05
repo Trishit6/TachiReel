@@ -20,6 +20,8 @@ import {
 import Feather from '@expo/vector-icons/Feather';
 import { ClayCard } from './ClayCard';
 import { SemanticHeading } from './SemanticHeading';
+import { isKeyboardFocus } from '../lib/a11y';
+import { invalidateAvatarUrl, resolveAvatarUrl } from '../lib/media';
 import { surfaceTransition, useTheme } from '../theme/theme';
 
 export { ClayCard } from './ClayCard';
@@ -57,8 +59,31 @@ export function Avatar({
 }) {
   const { colors } = useTheme();
   const tint = colors[pastelFor(name || 'TachiReel')];
-  const [failed, setFailed] = useState(false);
-  const showImage = Boolean(uri) && !failed;
+  const [retry, setRetry] = useState(0);
+  const [avatarState, setAvatarState] = useState<{ key: string; url: string | null; failed: boolean } | null>(null);
+  const key = `${uri ?? ''}|${retry}`;
+
+  useEffect(() => {
+    let active = true;
+    if (!uri) return;
+    void resolveAvatarUrl(uri)
+      .then((url) => {
+        if (active) setAvatarState({ key, url, failed: false });
+      })
+      .catch(() => {
+        if (!active) return;
+        // A legacy signed URL may still be usable if re-signing fails.
+        setAvatarState({ key, url: /^https?:\/\//i.test(uri) ? uri : null, failed: false });
+      });
+    return () => {
+      active = false;
+    };
+  }, [key, uri]);
+
+  const current = avatarState?.key === key ? avatarState : null;
+  const resolved = current?.url ?? null;
+  const failed = current?.failed ?? false;
+  const showImage = Boolean(resolved) && !failed;
   const outer = size + (ring ? 6 : 0);
 
   return (
@@ -77,8 +102,15 @@ export function Avatar({
       {showImage ? (
         <View style={{ width: size, height: size, borderRadius: size / 2, overflow: 'hidden' }}>
           <Animated.Image
-            source={{ uri: uri ?? undefined }}
-            onError={() => setFailed(true)}
+            source={{ uri: resolved ?? undefined }}
+            onError={() => {
+              if (retry === 0) {
+                invalidateAvatarUrl(uri);
+                setRetry(1);
+              } else {
+                setAvatarState((state) => (state ? { ...state, failed: true } : state));
+              }
+            }}
             style={{ width: size, height: size }}
             resizeMode="cover"
           />
@@ -116,7 +148,7 @@ export function PressableScale({
   onHoverOut,
   onFocus,
   onBlur,
-  focusRingMode = 'default',
+  focusRingMode = 'keyboard',
   accessibilityState,
 }: {
   children: ReactNode;
@@ -155,14 +187,7 @@ export function PressableScale({
 
   const syncKeyboardFocus = (event?: any) => {
     if (focusRingMode !== 'keyboard' || Platform.OS !== 'web') return;
-    let keyboard = true;
-    try {
-      const target = event?.currentTarget ?? (typeof document !== 'undefined' ? document.activeElement : null);
-      keyboard = typeof target?.matches === 'function' ? target.matches(':focus-visible') : true;
-    } catch {
-      keyboard = true;
-    }
-    setKeyboardFocus(keyboard);
+    setKeyboardFocus(isKeyboardFocus(event));
   };
 
   const handleFocus = (event: any) => {
@@ -400,6 +425,13 @@ export function ClayInput({
 }) {
   const { colors, radii, type } = useTheme();
   const [focused, setFocused] = useState(false);
+  const [keyboardFocus, setKeyboardFocus] = useState(false);
+  const [pointerFocus, setPointerFocus] = useState(false);
+  // Text inputs always match :focus-visible, so track pointer intent too.
+  const pointerProps = Platform.OS === 'web'
+    ? ({ onPointerDown: () => setPointerFocus(true) } as unknown as TextInputProps)
+    : {};
+  const showKeyboardRing = keyboardFocus && !pointerFocus;
 
   return (
     <View style={[{ gap: 6 }, style]}>
@@ -413,7 +445,7 @@ export function ClayInput({
           minHeight: multiline ? 112 : 48,
           borderRadius: radii.input,
           borderWidth: 1,
-          borderColor: error ? colors.danger : focused ? colors.focus : colors.inputBorder,
+          borderColor: error ? colors.danger : showKeyboardRing ? colors.focus : colors.inputBorder,
           backgroundColor: colors.input,
           ...surfaceTransition(),
           flexDirection: 'row',
@@ -421,13 +453,14 @@ export function ClayInput({
           paddingHorizontal: 14,
           paddingVertical: multiline ? 10 : 0,
           gap: 10,
-          ...(Platform.OS === 'web' && focused && !error
+          ...(Platform.OS === 'web' && showKeyboardRing && !error
             ? { outlineStyle: 'solid' as const, outlineWidth: 2, outlineColor: colors.focus, outlineOffset: 2 }
             : {}),
         }}
       >
         {icon ? <Feather name={icon} size={17} color={focused ? colors.focus : colors.muted} style={{ marginTop: multiline ? 4 : 0 }} /> : null}
         <TextInput
+          {...pointerProps}
           {...rest}
           accessibilityLabel={rest.accessibilityLabel ?? label}
           multiline={multiline}
@@ -436,10 +469,13 @@ export function ClayInput({
           selectionColor={colors.focus}
           onFocus={(event) => {
             setFocused(true);
+            setKeyboardFocus(isKeyboardFocus(event));
             rest.onFocus?.(event);
           }}
           onBlur={(event) => {
             setFocused(false);
+            setKeyboardFocus(false);
+            setPointerFocus(false);
             rest.onBlur?.(event);
           }}
           style={[

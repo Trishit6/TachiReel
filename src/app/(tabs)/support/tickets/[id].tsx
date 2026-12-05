@@ -22,10 +22,11 @@ import {
   addSupportReply,
   fetchSupportTicketDetail,
   setSupportTicketStatus,
+  type SupportAttachment,
   type SupportStatus,
   type SupportTicketMessage,
 } from '../../../../lib/support';
-import { supabase } from '../../../../lib/supabase';
+import { neon } from '../../../../lib/neon';
 import { useTheme } from '../../../../theme/theme';
 
 const STATUS_LABEL: Record<SupportStatus, string> = {
@@ -39,7 +40,7 @@ export default function SupportTicketDetailScreen() {
   const { colors, type } = useTheme();
   const { id, uploadError } = useLocalSearchParams<{ id?: string; uploadError?: string }>();
   const { userId, profile } = useSession();
-  const canUseBackend = !isDemoMode && Boolean(supabase && userId && id);
+  const canUseBackend = !isDemoMode && Boolean(neon && userId && id);
 
   const [detail, setDetail] = useState<Awaited<ReturnType<typeof fetchSupportTicketDetail>> | null>(null);
   const [reply, setReply] = useState('');
@@ -50,9 +51,9 @@ export default function SupportTicketDetailScreen() {
   const loadedRef = useRef<string | null>(null);
 
   const load = useCallback(async () => {
-    if (!supabase || !id) return;
+    if (!neon || !id) return;
     try {
-      setDetail(await fetchSupportTicketDetail(supabase, id));
+      setDetail(await fetchSupportTicketDetail(neon, id));
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Could not load this ticket.');
     } finally {
@@ -68,11 +69,11 @@ export default function SupportTicketDetailScreen() {
 
   const sendReply = async () => {
     const text = reply.trim();
-    if (!text || !supabase || !userId || !id) return;
+    if (!text || !neon || !userId || !id) return;
     setSending(true);
     setError(null);
     try {
-      await addSupportReply(supabase, { userId, ticketId: id, body: text });
+      await addSupportReply(neon, { userId, ticketId: id, body: text });
       setReply('');
       await load();
     } catch (replyError) {
@@ -83,11 +84,11 @@ export default function SupportTicketDetailScreen() {
   };
 
   const changeStatus = async (status: 'open' | 'resolved' | 'closed') => {
-    if (!supabase || !id) return;
+    if (!neon || !id) return;
     setStatusBusy(true);
     setError(null);
     try {
-      await setSupportTicketStatus(supabase, id, status);
+      await setSupportTicketStatus(neon, id, status);
       await load();
     } catch (statusError) {
       setError(statusError instanceof Error ? statusError.message : 'Could not change the ticket status.');
@@ -101,7 +102,7 @@ export default function SupportTicketDetailScreen() {
       <View style={{ flex: 1, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
         <SemanticHeading visuallyHidden>Support ticket</SemanticHeading>
         <ClayCard style={{ width: '100%', maxWidth: 520, padding: 12 }}>
-          <EmptyState icon="file-text" title="Tickets need a connected backend." description="Connect Supabase and apply the support schema to open and read private tickets." />
+          <EmptyState icon="file-text" title="Tickets need a connected backend." description="Connect Neon and apply the support schema to open and read private tickets." />
         </ClayCard>
         <View style={{ marginTop: 14 }}>
           <ClayButton label="Back to Help & Support" icon="arrow-left" onPress={() => router.push('/(tabs)/support')} />
@@ -133,7 +134,7 @@ export default function SupportTicketDetailScreen() {
     );
   }
 
-  const status = detail.ticket.status;
+  const status = detail.ticket.status as SupportStatus;
 
   return (
     <ScrollView
@@ -171,7 +172,7 @@ export default function SupportTicketDetailScreen() {
 
       <ClayCard style={{ padding: 18, gap: 16 }} elevated="soft">
         <Text style={[type.h3, { color: colors.ink }]}>Conversation</Text>
-        {detail.messages.map((message) => <MessageBubble key={message.id} message={message} isOwn={message.author_role === 'user'} displayName={message.author?.display_name ?? (message.author_role === 'support' ? 'TachiReel Support' : profile?.display_name ?? 'You')} />)}
+        {detail.messages.map((message: SupportTicketMessage) => <MessageBubble key={message.id} message={message} isOwn={message.author_role === 'user'} displayName={message.author?.display_name ?? (message.author_role === 'support' ? 'TachiReel Support' : profile?.display_name ?? 'You')} />)}
       </ClayCard>
 
       <ClayCard style={{ padding: 18, gap: 10 }} elevated="soft">
@@ -194,7 +195,7 @@ export default function SupportTicketDetailScreen() {
         {detail.attachments.length === 0 ? (
           <Text style={[type.small, { color: colors.muted }]}>No files were added to this ticket.</Text>
         ) : (
-          detail.attachments.map((attachment) => (
+          detail.attachments.map((attachment: SupportAttachment) => (
             <Pressable
               key={attachment.id}
               disabled={!attachment.signed_url}

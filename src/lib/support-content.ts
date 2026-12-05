@@ -148,7 +148,7 @@ export const SUPPORT_FAQS: SupportFaq[] = [
 export type SupportSearchResult = { article: SupportArticle; score: number };
 
 // Admin-published help content is layered in front of the built-in guides when
-// supabase/admin_schema.sql has been applied. The static guides remain the safe
+// neon/admin_schema.sql has been applied. The static guides remain the safe
 // fallback in Preview mode and while the migration is not deployed.
 let publishedArticles: SupportArticle[] = [];
 let publishedFaqs: SupportFaq[] = [];

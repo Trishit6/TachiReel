@@ -6,7 +6,7 @@ import Feather from '@expo/vector-icons/Feather';
 import { TachiReelMark, TachiReelWordmark } from '../components/Brand';
 import { SemanticHeading } from '../components/SemanticHeading';
 import { Avatar, ClayButton, ClayCard, ClayInput, Notice } from '../components/ui';
-import { supabase } from '../lib/supabase';
+import { neon } from '../lib/neon';
 import { useTheme } from '../theme/theme';
 
 type ConsentStatus = 'pending' | 'approved' | 'declined' | 'expired';
@@ -42,7 +42,7 @@ export default function GuardianConsentScreen() {
   const [outcome, setOutcome] = useState<ConsentOutcome>(null);
 
   useEffect(() => {
-    const client = supabase;
+    const client = neon;
     if (!lookupToken || !client) return;
     let active = true;
     void (async () => {
@@ -89,7 +89,7 @@ export default function GuardianConsentScreen() {
   };
 
   const respond = async (decision: 'approve' | 'decline') => {
-    const client = supabase;
+    const client = neon;
     if (!client || !lookupToken) return;
     if (decision === 'approve' && guardianName.trim().length < 2) {
       setError('Enter your full name to confirm consent.');
@@ -145,14 +145,14 @@ export default function GuardianConsentScreen() {
               </View>
             </View>
 
-            {!supabase ? (
+            {!neon ? (
               <ClayCard style={{ padding: 24, alignItems: 'center', gap: 12 }}>
                 <View style={{ width: 66, height: 66, borderRadius: 24, backgroundColor: colors.mintSoft, alignItems: 'center', justifyContent: 'center' }}>
                   <Feather name="shield" size={28} color={colors.success} />
                 </View>
                 <SemanticHeading style={[type.h2, { color: colors.ink, textAlign: 'center' }]}>Consent review is offline.</SemanticHeading>
                 <Text style={[type.small, { color: colors.muted, textAlign: 'center' }]}>
-                  Add your Supabase URL and anon key to the .env file to review guardian consent requests.
+                  Set EXPO_PUBLIC_NEON_URL in the .env file to review guardian consent requests.
                 </Text>
                 <ClayButton label="Back to sign in" variant="secondary" onPress={() => router.replace('/auth')} />
               </ClayCard>

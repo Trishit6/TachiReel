@@ -1,7 +1,7 @@
 /* =============================================================================
- * TachiReel Admin Panel — additive, idempotent Supabase migration.
+ * TachiReel Admin Panel — additive, idempotent Neon migration.
  *
- * Apply this AFTER supabase/schema.sql. It never rewrites user data. Every
+ * Apply this AFTER neon/schema.sql. It never rewrites user data. Every
  * privileged operation is a SECURITY DEFINER RPC that checks the caller's
  * admin role in Postgres. The browser never receives a service-role key and
  * cannot grant itself a role.
@@ -136,7 +136,7 @@ as $$
   select exists (
     select 1
     from public.admin_roles r
-    join auth.users u on u.id = r.user_id
+    join neon_auth.user u on u.id = r.user_id
     where r.user_id = p_user_id
       and r.role = 'super_admin'
       and lower(coalesce(u.email, '')) = 'admin@admin.com'
@@ -144,7 +144,7 @@ as $$
 $$;
 
 revoke all on function private.is_bootstrap_super_admin(uuid) from public;
-revoke all on function private.is_bootstrap_super_admin(uuid) from anon;
+revoke all on function private.is_bootstrap_super_admin(uuid) from anonymous;
 revoke all on function private.is_bootstrap_super_admin(uuid) from authenticated;
 
 create or replace function private.require_admin_permission(p_permission text)
@@ -484,42 +484,6 @@ create policy "users can read likes on readable posts" on public.post_likes for 
   )
 );
 
-drop policy if exists "users can read post media for reviewed posts" on storage.objects;
-drop policy if exists "users can read post media for visible reviewed posts" on storage.objects;
-create policy "users can read post media for visible reviewed posts" on storage.objects for select to authenticated using (
-  bucket_id = 'post-media' and exists (
-    select 1
-    from public.posts p
-    join public.profiles viewer on viewer.id = auth.uid() and viewer.account_status = 'active'
-    where p.media_key = storage.objects.name
-      and p.sensitive_review_status = 'safe'
-      and (
-        p.author_id = auth.uid()
-        or (p.visibility = 'public' and exists (
-          select 1 from public.profiles author
-          where author.id = p.author_id and author.account_status = 'active'
-            and (not author.is_minor or author.guardian_consent_status = 'verified')
-        ))
-        or (p.visibility = 'followers' and exists (
-          select 1 from public.follows f
-          where f.follower_id = auth.uid() and f.followed_id = p.author_id and f.status = 'accepted'
-        ))
-      )
-  )
-);
-
--- Admins must be able to preview private media for moderation. User policies stay intact.
-drop policy if exists "admins can read post media" on storage.objects;
-create policy "admins can read post media" on storage.objects for select to authenticated
-using (bucket_id = 'post-media' and private.has_admin_permission('posts.manage'));
-
-drop policy if exists "admins can read avatars" on storage.objects;
-create policy "admins can read avatars" on storage.objects for select to authenticated
-using (bucket_id = 'avatars' and private.has_admin_permission('users.view'));
-
-drop policy if exists "admins can read support attachments" on storage.objects;
-create policy "admins can read support attachments" on storage.objects for select to authenticated
-using (bucket_id = 'support-attachments' and private.has_admin_permission('tickets.manage'));
 
 -- Close the author self-approval loophole without blocking service-role tooling.
 create or replace function public.protect_post_review_fields()
@@ -690,7 +654,7 @@ as $$
 $$;
 
 revoke all on function public.get_my_notifications() from public;
-revoke all on function public.get_my_notifications() from anon;
+revoke all on function public.get_my_notifications() from anonymous;
 grant execute on function public.get_my_notifications() to authenticated;
 
 -- -----------------------------------------------------------------------------
@@ -722,7 +686,7 @@ as $$
     u.email
   from public.admin_roles r
   join public.profiles p on p.id = r.user_id
-  left join auth.users u on u.id = r.user_id
+  left join neon_auth.user u on u.id = r.user_id
   where r.user_id = auth.uid() and r.is_active and p.account_status = 'active';
 $$;
 
@@ -1031,7 +995,7 @@ begin
       (select count(*)::int from public.reports x where x.reported_user_id = p.id) as report_count,
       (select count(*)::int from public.admin_user_warnings x where x.user_id = p.id) as warning_count
     from public.profiles p
-    left join auth.users u on u.id = p.id
+    left join neon_auth.user u on u.id = p.id
     left join public.admin_roles r on r.user_id = p.id and r.is_active
     where (p_search is null or p_search = '' or
       p.display_name ilike '%' || p_search || '%' or
@@ -1135,7 +1099,7 @@ begin
     ), '[]'::jsonb)
   ) into v_result
   from public.profiles p
-  left join auth.users u on u.id = p.id
+  left join neon_auth.user u on u.id = p.id
   left join public.admin_roles r on r.user_id = p.id and r.is_active
   where p.id = p_user_id;
 
@@ -1211,7 +1175,7 @@ begin
         updated_at = now()
     where id = p_user_id;
   elsif p_action = 'delete' then
-    delete from auth.users where id = p_user_id;
+    delete from neon_auth.user where id = p_user_id;
   end if;
 
   v_changes := v_changes || jsonb_build_object('action', p_action, 'value', p_value);
@@ -2266,7 +2230,7 @@ as $$
 $$;
 
 revoke all on function public.get_published_help_content() from public;
-grant execute on function public.get_published_help_content() to anon, authenticated;
+grant execute on function public.get_published_help_content() to anonymous, authenticated;
 
 create or replace function public.admin_list_assignees()
 returns jsonb
@@ -2300,7 +2264,7 @@ begin
            creator.username as created_by_username
     from public.admin_roles r
     join public.profiles p on p.id = r.user_id
-    left join auth.users u on u.id = r.user_id
+    left join neon_auth.user u on u.id = r.user_id
     left join public.profiles creator on creator.id = r.created_by
   ) x;
   return jsonb_build_object('items', v_items);
@@ -2382,7 +2346,7 @@ begin
     )
   loop
     execute format('revoke all on function %s from public', r.sig);
-    execute format('revoke all on function %s from anon', r.sig);
+    execute format('revoke all on function %s from anonymous', r.sig);
     execute format('grant execute on function %s to authenticated', r.sig);
   end loop;
 end $$;
@@ -2402,7 +2366,7 @@ begin
     )
   loop
     execute format('revoke all on function %s from public', r.sig);
-    execute format('revoke all on function %s from anon', r.sig);
+    execute format('revoke all on function %s from anonymous', r.sig);
     execute format('revoke all on function %s from authenticated', r.sig);
   end loop;
 end $$;
@@ -2426,14 +2390,14 @@ on conflict (key) do nothing;
 /* =============================================================================
  * BOOTSTRAP
  *
- * After applying this file and supabase/admin_rbac_v2.sql, provision the
- * official initial Super Admin (admin@admin.com) with the server-side script:
+ * After applying this file and neon/admin_rbac_v2.sql, sign up the official
+ * initial Super Admin (admin@admin.com) and open the app once, then grant the
+ * role with the server-side script:
  *
- *   SUPABASE_URL=https://<project>.supabase.co \
- *   SUPABASE_SERVICE_ROLE_KEY=<service-role-key> \
+ *   DATABASE_URL=postgresql://... \
  *   npm run seed:super-admin
  *
- * It is idempotent, never sets a password, and prints a one-time recovery link.
- * Do not add a client-side "make admin" screen. All later admin accounts are
- * created from Administrators / Roles & Permissions by an existing Super Admin.
+ * It is idempotent, creates no users, and never sets a password. Do not add a
+ * client-side "make admin" screen. All later admin accounts are created from
+ * Administrators / Roles & Permissions by an existing Super Admin.
  * =========================================================================== */

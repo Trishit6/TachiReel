@@ -8,7 +8,7 @@ import { HeroSection } from '../components/hero/HeroSection';
 import { ClayButton, ClayCard } from '../components/ui';
 import { hasDemoSession } from '../lib/demo-session';
 import { readPreference } from '../lib/storage';
-import { supabase } from '../lib/supabase';
+import { neon } from '../lib/neon';
 import { useTheme } from '../theme/theme';
 
 const FEATURES = [
@@ -54,17 +54,17 @@ export default function IndexScreen() {
           router.replace('/(tabs)/home');
           return;
         }
-        if (!supabase) return;
-        const { data } = await supabase.auth.getSession();
+        if (!neon) return;
+        const { data } = await neon.auth.getSession();
         if (!active || !data.session) return;
 
         const remembered = await readPreference('tachireel.remember');
         if (remembered === '0') {
-          await supabase.auth.signOut();
+          await neon.auth.signOut();
           return;
         }
 
-        const { data: profile } = await supabase
+        const { data: profile } = await neon
           .from('profiles')
           .select('account_status')
           .eq('id', data.session.user.id)
@@ -73,7 +73,7 @@ export default function IndexScreen() {
         if (profile?.account_status === 'pending_guardian') router.replace('/guardian-pending');
         else if (profile?.account_status === 'active') router.replace('/(tabs)/home');
         else {
-          await supabase.auth.signOut();
+          await neon.auth.signOut();
         }
       } catch {
         // Keep the public landing page available when the session check fails.

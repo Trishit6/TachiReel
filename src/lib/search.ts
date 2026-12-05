@@ -2,13 +2,13 @@
  * Shared search suggestions for the global navbar.
  *
  * Uses the same data sources as the app: demo content in preview mode, and the
- * existing Supabase tables (profiles + safe posts) when a project is connected.
+ * existing Neon tables (profiles + safe posts) when a project is connected.
  * There is no separate places table, so place suggestions are derived from
  * post captions with a small vocabulary of common places and moods.
  */
 import { DEMO_PEOPLE, DEMO_POSTS, isDemoMode, type DemoPerson } from './demo-data';
 import { signPaths } from './posts';
-import { supabase } from './supabase';
+import { neon } from './neon';
 
 export type SearchGroup = 'People' | 'Posts' | 'Hashtags' | 'Places';
 
@@ -112,7 +112,7 @@ type PostRow = {
 };
 
 async function liveSuggestions(query: string): Promise<SearchSuggestion[]> {
-  const client = supabase;
+  const client = neon;
   if (!client) return [];
   const q = query.trim().replace(/[%_,]/g, ' ').slice(0, 60).trim();
   if (!q) return [];

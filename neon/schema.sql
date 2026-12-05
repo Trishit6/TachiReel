@@ -5,7 +5,7 @@ create type public.content_visibility as enum ('public', 'followers', 'private')
 create type public.report_status as enum ('open', 'reviewing', 'resolved', 'dismissed');
 
 create table public.profiles (
-  id uuid primary key references auth.users(id) on delete cascade,
+  id uuid primary key references neon_auth.user(id) on delete cascade,
   username text unique not null check (char_length(username) between 3 and 30),
   display_name text not null check (char_length(display_name) between 1 and 60),
   date_of_birth date not null,
@@ -277,7 +277,7 @@ as $$
 $$;
 
 revoke execute on function public.get_my_conversations() from public;
-revoke execute on function public.get_my_conversations() from anon;
+revoke execute on function public.get_my_conversations() from anonymous;
 grant execute on function public.get_my_conversations() to authenticated;
 
 alter table public.profiles enable row level security;
@@ -415,7 +415,7 @@ end;
 $$;
 
 revoke execute on function public.respond_to_follow_request(uuid, boolean) from public;
-revoke execute on function public.respond_to_follow_request(uuid, boolean) from anon;
+revoke execute on function public.respond_to_follow_request(uuid, boolean) from anonymous;
 grant execute on function public.respond_to_follow_request(uuid, boolean) to authenticated;
 
 -- Security definer so a target can review a private requester's public identity
@@ -444,7 +444,7 @@ as $$
 $$;
 
 revoke execute on function public.get_my_follow_requests() from public;
-revoke execute on function public.get_my_follow_requests() from anon;
+revoke execute on function public.get_my_follow_requests() from anonymous;
 grant execute on function public.get_my_follow_requests() to authenticated;
 
 create policy "users can read likes on readable posts" on public.post_likes for select to authenticated using (exists (select 1 from public.posts p where p.id = post_id));
@@ -470,46 +470,64 @@ create policy "users can unblock accounts" on public.blocks for delete to authen
 -- read their own requests so the pending screen can show the shared link and status.
 create policy "minors can read their own consent requests" on public.guardian_consent_requests for select to authenticated using (minor_id = auth.uid());
 
-create or replace function public.create_profile_for_signup()
-returns trigger
+create or replace function public.create_profile(
+  p_username text,
+  p_display_name text,
+  p_date_of_birth date,
+  p_country text default 'IN',
+  p_profile_visibility public.content_visibility default 'public',
+  p_sensitive_content_opt_in boolean default false
+)
+returns public.profiles
 language plpgsql
 security definer
 set search_path = ''
 as $$
 declare
-  parsed_dob date;
   calculated_minor boolean;
-  requested_username text;
+  created public.profiles;
 begin
-  parsed_dob := (new.raw_user_meta_data ->> 'date_of_birth')::date;
-  if parsed_dob is null or parsed_dob > current_date then
+  if auth.uid() is null then
+    raise exception 'Sign in before creating a profile';
+  end if;
+  if p_date_of_birth is null or p_date_of_birth > current_date then
     raise exception 'A valid date of birth is required';
   end if;
-  calculated_minor := age(current_date, parsed_dob) < interval '18 years';
-  requested_username := coalesce(nullif(new.raw_user_meta_data ->> 'username', ''), 'user_' || substr(new.id::text, 1, 12));
+  if p_username is null or p_username !~ '^[A-Za-z0-9._]{3,30}$' then
+    raise exception 'Choose a username between 3 and 30 characters';
+  end if;
+
+  if exists (select 1 from public.profiles where id = auth.uid()) then
+    select * into created from public.profiles where id = auth.uid();
+    return created;
+  end if;
+
+  calculated_minor := age(current_date, p_date_of_birth) < interval '18 years';
 
   insert into public.profiles (
     id, username, display_name, date_of_birth, country_code, is_minor,
     guardian_consent_status, account_status, profile_visibility, sensitive_content_opt_in
   ) values (
-    new.id,
-    requested_username,
-    coalesce(nullif(new.raw_user_meta_data ->> 'display_name', ''), requested_username),
-    parsed_dob,
-    coalesce(new.raw_user_meta_data ->> 'country', 'IN'),
+    auth.uid(),
+    lower(p_username),
+    coalesce(nullif(trim(p_display_name), ''), p_username),
+    p_date_of_birth,
+    coalesce(nullif(trim(p_country), ''), 'IN'),
     calculated_minor,
     case when calculated_minor then 'pending' else 'not_required' end,
     case when calculated_minor then 'pending_guardian'::public.account_status else 'active'::public.account_status end,
-    case when calculated_minor then 'private'::public.content_visibility else 'public'::public.content_visibility end,
-    false
-  );
-  return new;
+    case when calculated_minor then 'private'::public.content_visibility else p_profile_visibility end,
+    case when calculated_minor then false else coalesce(p_sensitive_content_opt_in, false) end
+  )
+  returning * into created;
+
+  return created;
 end;
 $$;
 
-create trigger on_auth_user_created
-  after insert on auth.users
-  for each row execute procedure public.create_profile_for_signup();
+revoke execute on function public.create_profile(text, text, date, text, public.content_visibility, boolean) from public;
+revoke execute on function public.create_profile(text, text, date, text, public.content_visibility, boolean) from anonymous;
+grant execute on function public.create_profile(text, text, date, text, public.content_visibility, boolean) to authenticated;
 
 create or replace function public.protect_profile_safety_fields()
 returns trigger
@@ -582,7 +600,7 @@ end;
 $$;
 
 revoke execute on function public.request_guardian_consent(text) from public;
-revoke execute on function public.request_guardian_consent(text) from anon;
+revoke execute on function public.request_guardian_consent(text) from anonymous;
 grant execute on function public.request_guardian_consent(text) to authenticated;
 
 create or replace function public.get_guardian_consent(token_input text)
@@ -618,7 +636,7 @@ end;
 $$;
 
 revoke execute on function public.get_guardian_consent(text) from public;
-grant execute on function public.get_guardian_consent(text) to anon, authenticated;
+grant execute on function public.get_guardian_consent(text) to anonymous, authenticated;
 
 create or replace function public.respond_to_guardian_consent(
   token_input text,
@@ -708,66 +726,10 @@ end;
 $$;
 
 revoke execute on function public.respond_to_guardian_consent(text, text, text) from public;
-grant execute on function public.respond_to_guardian_consent(text, text, text) to anon, authenticated;
+grant execute on function public.respond_to_guardian_consent(text, text, text) to anonymous, authenticated;
 
-insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('avatars', 'avatars', false, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
-on conflict (id) do nothing;
 
-create policy "users can upload their own avatar" on storage.objects for insert to authenticated with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
-create policy "users can update their own avatar" on storage.objects for update to authenticated using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text) with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
-create policy "users can view avatars for visible profiles" on storage.objects for select to authenticated using (bucket_id = 'avatars' and exists (
-  select 1 from public.profiles p
-  where p.id::text = (storage.foldername(name))[1]
-    and (
-      p.id = auth.uid()
-      or (
-        p.account_status = 'active'
-        and exists (
-          select 1 from public.profiles viewer
-          where viewer.id = auth.uid()
-            and viewer.account_status = 'active'
-            and (not viewer.is_minor or viewer.guardian_consent_status = 'verified')
-        )
-        and (
-          (p.profile_visibility = 'public' and (not p.is_minor or p.guardian_consent_status = 'verified') and not private.profiles_are_blocked(auth.uid(), p.id))
-          or private.follow_is_eligible(auth.uid(), p.id)
-        )
-      )
-    )
-));
 
-insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('post-media', 'post-media', false, 52428800, array[
-  'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif',
-  'video/mp4', 'video/quicktime', 'video/webm'
-])
-on conflict (id) do nothing;
-
-create policy "users can upload their own post media" on storage.objects for insert to authenticated with check (
-  bucket_id = 'post-media' and (storage.foldername(name))[1] = auth.uid()::text
-);
-create policy "users can delete their own post media" on storage.objects for delete to authenticated using (
-  bucket_id = 'post-media' and (storage.foldername(name))[1] = auth.uid()::text
-);
-create policy "users can read post media for visible reviewed posts" on storage.objects for select to authenticated using (
-  bucket_id = 'post-media' and exists (
-    select 1
-    from public.posts p
-    join public.profiles viewer on viewer.id = auth.uid() and viewer.account_status = 'active'
-    where (p.media_key = storage.objects.name or p.thumbnail_key = storage.objects.name)
-      and p.sensitive_review_status = 'safe'
-      and (
-        p.author_id = auth.uid()
-        or (p.visibility = 'public' and exists (
-          select 1 from public.profiles author
-          where author.id = p.author_id and author.account_status = 'active'
-            and (not author.is_minor or author.guardian_consent_status = 'verified')
-        ) and not private.profiles_are_blocked(auth.uid(), p.author_id))
-        or (p.visibility = 'followers' and private.follow_is_eligible(auth.uid(), p.author_id))
-      )
-  )
-);
 
 -- ============================================================================
 -- Redesign additions
@@ -866,7 +828,7 @@ end;
 $$;
 
 revoke execute on function public.start_conversation(uuid) from public;
-revoke execute on function public.start_conversation(uuid) from anon;
+revoke execute on function public.start_conversation(uuid) from anonymous;
 grant execute on function public.start_conversation(uuid) to authenticated;
 
 -- Derived notification feed: likes/comments on my posts plus new followers.
@@ -971,7 +933,7 @@ as $$
 $$;
 
 revoke execute on function public.get_my_notifications() from public;
-revoke execute on function public.get_my_notifications() from anon;
+revoke execute on function public.get_my_notifications() from anonymous;
 grant execute on function public.get_my_notifications() to authenticated;
 
 /* =============================================================================
@@ -1111,7 +1073,7 @@ end;
 $$;
 
 revoke execute on function public.set_my_support_ticket_status(uuid, text) from public;
-revoke execute on function public.set_my_support_ticket_status(uuid, text) from anon;
+revoke execute on function public.set_my_support_ticket_status(uuid, text) from anonymous;
 grant execute on function public.set_my_support_ticket_status(uuid, text) to authenticated;
 
 create or replace function public.get_my_support_stats()
@@ -1132,7 +1094,7 @@ as $$
 $$;
 
 revoke execute on function public.get_my_support_stats() from public;
-revoke execute on function public.get_my_support_stats() from anon;
+revoke execute on function public.get_my_support_stats() from anonymous;
 grant execute on function public.get_my_support_stats() to authenticated;
 
 -- Reelyx creator counts are public activity, read through a definer so RLS on
@@ -1152,43 +1114,5 @@ as $$
 $$;
 
 revoke execute on function public.get_reelyx_creator_stats(uuid[]) from public;
-revoke execute on function public.get_reelyx_creator_stats(uuid[]) from anon;
+revoke execute on function public.get_reelyx_creator_stats(uuid[]) from anonymous;
 grant execute on function public.get_reelyx_creator_stats(uuid[]) to authenticated;
-
-insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values (
-  'support-attachments',
-  'support-attachments',
-  false,
-  10485760,
-  array['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'text/plain']
-)
-on conflict (id) do update set
-  public = false,
-  file_size_limit = excluded.file_size_limit,
-  allowed_mime_types = excluded.allowed_mime_types;
-
-drop policy if exists "users can upload support attachments" on storage.objects;
-create policy "users can upload support attachments" on storage.objects
-  for insert to authenticated with check (
-    bucket_id = 'support-attachments'
-    and (storage.foldername(name))[1] = auth.uid()::text
-  );
-
-drop policy if exists "users can read their support attachments" on storage.objects;
-create policy "users can read their support attachments" on storage.objects
-  for select to authenticated using (
-    bucket_id = 'support-attachments'
-    and (storage.foldername(name))[1] = auth.uid()::text
-    and exists (
-      select 1 from public.support_ticket_attachments a
-      where a.storage_path = name and a.user_id = auth.uid()
-    )
-  );
-
-drop policy if exists "users can delete their support attachments" on storage.objects;
-create policy "users can delete their support attachments" on storage.objects
-  for delete to authenticated using (
-    bucket_id = 'support-attachments'
-    and (storage.foldername(name))[1] = auth.uid()::text
-  );

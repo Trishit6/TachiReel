@@ -9,7 +9,7 @@ import { PostCard } from '../../../components/PostCard';
 import { DEMO_POSTS, isDemoMode } from '../../../lib/demo-data';
 import { attachMedia, fetchLikedIds, fetchSavedIds, toggleLike, toggleSaved, type FeedPost } from '../../../lib/posts';
 import { useSession } from '../../../lib/session';
-import { supabase } from '../../../lib/supabase';
+import { neon } from '../../../lib/neon';
 import { useTheme } from '../../../theme/theme';
 
 type Row = {
@@ -58,8 +58,8 @@ export default function PostDetailScreen() {
       setError(null);
       return;
     }
-    const client = supabase;
-    if (!client) throw new Error('Connect your Supabase project to open posts.');
+    const client = neon;
+    if (!client) throw new Error('Connect your Neon project to open posts.');
     if (!userId) throw new Error('Log in to open posts.');
 
     const { data, error: postError } = await client
@@ -121,9 +121,9 @@ export default function PostDetailScreen() {
     setLiked(!wasLiked);
     setPost({ ...post, like_count: Math.max(0, post.like_count + (wasLiked ? -1 : 1)) });
     if (isDemoMode) return;
-    if (!supabase || !userId) return;
+    if (!neon || !userId) return;
     try {
-      await toggleLike(supabase, userId, post.id, !wasLiked);
+      await toggleLike(neon, userId, post.id, !wasLiked);
     } catch (likeError) {
       setLiked(wasLiked);
       setPost({ ...post });
@@ -136,9 +136,9 @@ export default function PostDetailScreen() {
     const wasSaved = saved;
     setSaved(!wasSaved);
     if (isDemoMode) return;
-    if (!supabase || !userId) return;
+    if (!neon || !userId) return;
     try {
-      await toggleSaved(supabase, userId, post.id, !wasSaved);
+      await toggleSaved(neon, userId, post.id, !wasSaved);
       setNotice(wasSaved ? 'Removed from saved posts.' : 'Saved for later.');
     } catch (saveError) {
       setSaved(wasSaved);

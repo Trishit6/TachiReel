@@ -1,0 +1,12 @@
+name = "tachireel-media"
+main = "index.ts"
+compatibility_date = "2026-12-05"
+
+# Set secrets with:
+#   npx wrangler secret put R2_ACCOUNT_ID
+#   npx wrangler secret put R2_ACCESS_KEY_ID
+#   npx wrangler secret put R2_SECRET_ACCESS_KEY
+#   npx wrangler secret put NEON_AUTH_JWKS_URL
+
+[vars]
+APP_ORIGIN = "http://localhost:8081"

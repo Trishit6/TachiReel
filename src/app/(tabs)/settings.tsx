@@ -7,7 +7,8 @@ import { ClayButton, ClayCard, ClayInput, Dialog, Notice, PageHeader, PressableS
 import { isDemoMode } from '../../lib/demo-data';
 import { useSession } from '../../lib/session';
 import { readPreference, writePreference } from '../../lib/storage';
-import { supabase } from '../../lib/supabase';
+import { changePassword, revokeAllSessions } from '../../lib/auth';
+import { neon } from '../../lib/neon';
 import { useTheme, type ThemeMode } from '../../theme/theme';
 
 type Visibility = 'public' | 'followers' | 'private';
@@ -32,6 +33,7 @@ export default function SettingsScreen() {
   const [visibility, setVisibility] = useState<Visibility>(profile?.profile_visibility ?? 'public');
   const [sensitive, setSensitive] = useState(Boolean(profile?.sensitive_content_opt_in));
   const [prefs, setPrefs] = useState<NotificationPrefs>(DEFAULT_PREFS);
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -60,17 +62,17 @@ export default function SettingsScreen() {
     setSaving(key);
     setNotice(null);
     if (isDemoMode) {
-      setNotice({ tone: 'info', text: 'Preview mode: privacy changes are validated but need a connected Supabase project to save.' });
+      setNotice({ tone: 'info', text: 'Preview mode: privacy changes are validated but need a connected Neon project to save.' });
       setSaving(null);
       return;
     }
-    if (!supabase || !userId) {
+    if (!neon || !userId) {
       setNotice({ tone: 'error', text: 'Log in to change privacy settings.' });
       setSaving(null);
       return;
     }
     try {
-      const { error } = await supabase.from('profiles').update(patch).eq('id', userId);
+      const { error } = await neon.from('profiles').update(patch).eq('id', userId);
       if (error) throw error;
       await refresh();
       setNotice({ tone: 'success', text: 'Privacy settings updated.' });
@@ -107,6 +109,10 @@ export default function SettingsScreen() {
 
   const updatePassword = async () => {
     setNotice(null);
+    if (!currentPassword) {
+      setNotice({ tone: 'error', text: 'Enter your current password first.' });
+      return;
+    }
     if (newPassword.length < 8) {
       setNotice({ tone: 'error', text: 'Use at least 8 characters for your new password.' });
       return;
@@ -116,14 +122,14 @@ export default function SettingsScreen() {
       return;
     }
     if (isDemoMode) {
-      setNotice({ tone: 'info', text: 'Preview mode: password changes need a connected Supabase project.' });
+      setNotice({ tone: 'info', text: 'Preview mode: password changes need a connected Neon project.' });
       return;
     }
-    if (!supabase) return;
+    if (!neon) return;
     setSaving('password');
     try {
-      const { error } = await supabase.auth.updateUser({ password: newPassword });
-      if (error) throw error;
+      await changePassword(currentPassword, newPassword);
+      setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
       setNotice({ tone: 'success', text: 'Password updated.' });
@@ -136,7 +142,7 @@ export default function SettingsScreen() {
 
   const signOutEverywhere = async () => {
     setGlobalOpen(false);
-    if (supabase) await supabase.auth.signOut({ scope: 'global' });
+    if (neon) await revokeAllSessions().catch(() => undefined);
     await signOut();
   };
 
@@ -235,6 +241,15 @@ export default function SettingsScreen() {
           <SettingsCard icon="lock" title="Security" subtitle="Passwords and active sessions.">
             <View style={{ gap: 10 }}>
               <ClayInput
+                label="Current password"
+                value={currentPassword}
+                onChangeText={setCurrentPassword}
+                placeholder="Your current password"
+                secureTextEntry={!showPassword}
+                autoComplete="current-password"
+                icon="lock"
+              />
+              <ClayInput
                 label="New password"
                 value={newPassword}
                 onChangeText={setNewPassword}
@@ -332,14 +347,14 @@ export default function SettingsScreen() {
                 </View>
               </View>
               <Text style={[type.small, { color: colors.mutedLight, fontSize: 9 }]}>
-                Connecting Google or Apple needs an OAuth provider configured in Supabase Auth. Until then, email and password is the supported sign-in method.
+                Connecting Google or Apple needs an OAuth provider configured in Neon Auth. Until then, email and password is the supported sign-in method.
               </Text>
             </View>
           </SettingsCard>
 
           <SettingsCard icon="alert-triangle" title="Your data" subtitle="A clear view of what you control.">
             <Text style={[type.small, { color: colors.muted }]}>
-              Your posts, comments, likes, follows, and messages are stored in your Supabase project. You can edit or delete your own posts and comments at any time. Account deletion needs a server-side cleanup function and is not enabled in this build.
+              Your posts, comments, likes, follows, and messages are stored in your Neon project. You can edit or delete your own posts and comments at any time. Account deletion needs a server-side cleanup function and is not enabled in this build.
             </Text>
             <View style={{ marginTop: 12 }}>
               <ClayButton label="Log out" variant="secondary" size="sm" icon="log-out" onPress={() => setLogoutOpen(true)} />
@@ -349,7 +364,7 @@ export default function SettingsScreen() {
       </View>
 
       <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, textAlign: 'center' }]}>
-        TachiReel · {Platform.OS === 'web' ? 'Web' : Platform.OS} · {isDemo ? 'Preview mode' : 'Connected to Supabase'}
+        TachiReel · {Platform.OS === 'web' ? 'Web' : Platform.OS} · {isDemo ? 'Preview mode' : 'Connected to Neon'}
       </Text>
 
       <Dialog

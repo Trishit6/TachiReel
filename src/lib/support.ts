@@ -1,5 +1,6 @@
 import type { ImagePickerAsset } from 'expo-image-picker';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { NeonClient } from './neon';
+import { createSignedUrls, deleteMedia, uploadFile } from './media';
 import { fileExtension, readAssetBody } from './upload';
 
 export type SupportCategory = 'account' | 'safety' | 'content' | 'reelyx' | 'other';
@@ -74,7 +75,7 @@ const MESSAGE_SELECT = `
   author:profiles!support_ticket_messages_author_id_fkey(display_name, username)
 `;
 
-const SETUP_MESSAGE = 'Support is not set up in this database yet. Apply the latest supabase/schema.sql, then try again.';
+const SETUP_MESSAGE = 'Support is not set up in this database yet. Apply the latest neon/schema.sql, then try again.';
 
 function countOf(rows: { count: number }[] | null): number {
   return rows?.[0]?.count ?? 0;
@@ -97,7 +98,7 @@ export function validateTicketInput(input: { subject: string; body: string }): s
   return null;
 }
 
-export async function fetchSupportStats(client: SupabaseClient | null, tickets?: SupportTicket[]): Promise<SupportStats> {
+export async function fetchSupportStats(client: NeonClient | null, tickets?: SupportTicket[]): Promise<SupportStats> {
   const empty: SupportStats = { open: 0, pending: 0, resolved: 0, closed: 0, total: 0 };
   if (!client) return empty;
 
@@ -128,13 +129,13 @@ export async function fetchSupportStats(client: SupabaseClient | null, tickets?:
   return empty;
 }
 
-export async function fetchSupportTickets(client: SupabaseClient, userId: string): Promise<SupportTicket[]> {
+export async function fetchSupportTickets(client: NeonClient, userId: string): Promise<SupportTicket[]> {
   const { data, error } = await client
     .from('support_tickets')
     .select(TICKET_SELECT)
     .eq('user_id', userId)
     .order('updated_at', { ascending: false })
-    .returns<(Omit<SupportTicket, 'message_count' | 'last_message'> & { messages: { count: number }[] | null })[]>();
+    .returns();
   if (error) throw friendlyError(error);
 
   const rows = data ?? [];
@@ -143,10 +144,10 @@ export async function fetchSupportTickets(client: SupabaseClient, userId: string
     const { data: messageRows, error: messageError } = await client
       .from('support_ticket_messages')
       .select('ticket_id, body, created_at, author_role')
-      .in('ticket_id', rows.map((row) => row.id))
+      .in('ticket_id', rows.map((row: { id: string }) => row.id))
       .order('created_at', { ascending: false });
     if (messageError) throw friendlyError(messageError);
-    for (const row of messageRows ?? []) {
+    for (const row of (messageRows ?? []) as { ticket_id: string; body: string; created_at: string; author_role: string }[]) {
       if (!lastMessages.has(row.ticket_id)) {
         lastMessages.set(row.ticket_id, {
           body: row.body,
@@ -157,7 +158,7 @@ export async function fetchSupportTickets(client: SupabaseClient, userId: string
     }
   }
 
-  return rows.map((row) => ({
+  return rows.map((row: { id: string; user_id: string; subject: string; category: string; status: string; created_at: string; updated_at: string; messages: { count: number }[] | null }) => ({
     id: row.id,
     user_id: row.user_id,
     subject: row.subject,
@@ -171,7 +172,7 @@ export async function fetchSupportTickets(client: SupabaseClient, userId: string
 }
 
 export async function createSupportTicket(options: {
-  client: SupabaseClient;
+  client: NeonClient;
   userId: string;
   subject: string;
   category: SupportCategory;
@@ -212,7 +213,7 @@ export async function createSupportTicket(options: {
   };
 }
 
-export async function fetchSupportTicketDetail(client: SupabaseClient, ticketId: string) {
+export async function fetchSupportTicketDetail(client: NeonClient, ticketId: string) {
   const { data: ticket, error: ticketError } = await client
     .from('support_tickets')
     .select('id, user_id, subject, category, status, created_at, updated_at')
@@ -226,7 +227,7 @@ export async function fetchSupportTicketDetail(client: SupabaseClient, ticketId:
     .select(MESSAGE_SELECT)
     .eq('ticket_id', ticketId)
     .order('created_at', { ascending: true })
-    .returns<SupportTicketMessage[]>();
+    .returns();
   if (messageError) throw friendlyError(messageError);
 
   const { data: attachmentRows, error: attachmentError } = await client
@@ -234,17 +235,20 @@ export async function fetchSupportTicketDetail(client: SupabaseClient, ticketId:
     .select('id, ticket_id, file_name, content_type, byte_size, created_at, storage_path')
     .eq('ticket_id', ticketId)
     .order('created_at', { ascending: true })
-    .returns<SupportAttachment[]>();
+    .returns();
   if (attachmentError && !/relation .*support_ticket_attachments/i.test(attachmentError.message)) throw friendlyError(attachmentError);
 
   const attachments = attachmentRows ?? [];
   if (attachments.length > 0) {
-    const { data: signed, error: signedError } = await client.storage
-      .from('support-attachments')
-      .createSignedUrls(attachments.map((item) => item.storage_path), 60 * 60);
-    if (!signedError) {
-      const urls = new Map((signed ?? []).filter((item) => Boolean(item.signedUrl)).map((item) => [item.path, item.signedUrl as string]));
-      for (const item of attachments) item.signed_url = urls.get(item.storage_path);
+    try {
+      const urls = await createSignedUrls(
+        'support-attachments',
+        attachments.map((item: SupportAttachment) => item.storage_path),
+        60 * 60,
+      );
+      for (const item of attachments) item.signed_url = urls[item.storage_path];
+    } catch {
+      // Attachment links are best effort; the ticket still loads without them.
     }
   }
 
@@ -259,7 +263,7 @@ export async function fetchSupportTicketDetail(client: SupabaseClient, ticketId:
   };
 }
 
-export async function addSupportReply(client: SupabaseClient, options: {
+export async function addSupportReply(client: NeonClient, options: {
   userId: string;
   ticketId: string;
   body: string;
@@ -275,7 +279,7 @@ export async function addSupportReply(client: SupabaseClient, options: {
   if (error) throw friendlyError(error);
 }
 
-export async function setSupportTicketStatus(client: SupabaseClient, ticketId: string, status: 'open' | 'resolved' | 'closed'): Promise<void> {
+export async function setSupportTicketStatus(client: NeonClient, ticketId: string, status: 'open' | 'resolved' | 'closed'): Promise<void> {
   const { error } = await client.rpc('set_my_support_ticket_status', { p_ticket_id: ticketId, p_status: status });
   if (error) throw friendlyError(error);
 }
@@ -289,7 +293,7 @@ function attachmentPath(userId: string, ticketId: string, name: string): string 
 }
 
 export async function uploadSupportFile(options: {
-  client: SupabaseClient;
+  client: NeonClient;
   userId: string;
   ticketId: string;
   file: File;
@@ -299,11 +303,13 @@ export async function uploadSupportFile(options: {
   if (file.type && !ALLOWED_ATTACHMENT_TYPES.includes(file.type)) throw new Error('Choose an image, PDF or text file.');
 
   const storagePath = attachmentPath(userId, ticketId, file.name);
-  const { error: uploadError } = await client.storage.from('support-attachments').upload(storagePath, await file.arrayBuffer(), {
-    contentType: file.type || 'application/octet-stream',
-    upsert: false,
-  });
-  if (uploadError) throw new Error(`Upload failed: ${uploadError.message}`);
+  await uploadFile(
+    userId,
+    'support-attachments',
+    storagePath,
+    await file.arrayBuffer(),
+    file.type || 'application/octet-stream',
+  );
 
   const { data, error: insertError } = await client
     .from('support_ticket_attachments')
@@ -318,14 +324,14 @@ export async function uploadSupportFile(options: {
     .select('id, ticket_id, file_name, content_type, byte_size, created_at, storage_path')
     .single();
   if (insertError) {
-    await client.storage.from('support-attachments').remove([storagePath]);
+    await deleteMedia('support-attachments', [storagePath]).catch(() => undefined);
     throw friendlyError(insertError);
   }
   return data;
 }
 
 export async function uploadSupportImageAsset(options: {
-  client: SupabaseClient;
+  client: NeonClient;
   userId: string;
   ticketId: string;
   asset: ImagePickerAsset;
@@ -337,11 +343,7 @@ export async function uploadSupportImageAsset(options: {
 
   const name = asset.fileName ?? `image.${fileExtension(asset)}`;
   const storagePath = attachmentPath(userId, ticketId, name);
-  const { error: uploadError } = await client.storage.from('support-attachments').upload(storagePath, await readAssetBody(asset), {
-    contentType,
-    upsert: false,
-  });
-  if (uploadError) throw new Error(`Upload failed: ${uploadError.message}`);
+  await uploadFile(userId, 'support-attachments', storagePath, await readAssetBody(asset), contentType);
 
   const { data, error: insertError } = await client
     .from('support_ticket_attachments')
@@ -356,20 +358,20 @@ export async function uploadSupportImageAsset(options: {
     .select('id, ticket_id, file_name, content_type, byte_size, created_at, storage_path')
     .single();
   if (insertError) {
-    await client.storage.from('support-attachments').remove([storagePath]);
+    await deleteMedia('support-attachments', [storagePath]).catch(() => undefined);
     throw friendlyError(insertError);
   }
   return data;
 }
 
-export async function fetchSupportChatHistory(client: SupabaseClient, userId: string): Promise<SupportChatMessage[]> {
+export async function fetchSupportChatHistory(client: NeonClient, userId: string): Promise<SupportChatMessage[]> {
   const { data, error } = await client
     .from('support_chat_messages')
     .select('id, role, body, created_at')
     .eq('user_id', userId)
     .order('created_at', { ascending: true })
     .limit(40)
-    .returns<SupportChatMessage[]>();
+    .returns();
   if (error) {
     if (error.code === '42P01' || /support_chat_messages/i.test(error.message)) return [];
     throw friendlyError(error);
@@ -377,35 +379,37 @@ export async function fetchSupportChatHistory(client: SupabaseClient, userId: st
   return data ?? [];
 }
 
-async function functionErrorMessage(error: unknown): Promise<string> {
-  const candidate = error as { message?: string; context?: Response } | undefined;
-  const context = candidate?.context;
-  if (context && typeof context.text === 'function') {
-    try {
-      const text = await context.text();
-      const parsed = JSON.parse(text) as { error?: string; message?: string; detail?: string };
-      return parsed.message ?? parsed.error ?? parsed.detail ?? candidate?.message ?? 'Support chat is unavailable.';
-    } catch {
-      return candidate?.message ?? 'Support chat is unavailable.';
-    }
-  }
-  return candidate?.message ?? 'Support chat is unavailable.';
-}
-
-export async function sendSupportChatMessage(client: SupabaseClient, message: string): Promise<string> {
+export async function sendSupportChatMessage(client: NeonClient, message: string): Promise<string> {
   const text = message.trim();
   if (!text) throw new Error('Write a message before sending.');
   if (text.length > 2000) throw new Error('Messages must be 2,000 characters or fewer.');
 
-  const { data, error } = await client.functions.invoke('tachireel-support-chat', { body: { message: text } });
-  if (error) {
-    const detail = await functionErrorMessage(error);
+  const chatUrl = process.env.EXPO_PUBLIC_SUPPORT_CHAT_URL?.trim();
+  if (!chatUrl) {
+    throw new Error('The support assistant is not configured. Set EXPO_PUBLIC_SUPPORT_CHAT_URL after deploying the support function.');
+  }
+  const { data } = await client.auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) throw new Error('Sign in to use support chat.');
+
+  const response = await fetch(chatUrl, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ message: text }),
+  });
+  const payload = (await response.json().catch(() => null)) as
+    | { reply?: string; error?: string; message?: string; detail?: string }
+    | null;
+  if (!response.ok) {
+    const detail = payload?.message ?? payload?.error ?? payload?.detail ?? 'Support chat is unavailable.';
     if (/support_ai_not_configured|not configured|SUPPORT_AI_API_KEY/i.test(detail)) {
-      throw new Error('The support assistant needs a server-side AI key. Ask an administrator to set the SUPPORT_AI_API_KEY Edge Function secret. Until then, the help articles and tickets are available.');
+      throw new Error('The support assistant needs a server-side AI key. Ask an administrator to set SUPPORT_AI_API_KEY on the support function. Until then, the help articles and tickets are available.');
     }
     throw new Error(detail);
   }
-  const reply = (data as { reply?: string; error?: string } | null)?.reply;
-  if (!reply) throw new Error('The assistant could not answer. Open a ticket or use the help articles.');
-  return reply;
+  if (!payload?.reply) throw new Error('The assistant could not answer. Open a ticket or use the help articles.');
+  return payload.reply;
 }

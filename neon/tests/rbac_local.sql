@@ -24,19 +24,33 @@ language sql stable as $$
   select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
 $$;
 
-insert into auth.users (id, email, raw_user_meta_data) values
-  (:'bootstrap', 'admin@admin.com', '{"date_of_birth":"1990-01-01","display_name":"Super Admin","username":"superadmin"}'),
-  (:'second',    'second@admin.com', '{"date_of_birth":"1990-01-01","display_name":"Second Admin","username":"secondadmin"}'),
-  (:'moderator', 'mod@admin.com', '{"date_of_birth":"1990-01-01","display_name":"Moderator","username":"moderator"}'),
-  (:'member',    'member@example.com', '{"date_of_birth":"1990-01-01","display_name":"Member","username":"member"}'),
-  (:'ops',       'ops@admin.com', '{"date_of_birth":"1990-01-01","display_name":"Ops Admin","username":"opsadmin"}'),
-  (:'support',   'agent@admin.com', '{"date_of_birth":"1990-01-01","display_name":"Support Agent","username":"supportagent"}'),
-  (:'suspended', 'suspended@admin.com', '{"date_of_birth":"1990-01-01","display_name":"Suspended Admin","username":"suspendedadmin"}'),
-  (:'viewer',    'viewer@admin.com', '{"date_of_birth":"1990-01-01","display_name":"Read Only Analyst","username":"rbacviewer"}'),
-  (:'granter',   'granter@admin.com', '{"date_of_birth":"1990-01-01","display_name":"Granular Admin","username":"rbacgranter"}'),
-  (:'notifier',  'notifier@admin.com', '{"date_of_birth":"1990-01-01","display_name":"Notification Operator","username":"rbacnotifier"}'),
-  (:'closer',    'closer@admin.com', '{"date_of_birth":"1990-01-01","display_name":"Support Resolver","username":"rbaccloser"}'),
-  (:'target',    'target@example.com', '{"date_of_birth":"1990-01-01","display_name":"RBAC Target","username":"rbactarget"}');
+insert into neon_auth.user (id, email, name) values
+  (:'bootstrap', 'admin@admin.com', 'Super Admin'),
+  (:'second',    'second@admin.com', 'Second Admin'),
+  (:'moderator', 'mod@admin.com', 'Moderator'),
+  (:'member',    'member@example.com', 'Member'),
+  (:'ops',       'ops@admin.com', 'Ops Admin'),
+  (:'support',   'agent@admin.com', 'Support Agent'),
+  (:'suspended', 'suspended@admin.com', 'Suspended Admin'),
+  (:'viewer',    'viewer@admin.com', 'Read Only Analyst'),
+  (:'granter',   'granter@admin.com', 'Granular Admin'),
+  (:'notifier',  'notifier@admin.com', 'Notification Operator'),
+  (:'closer',    'closer@admin.com', 'Support Resolver'),
+  (:'target',    'target@example.com', 'RBAC Target');
+
+insert into public.profiles (id, username, display_name, date_of_birth, is_minor, profile_visibility, account_status, guardian_consent_status) values
+  (:'bootstrap', 'superadmin',     'Super Admin',          '1990-01-01', false, 'public', 'active', 'not_required'),
+  (:'second',    'secondadmin',    'Second Admin',         '1990-01-01', false, 'public', 'active', 'not_required'),
+  (:'moderator', 'moderator',      'Moderator',            '1990-01-01', false, 'public', 'active', 'not_required'),
+  (:'member',    'member',         'Member',               '1990-01-01', false, 'public', 'active', 'not_required'),
+  (:'ops',       'opsadmin',       'Ops Admin',            '1990-01-01', false, 'public', 'active', 'not_required'),
+  (:'support',   'supportagent',   'Support Agent',        '1990-01-01', false, 'public', 'active', 'not_required'),
+  (:'suspended', 'suspendedadmin', 'Suspended Admin',      '1990-01-01', false, 'public', 'active', 'not_required'),
+  (:'viewer',    'rbacviewer',     'Read Only Analyst',    '1990-01-01', false, 'public', 'active', 'not_required'),
+  (:'granter',   'rbacgranter',    'Granular Admin',       '1990-01-01', false, 'public', 'active', 'not_required'),
+  (:'notifier',  'rbacnotifier',   'Notification Operator','1990-01-01', false, 'public', 'active', 'not_required'),
+  (:'closer',    'rbaccloser',     'Support Resolver',     '1990-01-01', false, 'public', 'active', 'not_required'),
+  (:'target',    'rbactarget',     'RBAC Target',          '1990-01-01', false, 'public', 'active', 'not_required');
 
 insert into public.admin_roles (user_id, role, is_active) values
   (:'bootstrap', 'super_admin', true),
@@ -55,7 +69,7 @@ update public.profiles set account_status = 'suspended' where id = :'suspended';
 set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
 
 select u.email, r.role, r.is_active, p.account_status
-from auth.users u
+from neon_auth.user u
 join public.admin_roles r on r.user_id = u.id
 join public.profiles p on p.id = u.id
 where u.email = 'admin@admin.com';

@@ -7,7 +7,7 @@
     "@expo-google-fonts/plus-jakarta-sans": "^0.4.2",
     "@expo/metro-runtime": "~58.0.17",
     "@expo/vector-icons": "^15.0.2",
-    "@supabase/supabase-js": "^2.119.2",
+    "@neon/neon-js": "^0.10.2",
     "expo": "^58.0.26",
     "expo-camera": "~58.0.14",
     "expo-clipboard": "~58.0.4",
@@ -35,9 +35,12 @@
     "react-native-worklets": "0.13.0"
   },
   "devDependencies": {
+    "@embedded-postgres/linux-x64": "^19.0.0-beta.20",
+    "@neondatabase/serverless": "^1.2.2",
     "@types/react": "~19.3.0",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~58.0.4",
+    "pg": "^8.23.1",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -49,7 +52,11 @@
     "typecheck": "tsc --noEmit",
     "seed:super-admin": "node scripts/seed-super-admin.mjs",
     "verify:rbac": "node scripts/verify-rbac-local.mjs",
-    "generate:types": "npx supabase gen types typescript --remote --schema public --schema auth > src/lib/database.types.ts"
+    "media:dev": "npm --prefix workers/media run dev",
+    "media:deploy": "npm --prefix workers/media run deploy"
   },
-  "private": true
+  "private": true,
+  "allowScripts": {
+    "@parcel/watcher@2.6.0": true
+  }
 }

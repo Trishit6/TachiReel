@@ -10,7 +10,7 @@ import { fetchFeed, fetchFollowingIds, followUser, unfollowUser, type FeedPost }
 import { startConversation } from '../../../lib/messages';
 import { profileLink, shareLink } from '../../../lib/share';
 import { useSession } from '../../../lib/session';
-import { supabase } from '../../../lib/supabase';
+import { neon } from '../../../lib/neon';
 import { useTheme } from '../../../theme/theme';
 
 export default function UserProfileScreen() {
@@ -62,8 +62,8 @@ export default function UserProfileScreen() {
       return;
     }
 
-    const client = supabase;
-    if (!client) throw new Error('Connect your Supabase project to view profiles.');
+    const client = neon;
+    if (!client) throw new Error('Connect your Neon project to view profiles.');
     if (!userId) throw new Error('Log in to view profiles.');
 
     const { data: row, error: profileError } = await client
@@ -114,10 +114,10 @@ export default function UserProfileScreen() {
     const next = !following;
     setFollowing(next);
     if (isDemoMode) return;
-    if (!supabase || !userId) return;
+    if (!neon || !userId) return;
     try {
-      if (next) await followUser(supabase, userId, profile.id);
-      else await unfollowUser(supabase, userId, profile.id);
+      if (next) await followUser(neon, userId, profile.id);
+      else await unfollowUser(neon, userId, profile.id);
       setStats((current) => ({ ...current, followers: Math.max(0, current.followers + (next ? 1 : -1)) }));
     } catch (followError) {
       setFollowing(!next);
@@ -136,9 +136,9 @@ export default function UserProfileScreen() {
       );
       return;
     }
-    if (!supabase) return;
+    if (!neon) return;
     try {
-      const id = await startConversation(supabase, profile.id);
+      const id = await startConversation(neon, profile.id);
       router.push({ pathname: '/(tabs)/chat/[id]', params: { id } });
     } catch (startError) {
       setNotice(startError instanceof Error ? startError.message : 'Could not start that conversation.');

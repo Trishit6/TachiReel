@@ -9,7 +9,7 @@ import { formatRelativeTime } from '../../lib/format';
 import { signPaths } from '../../lib/posts';
 import { useSession } from '../../lib/session';
 import { readPreference, writePreference } from '../../lib/storage';
-import { supabase } from '../../lib/supabase';
+import { neon } from '../../lib/neon';
 import { useTheme } from '../../theme/theme';
 
 type Category = 'All' | 'Likes' | 'Comments' | 'Followers' | 'Announcements' | 'Mentions';
@@ -74,14 +74,14 @@ export default function NotificationsScreen() {
       setError(null);
       return;
     }
-    const client = supabase;
-    if (!client) throw new Error('Connect your Supabase project to see notifications.');
+    const client = neon;
+    if (!client) throw new Error('Connect your Neon project to see notifications.');
     if (!userId) throw new Error('Log in to see notifications.');
 
     const { data, error: rpcError } = await client.rpc('get_my_notifications');
     if (rpcError) {
       if (rpcError.code === '42883' || /get_my_notifications/i.test(rpcError.message)) {
-        throw new Error('Notifications need the latest supabase/schema.sql (get_my_notifications RPC).');
+        throw new Error('Notifications need the latest neon/schema.sql (get_my_notifications RPC).');
       }
       throw rpcError;
     }
@@ -263,7 +263,7 @@ export default function NotificationsScreen() {
         </View>
       )}
 
-      {isDemo ? <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, textAlign: 'center' }]}>Preview notifications. Connect Supabase for live activity.</Text> : null}
+      {isDemo ? <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, textAlign: 'center' }]}>Preview notifications. Connect Neon for live activity.</Text> : null}
     </ScrollView>
   );
 }

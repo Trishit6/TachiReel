@@ -37,6 +37,22 @@ const FONT_CSS = WEB_FONTS.map(
     `@font-face{font-family:'${font.family}';src:url('/fonts/${font.file}') format('woff2');font-style:normal;font-display:block;}`,
 ).join('');
 
+// Browser focus rings are only wanted for keyboard users. Mouse focus keeps the
+// component's own border, while :focus-visible gets the TachiReel sage ring.
+const FOCUS_CSS = `
+:where(a, button, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [tabindex]):focus:not(:focus-visible),
+:where(input, textarea, select):focus:not(:focus-visible) {
+  outline: none !important;
+}
+:where(a, button, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [tabindex]):focus-visible {
+  outline: 2px solid #55644A;
+  outline-offset: 2px;
+}
+html.tachireel-dark :where(a, button, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [tabindex]):focus-visible {
+  outline-color: #A5B294;
+}
+`;
+
 function safeJsonLd(value: unknown[]): string {
   return JSON.stringify(value).replace(/</g, '\\u003c');
 }
@@ -186,6 +202,7 @@ export default function Root({ children, pathname = '/' }: RootProps) {
           <link key={font.file} rel="preload" href={`/fonts/${font.file}`} as="font" type="font/woff2" crossOrigin="anonymous" />
         ))}
         <style id="tachireel-fonts" dangerouslySetInnerHTML={{ __html: FONT_CSS }} />
+        <style id="tachireel-focus" dangerouslySetInnerHTML={{ __html: FOCUS_CSS }} />
         <ScrollViewStyleReset />
         {headNodes}
         {isNotFound ? (

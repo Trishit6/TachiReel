@@ -9,7 +9,7 @@ import { DEMO_POSTS, DEMO_PROFILE, isDemoMode } from '../../lib/demo-data';
 import { fetchFeed, fetchSavedPosts, type FeedPost } from '../../lib/posts';
 import { profileLink, shareLink } from '../../lib/share';
 import { useSession } from '../../lib/session';
-import { supabase } from '../../lib/supabase';
+import { neon } from '../../lib/neon';
 import { useTheme } from '../../theme/theme';
 
 export default function ProfileScreen() {
@@ -44,8 +44,8 @@ export default function ProfileScreen() {
       setError(null);
       return;
     }
-    const client = supabase;
-    if (!client) throw new Error('Connect your Supabase project to load your profile.');
+    const client = neon;
+    if (!client) throw new Error('Connect your Neon project to load your profile.');
     if (!userId) throw new Error('Log in to see your profile.');
 
     const [ownPosts, savedPosts, postCount, followerCount, followingCount] = await Promise.all([

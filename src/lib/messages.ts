@@ -1,4 +1,4 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { NeonClient } from './neon';
 import { formatRelativeTime } from './format';
 
 export type Conversation = {
@@ -31,7 +31,7 @@ export type Message = {
   created_at: string;
 };
 
-export async function fetchConversations(client: SupabaseClient, userId: string): Promise<Conversation[]> {
+export async function fetchConversations(client: NeonClient, userId: string): Promise<Conversation[]> {
   const { data, error } = await client.rpc('get_my_conversations');
   if (error) throw error;
   const rows = (data ?? []) as ConversationRow[];
@@ -50,12 +50,12 @@ export async function fetchConversations(client: SupabaseClient, userId: string)
   });
 }
 
-export async function fetchConversation(client: SupabaseClient, userId: string, id: string): Promise<Conversation | null> {
+export async function fetchConversation(client: NeonClient, userId: string, id: string): Promise<Conversation | null> {
   const conversations = await fetchConversations(client, userId);
   return conversations.find((conversation) => conversation.id === id) ?? null;
 }
 
-export async function fetchMessages(client: SupabaseClient, conversationId: string): Promise<Message[]> {
+export async function fetchMessages(client: NeonClient, conversationId: string): Promise<Message[]> {
   const { data, error } = await client
     .from('messages')
     .select('id, sender_id, body, created_at')
@@ -66,7 +66,7 @@ export async function fetchMessages(client: SupabaseClient, conversationId: stri
   return (data ?? []) as Message[];
 }
 
-export async function sendMessage(client: SupabaseClient, conversationId: string, senderId: string, body: string): Promise<Message> {
+export async function sendMessage(client: NeonClient, conversationId: string, senderId: string, body: string): Promise<Message> {
   const { data, error } = await client
     .from('messages')
     .insert({ conversation_id: conversationId, sender_id: senderId, body: body.trim() })
@@ -76,11 +76,11 @@ export async function sendMessage(client: SupabaseClient, conversationId: string
   return data as Message;
 }
 
-export async function startConversation(client: SupabaseClient, peerId: string): Promise<string> {
+export async function startConversation(client: NeonClient, peerId: string): Promise<string> {
   const { data, error } = await client.rpc('start_conversation', { peer_profile_id: peerId });
   if (error) {
     if (error.code === '42883' || /start_conversation/i.test(error.message)) {
-      throw new Error('Starting new conversations needs the latest supabase/schema.sql (start_conversation RPC).');
+      throw new Error('Starting new conversations needs the latest neon/schema.sql (start_conversation RPC).');
     }
     throw error;
   }

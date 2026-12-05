@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type PropsWithChildren } from 'react';
 import { adminApi, friendlyError, hasPermission, type AdminAccess, type AdminPermission } from '../../lib/admin';
 import { useSession } from '../../lib/session';
-import { supabase } from '../../lib/supabase';
+import { neon } from '../../lib/neon';
 
 type AdminContextValue = {
   loading: boolean;
@@ -20,9 +20,9 @@ export function AdminProvider({ children }: PropsWithChildren) {
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    if (!supabase) {
+    if (!neon) {
       setAccess(null);
-      setError('Administrator access needs a connected Supabase project. Preview mode never grants staff privileges.');
+      setError('Administrator access needs a connected Neon project. Preview mode never grants staff privileges.');
       setLoading(false);
       return;
     }

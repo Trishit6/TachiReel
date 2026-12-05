@@ -1,7 +1,7 @@
 /* =============================================================================
  * TachiReel Admin RBAC v2 — additive, idempotent migration.
  *
- * Apply this AFTER supabase/schema.sql and supabase/admin_schema.sql.
+ * Apply this AFTER neon/schema.sql and neon/admin_schema.sql.
  *
  * What it adds:
  *   - Six additional staff roles (Admin, Content Manager, Moderator,
@@ -253,7 +253,7 @@ as $$
     u.email
   from public.admin_roles r
   join public.profiles p on p.id = r.user_id
-  left join auth.users u on u.id = r.user_id
+  left join neon_auth.user u on u.id = r.user_id
   left join public.admin_custom_roles c on c.key = r.custom_role
   where r.user_id = auth.uid() and r.is_active and p.account_status = 'active';
 $$;
@@ -272,7 +272,7 @@ as $$
   select exists (
     select 1
     from public.admin_roles r
-    join auth.users u on u.id = r.user_id
+    join neon_auth.user u on u.id = r.user_id
     where r.user_id = p_user_id
       and r.role = 'super_admin'
       and lower(coalesce(u.email, '')) = 'admin@admin.com'
@@ -280,7 +280,7 @@ as $$
 $$;
 
 revoke all on function private.is_bootstrap_super_admin(uuid) from public;
-revoke all on function private.is_bootstrap_super_admin(uuid) from anon;
+revoke all on function private.is_bootstrap_super_admin(uuid) from anonymous;
 revoke all on function private.is_bootstrap_super_admin(uuid) from authenticated;
 
 -- -----------------------------------------------------------------------------
@@ -306,11 +306,11 @@ begin
            private.is_bootstrap_super_admin(r.user_id) as is_protected,
            r.custom_role, r.extra_permissions,
            p.display_name, p.username, p.avatar_url, u.email,
-           u.last_sign_in_at,
+           (select max(s."createdAt") from neon_auth.session s where s."userId" = r.user_id) as last_sign_in_at,
            creator.username as created_by_username
     from public.admin_roles r
     join public.profiles p on p.id = r.user_id
-    left join auth.users u on u.id = r.user_id
+    left join neon_auth.user u on u.id = r.user_id
     left join public.profiles creator on creator.id = r.created_by
   ) x;
   return jsonb_build_object('items', v_items, 'total', jsonb_array_length(v_items));
@@ -702,13 +702,13 @@ set search_path = ''
 as $$ select true $$;
 
 revoke all on function private.admin_rbac_v2_installed() from public;
-revoke all on function private.admin_rbac_v2_installed() from anon;
+revoke all on function private.admin_rbac_v2_installed() from anonymous;
 revoke all on function private.admin_rbac_v2_installed() from authenticated;
 
 -- Successful administrator sign-in and explicit sign-out are audited from the
--- client after Supabase Auth validates the credentials. Failed logins cannot be
--- attributed server-side here; enable Supabase Auth rate limiting/CAPTCHA in
--- the project dashboard as the authoritative control.
+-- client after Neon Auth validates the credentials. Failed logins cannot be
+-- attributed server-side here; enable Neon Auth rate limiting in the Neon
+-- Console as the authoritative control.
 create or replace function public.admin_log_auth_event(p_event text)
 returns jsonb
 language plpgsql security definer set search_path = ''
@@ -757,13 +757,13 @@ begin
     )
   loop
     execute format('revoke all on function %s from public', r.sig);
-    execute format('revoke all on function %s from anon', r.sig);
+    execute format('revoke all on function %s from anonymous', r.sig);
     execute format('grant execute on function %s to authenticated', r.sig);
   end loop;
 end $$;
 
 revoke all on function private.admin_all_permissions() from public;
-revoke all on function private.admin_all_permissions() from anon;
+revoke all on function private.admin_all_permissions() from anonymous;
 
 /* =============================================================================
  * SEEDING THE FIRST SUPER ADMIN
@@ -771,19 +771,18 @@ revoke all on function private.admin_all_permissions() from anon;
  * Do not insert a role here by hand and do not hardcode a password. Use the
  * secure, idempotent provisioning script:
  *
- *   SUPABASE_URL=https://<project>.supabase.co \
- *   SUPABASE_SERVICE_ROLE_KEY=<service-role-key> \
+ *   DATABASE_URL=postgresql://... \
  *   npm run seed:super-admin
  *
  * Default email: admin@admin.com — the official initial Super Admin. The email
  * is used only to identify the protected account, never to grant privileges.
- * It creates the auth account only if missing, prints a one-time recovery link
- * for the owner to set a password, and then assigns SUPER_ADMIN in this table.
+ * The owner signs up first; the script creates no auth account, sets no
+ * password, and only assigns SUPER_ADMIN in this table.
  *
  * Verify after running it (server-side only):
  *   select u.email, r.role, r.is_active, p.account_status
  *   from public.admin_roles r
- *   join auth.users u on u.id = r.user_id
+ *   join neon_auth.user u on u.id = r.user_id
  *   join public.profiles p on p.id = r.user_id
  *   where u.email = 'admin@admin.com';
  * =========================================================================== */

@@ -44,7 +44,7 @@ import {
   type PostAuthor,
 } from '../../lib/posts';
 import { useSession } from '../../lib/session';
-import { supabase } from '../../lib/supabase';
+import { neon } from '../../lib/neon';
 import { useTheme } from '../../theme/theme';
 
 const CATEGORIES = ['All', 'Travel', 'Food', 'Style', 'Art', 'Technology', 'Lifestyle', 'Wellness'] as const;
@@ -142,8 +142,8 @@ export default function DiscoverScreen() {
       setError(null);
       return;
     }
-    const client = supabase;
-    if (!client) throw new Error('Connect your Supabase project to explore the community.');
+    const client = neon;
+    if (!client) throw new Error('Connect your Neon project to explore the community.');
     if (!userId) throw new Error('Log in to explore the community.');
 
     const [feed, suggestions, followingIds] = await Promise.all([
@@ -217,9 +217,9 @@ export default function DiscoverScreen() {
     };
     apply(delta);
     if (isDemoMode) return;
-    if (!supabase || !userId) return;
+    if (!neon || !userId) return;
     try {
-      await toggleLike(supabase, userId, post.id, !wasLiked);
+      await toggleLike(neon, userId, post.id, !wasLiked);
     } catch (likeError) {
       apply(-delta);
       setNotice(likeError instanceof Error ? likeError.message : 'Could not update that like.');
@@ -238,9 +238,9 @@ export default function DiscoverScreen() {
       setNotice(wasSaved ? 'Removed from saved posts.' : 'Saved to your collection.');
       return;
     }
-    if (!supabase || !userId) return;
+    if (!neon || !userId) return;
     try {
-      await toggleSaved(supabase, userId, post.id, !wasSaved);
+      await toggleSaved(neon, userId, post.id, !wasSaved);
       setNotice(wasSaved ? 'Removed from saved posts.' : 'Saved to your collection.');
     } catch (saveError) {
       setSaved((current) => {
@@ -265,10 +265,10 @@ export default function DiscoverScreen() {
       setNotice(wasFollowing ? `Unfollowed ${person.display_name}.` : `Following ${person.display_name}.`);
       return;
     }
-    if (!supabase || !userId) return;
+    if (!neon || !userId) return;
     try {
-      if (wasFollowing) await unfollowUser(supabase, userId, person.id);
-      else await followUser(supabase, userId, person.id);
+      if (wasFollowing) await unfollowUser(neon, userId, person.id);
+      else await followUser(neon, userId, person.id);
       setNotice(wasFollowing ? `Unfollowed ${person.display_name}.` : `Following ${person.display_name}.`);
     } catch (followError) {
       setFollowing((current) => {

@@ -2,140 +2,74 @@
 /**
  * Secure, idempotent bootstrap for the initial TachiReel Super Admin.
  *
- * Run with a server-only service-role key (never an EXPO_PUBLIC_* value):
+ * Neon Auth has no service-role user-creation API, so the account must sign up
+ * first from /admin/login (or /auth) using the fixed address admin@admin.com.
+ * Then run this server-only script with a Neon connection string:
  *
- *   SUPABASE_URL=https://<project>.supabase.co \
- *   SUPABASE_SERVICE_ROLE_KEY=<service-role-key> \
+ *   DATABASE_URL=postgresql://... \
  *   npm run seed:super-admin
  *
- * The official Super Admin email is fixed: admin@admin.com. No substitute
- * address is accepted. Only the date of birth can be overridden, because
- * schema.sql requires one for every auth user.
- *
- * The script never sets or prints a password. If the auth user is new, it
- * prints a one-time Supabase recovery link so the owner can choose one.
- * A date of birth is supplied only because schema.sql requires one on every
- * auth user; the default is an adult placeholder and can be overridden.
+ * The script only grants the existing account its admin role. It never creates
+ * users, sets passwords, or prints credentials. DATABASE_URL must stay
+ * server-side; never prefix it with EXPO_PUBLIC_.
  */
 
-import { createClient } from '@supabase/supabase-js';
+import { neon } from '@neondatabase/serverless';
 
-const url = process.env.SUPABASE_URL;
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const databaseUrl = process.env.DATABASE_URL;
 const email = 'admin@admin.com';
-const dateOfBirth = (process.env.SUPER_ADMIN_DOB || '1990-01-01').trim();
 
-if (!url || !serviceKey) {
-  console.error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY. Both are required; the service key must stay server-side.');
+if (!databaseUrl) {
+  console.error('Missing DATABASE_URL. Use the server-only Neon Postgres connection string; never an EXPO_PUBLIC_* value.');
   process.exit(1);
 }
 
-if (!/^[^@\s]+@[^@\s]+$/.test(email)) {
-  console.error(`"${email}" is not a valid email address for Supabase Auth.`);
-  process.exit(1);
-}
-
-const supabase = createClient(url, serviceKey, {
-  auth: { persistSession: false, autoRefreshToken: false },
-});
+const sql = neon(databaseUrl);
 
 function fail(message) {
   console.error(message);
   process.exit(1);
 }
 
-async function findUser() {
-  let page = 1;
-  const perPage = 200;
-  for (;;) {
-    const { data, error } = await supabase.auth.admin.listUsers({ page, perPage });
-    if (error) fail(`Could not list auth users: ${error.message}`);
-    const users = data?.users ?? [];
-    const match = users.find((user) => user.email?.toLowerCase() === email);
-    if (match) return { user: match, created: false };
-    if (users.length < perPage) return { user: null, created: false };
-    page += 1;
-  }
-}
-
 async function main() {
   console.log(`Super Admin bootstrap for ${email}`);
 
-  let { user, created } = await findUser();
-
+  const users = await sql`
+    select u.id, u.email, p.account_status
+    from neon_auth.user u
+    left join public.profiles p on p.id = u.id
+    where lower(coalesce(u.email, '')) = ${email}
+    limit 1
+  `;
+  const user = users[0];
   if (!user) {
-    const { data, error } = await supabase.auth.admin.createUser({
-      email,
-      email_confirm: true,
-      user_metadata: { date_of_birth: dateOfBirth, display_name: 'Super Admin' },
-    });
-    if (error) fail(`Could not create the auth account: ${error.message}`);
-    user = data.user;
-    created = true;
-    console.log('Auth account created without a password.');
-  } else {
-    console.log('Auth account already exists; leaving its profile and credentials untouched.');
+    fail(`No Neon Auth account exists for ${email}. Sign up at /admin/login first, then re-run this script.`);
+  }
+  if (!user.account_status) {
+    fail('The account has no profile yet. Open the app once so the profile RPC runs, then re-run this script.');
+  }
+  if (user.account_status !== 'active') {
+    fail('The account is not active. Resolve its guardian/account status before granting admin access.');
   }
 
-  if (!user) fail('Supabase did not return a user record.');
+  await sql`
+    insert into public.admin_roles (user_id, role, is_active, created_by)
+    values (${user.id}, 'super_admin', true, ${user.id})
+    on conflict (user_id) do update set role = 'super_admin', is_active = true
+  `;
 
-  const { error: roleError } = await supabase
-    .from('admin_roles')
-    .upsert(
-      {
-        user_id: user.id,
-        role: 'super_admin',
-        is_active: true,
-        custom_role: null,
-        extra_permissions: [],
-      },
-      { onConflict: 'user_id' },
-    );
-  if (roleError) {
-    fail(`Could not assign the Super Admin role. Apply schema.sql, admin_schema.sql and admin_rbac_v2.sql first: ${roleError.message}`);
-  }
-
-  const { data: assigned, error: verifyError } = await supabase
-    .from('admin_roles')
-    .select('user_id, role, is_active, created_at')
-    .eq('user_id', user.id)
-    .maybeSingle();
-  if (verifyError) fail(`Could not verify the assigned role: ${verifyError.message}`);
+  const roles = await sql`
+    select user_id, role, is_active, created_at
+    from public.admin_roles
+    where user_id = ${user.id}
+    limit 1
+  `;
+  const assigned = roles[0];
   if (assigned?.role !== 'super_admin' || assigned.is_active !== true) {
     fail('Role verification failed: the account is not an active Super Admin.');
   }
 
-  const { data: profile, error: profileError } = await supabase
-    .from('profiles')
-    .select('id, username, account_status')
-    .eq('id', user.id)
-    .maybeSingle();
-  if (profileError) fail(`Could not verify the profile: ${profileError.message}`);
-  if (profile?.account_status !== 'active') {
-    fail('The account is not active. Resolve its guardian/account status before granting access.');
-  }
-
   console.log('Verified role:', assigned);
-  console.log('Verified profile:', profile);
-
-  // A freshly created account has no password. An existing account that has
-  // never signed in may be one provisioned by an earlier seed run, so it gets
-  // the same one-time setup link. No password is ever chosen here.
-  if (created || !user.last_sign_in_at) {
-    const { data: link, error: linkError } = await supabase.auth.admin.generateLink({
-      type: 'recovery',
-      email,
-    });
-    if (linkError) {
-      console.warn(`A recovery link could not be generated: ${linkError.message}`);
-      console.warn('Use the "Forgot password?" flow on /admin/login instead.');
-    } else {
-      console.log('\nOne-time password setup link (do not share or commit):');
-      console.log(link.action_link);
-      console.log('Open it, choose a strong password, then sign in at /admin/dashboard.');
-    }
-  }
-
   console.log('\nDone. No password was stored in the repository or set by this script.');
 }
 

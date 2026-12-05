@@ -27,7 +27,7 @@ const SETTINGS: SettingDefinition[] = [
   { key: 'moderation.auto_flag_threshold', label: 'Auto-flag threshold', description: 'Risk score at which new content is prioritised for review (0–100).', category: 'moderation', kind: 'number', min: 0, max: 100 },
   { key: 'notifications.announcements_enabled', label: 'Announcements enabled', description: 'Allow staff to publish announcements to members.', category: 'notifications', kind: 'boolean' },
   { key: 'notifications.daily_digest', label: 'Daily digest', description: 'Send the daily activity digest to opted-in members.', category: 'notifications', kind: 'boolean' },
-  { key: 'security.require_2fa_for_admins', label: 'Require 2FA for staff', description: 'Recorded staff security policy; enforce in Supabase Auth settings.', category: 'security', kind: 'boolean' },
+  { key: 'security.require_2fa_for_admins', label: 'Require 2FA for staff', description: 'Recorded staff security policy; enforce in Neon Auth settings.', category: 'security', kind: 'boolean' },
   { key: 'security.session_timeout_minutes', label: 'Session timeout (minutes)', description: 'Maximum idle session lifetime (15–10080).', category: 'security', kind: 'number', min: 15, max: 10080 },
   { key: 'security.max_login_attempts', label: 'Login attempt limit', description: 'Failed attempts before a cooldown (3–20).', category: 'security', kind: 'number', min: 3, max: 20 },
   { key: 'support.contact_email', label: 'Support email', description: 'Reply-to address for support conversations.', category: 'support', kind: 'text' },

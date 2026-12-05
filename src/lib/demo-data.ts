@@ -1,8 +1,8 @@
-import { isSupabaseConfigured } from './supabase';
+import { isNeonConfigured } from './neon';
 
-// Preview-only content. It is never used when Supabase is configured, and every
+// Preview-only content. It is never used when Neon is configured, and every
 // demo screen labels itself so sample data cannot be mistaken for production data.
-export const isDemoMode = !isSupabaseConfigured;
+export const isDemoMode = !isNeonConfigured;
 
 const portrait = (id: string) => `https://images.unsplash.com/${id}?w=240&h=240&auto=format&fit=crop&q=80`;
 const photo = (id: string) => `https://images.unsplash.com/${id}?w=1000&auto=format&fit=crop&q=82`;

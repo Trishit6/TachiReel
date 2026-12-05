@@ -17,7 +17,8 @@ import Feather from '@expo/vector-icons/Feather';
 import { ClayButton, ClayCard, ClayInput, Chip, Dialog, Notice, PageHeader, PressableScale } from '../../components/ui';
 import { useSession } from '../../lib/session';
 import { readPreference, writePreference } from '../../lib/storage';
-import { supabase } from '../../lib/supabase';
+import { neon } from '../../lib/neon';
+import { deleteMedia } from '../../lib/media';
 import { uploadAsset, validateAsset } from '../../lib/upload';
 import { useTheme } from '../../theme/theme';
 
@@ -116,12 +117,12 @@ export default function CreateScreen() {
       setFeedback({ tone: 'error', text: 'Add a caption so people know what they are looking at.' });
       return;
     }
-    if (!supabase || !userId) {
+    if (!neon || !userId) {
       setFeedback({
         tone: 'error',
         text: isDemo
-          ? 'Preview mode cannot publish. Connect Supabase and log in with a real account to share.'
-          : 'Add your Supabase URL and anon key to publish posts.',
+          ? 'Preview mode cannot publish. Connect Neon and log in with a real account to share.'
+          : 'Set EXPO_PUBLIC_NEON_URL to publish posts.',
       });
       return;
     }
@@ -130,7 +131,7 @@ export default function CreateScreen() {
     setStage('uploading');
     let uploadedPath: string | null = null;
     try {
-      const uploaded = await uploadAsset(supabase, userId, media);
+      const uploaded = await uploadAsset(neon, userId, media);
       uploadedPath = uploaded.path;
       setStage('saving');
       const payload = {
@@ -141,11 +142,11 @@ export default function CreateScreen() {
         visibility: effectiveVisibility,
         topic,
       };
-      let { error: insertError } = await supabase.from('posts').insert(payload);
+      let { error: insertError } = await neon.from('posts').insert(payload);
       if (insertError && /topic/i.test(insertError.message)) {
         const legacy = { ...payload } as { topic?: string | null };
         delete legacy.topic;
-        const retry = await supabase.from('posts').insert(legacy);
+        const retry = await neon.from('posts').insert(legacy);
         insertError = retry.error;
       }
       if (insertError) throw insertError;
@@ -154,7 +155,7 @@ export default function CreateScreen() {
       setTopic(null);
       setFeedback({ tone: 'success', text: 'Your moment is in! It will appear once the safety review is complete.' });
     } catch (error) {
-      if (uploadedPath && supabase) await supabase.storage.from('post-media').remove([uploadedPath]);
+      if (uploadedPath) await deleteMedia('post-media', [uploadedPath]).catch(() => undefined);
       setFeedback({ tone: 'error', text: error instanceof Error ? error.message : 'Could not share this post. Please try again.' });
     } finally {
       setStage(null);
@@ -388,7 +389,7 @@ export default function CreateScreen() {
         disabled={!canPublish}
         onPress={() => void publish()}
       />
-      {isDemo ? <Notice text="Preview mode: the composer is fully interactive, but publishing needs a real Supabase account." /> : null}
+      {isDemo ? <Notice text="Preview mode: the composer is fully interactive, but publishing needs a real Neon account." /> : null}
       <Text style={[type.small, { color: colors.muted, textAlign: 'center', fontSize: 9 }]}>
         Every post goes through a safety review before it appears in feeds.
       </Text>

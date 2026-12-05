@@ -66,7 +66,7 @@ export async function writePreference(key: string, value: string): Promise<void>
   }
 }
 
-// Supabase Auth must not use the web SecureStore shim: it has no browser
+// Neon Auth must not use the web SecureStore shim: it has no browser
 // implementation. Native keeps Keychain/Keystore; web uses localStorage.
 export const authStorage = {
   getItem: async (key: string): Promise<string | null> => {

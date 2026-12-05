@@ -1,15 +1,16 @@
 import { privatePageMetadata } from '../../../lib/seo';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { Image } from 'expo-image';
 import { Avatar, ClayCard, EmptyState, ErrorState, LoadingState, Notice, PageHeader, PressableScale } from '../../../components/ui';
+import { isKeyboardFocus } from '../../../lib/a11y';
 import { DEMO_PEOPLE, DEMO_POSTS, isDemoMode } from '../../../lib/demo-data';
 import { formatRelativeTime } from '../../../lib/format';
 import { signPaths } from '../../../lib/posts';
 import { useSession } from '../../../lib/session';
-import { supabase } from '../../../lib/supabase';
+import { neon } from '../../../lib/neon';
 import { useTheme } from '../../../theme/theme';
 
 type CommentAuthor = { id: string; username: string; display_name: string; avatar_url: string | null };
@@ -43,7 +44,13 @@ export default function CommentsScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState('');
+  const [keyboardFocus, setKeyboardFocus] = useState(false);
+  const [pointerFocus, setPointerFocus] = useState(false);
   const [sending, setSending] = useState(false);
+  const pointerProps = Platform.OS === 'web'
+    ? ({ onPointerDown: () => setPointerFocus(true) } as unknown as TextInputProps)
+    : {};
+  const showKeyboardRing = keyboardFocus && !pointerFocus;
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -61,8 +68,8 @@ export default function CommentsScreen() {
       setError(null);
       return;
     }
-    const client = supabase;
-    if (!client) throw new Error('Connect your Supabase project to read comments.');
+    const client = neon;
+    if (!client) throw new Error('Connect your Neon project to read comments.');
     if (!userId) throw new Error('Log in to read comments.');
 
     const { data: postRow, error: postError } = await client
@@ -141,10 +148,10 @@ export default function CommentsScreen() {
       setComments((current) => current.map((comment) => comment.id === optimistic.id ? { ...comment, pending: false } : comment));
       return;
     }
-    if (!supabase || !userId) return;
+    if (!neon || !userId) return;
     setSending(true);
     try {
-      const { data, error: insertError } = await supabase
+      const { data, error: insertError } = await neon
         .from('comments')
         .insert({ post_id: postId, author_id: userId, body })
         .select('id, body, created_at')
@@ -163,11 +170,11 @@ export default function CommentsScreen() {
   };
 
   const remove = async (comment: Comment) => {
-    if (isDemoMode || !supabase) {
+    if (isDemoMode || !neon) {
       setComments((current) => current.filter((item) => item.id !== comment.id));
       return;
     }
-    const { error: deleteError } = await supabase.from('comments').delete().eq('id', comment.id).eq('author_id', userId ?? '');
+    const { error: deleteError } = await neon.from('comments').delete().eq('id', comment.id).eq('author_id', userId ?? '');
     if (deleteError) {
       setNotice(deleteError.message);
       return;
@@ -260,6 +267,7 @@ export default function CommentsScreen() {
             <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, padding: 12, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.surface }}>
               <Avatar uri={profile?.avatar_url} name={profile?.display_name ?? 'You'} size={34} />
               <TextInput
+                {...pointerProps}
                 value={text}
                 onChangeText={(value) => { setText(value); if (notice) setNotice(null); }}
                 placeholder={profile ? 'Add a kind comment…' : 'Log in to comment'}
@@ -267,7 +275,30 @@ export default function CommentsScreen() {
                 editable={Boolean(profile)}
                 multiline
                 maxLength={1000}
-                style={[type.small, { flex: 1, minHeight: 40, maxHeight: 110, backgroundColor: colors.backgroundAlt, borderRadius: 14, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12, paddingVertical: 10, color: colors.ink }]}
+                onFocus={(event) => setKeyboardFocus(isKeyboardFocus(event))}
+                onBlur={() => {
+                  setKeyboardFocus(false);
+                  setPointerFocus(false);
+                }}
+                style={[
+                  type.small,
+                  {
+                    flex: 1,
+                    minHeight: 40,
+                    maxHeight: 110,
+                    backgroundColor: colors.backgroundAlt,
+                    borderRadius: 14,
+                    borderWidth: 1,
+                    borderColor: showKeyboardRing ? colors.focus : colors.line,
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
+                    color: colors.ink,
+                    outlineStyle: 'solid' as const,
+                    outlineWidth: showKeyboardRing ? 2 : 0,
+                    outlineColor: showKeyboardRing ? colors.focus : 'transparent',
+                    outlineOffset: 2,
+                  },
+                ]}
               />
               <PressableScale onPress={() => void submit()} disabled={!text.trim() || sending} accessibilityLabel="Post comment">
                 <View style={{ width: 40, height: 40, borderRadius: 14, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', opacity: !text.trim() ? 0.45 : 1 }}>

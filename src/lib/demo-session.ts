@@ -2,7 +2,7 @@ export const DEMO_EMAIL = 'admin@admin.com';
 export const DEMO_PASSWORD = 'password';
 
 // In-memory only: reloading the app returns to the login screen, and this never
-// overrides a real Supabase session because the demo path requires supabase === null.
+// overrides a real Neon session because the demo path requires neon === null.
 let demoSessionActive = false;
 
 export function startDemoSession(): void {

@@ -6,7 +6,7 @@ import { SemanticHeading } from '../../../../components/SemanticHeading';
 import { ClayButton, ClayCard, EmptyState, LoadingState, PageHeader } from '../../../../components/ui';
 import { privatePageMetadata, publicPageMetadata } from '../../../../lib/seo';
 import { allSupportArticles, getSupportArticle, loadPublishedHelpContent, SUPPORT_ARTICLES } from '../../../../lib/support-content';
-import { supabase } from '../../../../lib/supabase';
+import { neon } from '../../../../lib/neon';
 import { useTheme } from '../../../../theme/theme';
 
 export function generateStaticParams() {
@@ -36,11 +36,11 @@ export function generateMetadata(_request: unknown, params: Record<string, strin
 export default function SupportArticleScreen() {
   const { colors, type } = useTheme();
   const { slug } = useLocalSearchParams<{ slug?: string }>();
-  const [helpReady, setHelpReady] = useState(!supabase);
+  const [helpReady, setHelpReady] = useState(!neon);
 
   useEffect(() => {
-    if (!supabase || helpReady) return;
-    void loadPublishedHelpContent(supabase).finally(() => setHelpReady(true));
+    if (!neon || helpReady) return;
+    void loadPublishedHelpContent(neon).finally(() => setHelpReady(true));
   }, [helpReady]);
 
   if (!helpReady) {

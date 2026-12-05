@@ -1,4 +1,4 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { NeonClient } from './neon';
 import { DEMO_REELS, DEMO_REEL_COMMENTS } from './demo-data';
 import { attachMedia, fetchFollowingIds, fetchLikedIds, fetchSavedIds, followUser, toggleLike, toggleSaved, unfollowUser, type FeedPost } from './posts';
 
@@ -123,7 +123,7 @@ function seedCount(value: string, salt: number): number {
 
 /** Follower counts are read through a security-definer RPC so RLS cannot hide them. */
 export async function fetchReelyxCreatorStats(
-  client: SupabaseClient | null,
+  client: NeonClient | null,
   authorIds: (string | null | undefined)[],
 ): Promise<Record<string, ReelyxCreatorStats>> {
   const ids = [...new Set(authorIds.filter((id): id is string => Boolean(id)))];
@@ -149,7 +149,7 @@ export async function fetchReelyxCreatorStats(
 }
 
 export async function fetchReelyxPage(options: {
-  client: SupabaseClient | null;
+  client: NeonClient | null;
   offset: number;
   limit?: number;
 }): Promise<ReelyxPage> {
@@ -176,7 +176,7 @@ export async function fetchReelyxPage(options: {
     .eq('media_type', 'video')
     .order('created_at', { ascending: false })
     .range(offset, offset + limit - 1)
-    .returns<RawVideoPost[]>();
+    .returns();
   if (error) throw error;
 
   const posts = await attachMedia(options.client, (data ?? []).map(mapVideoPost));
@@ -186,7 +186,7 @@ export async function fetchReelyxPage(options: {
 
 /** Load one exact video by id so deep links never resolve to a neighbour. */
 export async function fetchReelyxVideoById(options: {
-  client: SupabaseClient | null;
+  client: NeonClient | null;
   id: string;
 }): Promise<ReelyxVideo | null> {
   const demo = DEMO_REELS.find((reel) => reel.id === options.id);
@@ -209,7 +209,7 @@ export async function fetchReelyxVideoById(options: {
     .select(VIDEO_SELECT)
     .eq('id', options.id)
     .eq('media_type', 'video')
-    .maybeSingle<RawVideoPost>();
+    .maybeSingle();
   if (error) throw error;
   if (!data) return null;
 
@@ -218,7 +218,7 @@ export async function fetchReelyxVideoById(options: {
 }
 
 export async function fetchReelyxComments(options: {
-  client: SupabaseClient | null;
+  client: NeonClient | null;
   videoId: string;
 }): Promise<ReelyxComment[]> {
   if (!options.client) {
@@ -236,9 +236,9 @@ export async function fetchReelyxComments(options: {
     .eq('post_id', options.videoId)
     .order('created_at', { ascending: true })
     .limit(200)
-    .returns<RawComment[]>();
+    .returns();
   if (error) throw error;
-  return (data ?? []).map((row) => ({
+  return (data ?? []).map((row: RawComment) => ({
     id: row.id,
     author: row.author ?? FALLBACK_AUTHOR,
     body: row.body,
@@ -247,7 +247,7 @@ export async function fetchReelyxComments(options: {
 }
 
 export async function addReelyxComment(options: {
-  client: SupabaseClient | null;
+  client: NeonClient | null;
   videoId: string;
   userId: string;
   profile: ReelyxAuthor;
@@ -271,7 +271,7 @@ export async function addReelyxComment(options: {
     .from('comments')
     .insert({ post_id: options.videoId, author_id: options.userId, body })
     .select(COMMENT_SELECT)
-    .single<RawComment>();
+    .single();
   if (error) throw error;
   return {
     id: data.id,

@@ -10,7 +10,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Avatar, ClayButton, ClayCard, ClayInput, EmptyState, Notice, PageHeader, PressableScale } from '../../components/ui';
 import { isDemoMode } from '../../lib/demo-data';
 import { useSession } from '../../lib/session';
-import { supabase } from '../../lib/supabase';
+import { neon } from '../../lib/neon';
 import { uploadAsset, validateAsset } from '../../lib/upload';
 import { useTheme } from '../../theme/theme';
 
@@ -84,10 +84,10 @@ export default function EditProfileScreen() {
     }
 
     if (isDemoMode) {
-      setSuccess('Preview mode: your edits are validated but need a connected Supabase project to save.');
+      setSuccess('Preview mode: your edits are validated but need a connected Neon project to save.');
       return;
     }
-    const client = supabase;
+    const client = neon;
     if (!client || !userId) {
       setError('Log in to save your profile.');
       return;
@@ -95,12 +95,10 @@ export default function EditProfileScreen() {
 
     setBusy(true);
     try {
-      let avatarUrl = profile.avatar_url;
+      let avatarPath: string | undefined;
       if (avatar) {
         const uploaded = await uploadAsset(client, userId, avatar, 'avatars');
-        const { data: signed, error: signError } = await client.storage.from('avatars').createSignedUrl(uploaded.path, 60 * 60 * 24 * 365);
-        if (signError) throw signError;
-        avatarUrl = signed.signedUrl;
+        avatarPath = uploaded.path;
       }
 
       const { error: updateError } = await client
@@ -109,7 +107,7 @@ export default function EditProfileScreen() {
           display_name: displayName.trim(),
           username: username.trim().toLowerCase(),
           bio: bio.trim(),
-          avatar_url: avatarUrl,
+          ...(avatarPath ? { avatar_url: avatarPath } : {}),
         })
         .eq('id', userId);
       if (updateError) {
@@ -126,7 +124,7 @@ export default function EditProfileScreen() {
     }
   };
 
-  const avatarUri = avatar?.uri ?? (profile.avatar_url?.startsWith('http') ? profile.avatar_url : undefined);
+  const avatarUri = avatar?.uri;
 
   return (
     <ScrollView
@@ -229,7 +227,7 @@ export default function EditProfileScreen() {
               </View>
             </View>
             <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, marginTop: 12 }]}>
-              {Platform.OS === 'web' ? 'On the web, profile photos are stored in the private avatars bucket and shown through signed URLs.' : 'Profile photos upload to the private avatars bucket.'}
+              {Platform.OS === 'web' ? 'On the web, profile photos are stored by object path in the private avatars bucket and signed when viewed.' : 'Profile photos upload to the private avatars bucket and are signed when viewed.'}
             </Text>
           </ClayCard>
 

@@ -1,4 +1,5 @@
-import { supabase } from './supabase';
+import { createSignedUrls, type MediaBucket } from './media';
+import { neon } from './neon';
 
 export type AdminRole =
   | 'super_admin'
@@ -81,7 +82,7 @@ export const ROLE_LABELS: Record<AdminRole, string> = {
 
 /**
  * Keep this matrix in sync with private.admin_permissions_for_role() in
- * supabase/admin_rbac_v2.sql. It only controls what the interface shows — every
+ * neon/admin_rbac_v2.sql. It only controls what the interface shows — every
  * RPC repeats the check in Postgres before touching data.
  */
 export const ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
@@ -507,14 +508,14 @@ export function friendlyError(error: unknown): string {
     return 'Too many actions at once. Please wait a moment and try again.';
   }
   if (message.includes('42883') || message.includes('42P01') || message.toLowerCase().includes('could not find the function')) {
-    return 'The admin database migration has not been applied yet. Ask a Supabase administrator to apply supabase/admin_schema.sql and supabase/admin_rbac_v2.sql in order.';
+    return 'The admin database migration has not been applied yet. Ask a Neon administrator to apply neon/admin_schema.sql and neon/admin_rbac_v2.sql in order.';
   }
   return message;
 }
 
 async function callRpc<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
-  if (!supabase) throw new Error('Administrator access needs a connected Supabase project.');
-  const { data, error } = await supabase.rpc(name, args);
+  if (!neon) throw new Error('Administrator access needs a connected Neon project.');
+  const { data, error } = await neon.rpc(name, args);
   if (error) throw new Error(friendlyError(error));
   return data as T;
 }
@@ -589,16 +590,10 @@ export const adminApi = {
     }),
 };
 
-export async function signAdminPaths(paths: string[], bucket = 'post-media'): Promise<Record<string, string>> {
+export async function signAdminPaths(paths: string[], bucket: MediaBucket = 'post-media'): Promise<Record<string, string>> {
   const unique = Array.from(new Set(paths.filter(Boolean)));
-  if (!unique.length || !supabase) return {};
-  const { data, error } = await supabase.storage.from(bucket).createSignedUrls(unique, 3600);
-  if (error) throw new Error(friendlyError(error));
-  const result: Record<string, string> = {};
-  data?.forEach((item) => {
-    if (item.path && item.signedUrl) result[item.path] = item.signedUrl;
-  });
-  return result;
+  if (!unique.length || !neon) return {};
+  return createSignedUrls(bucket, unique, 3600);
 }
 
 export function hasPermission(access: AdminAccess | null, permission: AdminPermission): boolean {

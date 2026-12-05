@@ -19,7 +19,8 @@ import { TachiReelMark, TachiReelWordmark } from '../components/Brand';
 import { SemanticHeading } from '../components/SemanticHeading';
 import { Checkbox, ClayButton, ClayCard, ClayInput, Dialog, IconButton, Notice, PasswordInput } from '../components/ui';
 import { DEMO_EMAIL, DEMO_PASSWORD, isDemoCredentials, startDemoSession } from '../lib/demo-session';
-import { isSupabaseConfigured, isTeen as checkIsTeen, supabase } from '../lib/supabase';
+import { isNeonConfigured, isTeen as checkIsTeen, neon } from '../lib/neon';
+import { isKeyboardFocus } from '../lib/a11y';
 import { useSession } from '../lib/session';
 import { writePreference } from '../lib/storage';
 import { useTheme } from '../theme/theme';
@@ -56,8 +57,8 @@ export default function AuthScreen() {
   const [view, setView] = useState<View_>('form');
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
-  const [email, setEmail] = useState(isSupabaseConfigured ? '' : DEMO_EMAIL);
-  const [password, setPassword] = useState(isSupabaseConfigured ? '' : DEMO_PASSWORD);
+  const [email, setEmail] = useState(isNeonConfigured ? '' : DEMO_EMAIL);
+  const [password, setPassword] = useState(isNeonConfigured ? '' : DEMO_PASSWORD);
   const [confirmPassword, setConfirmPassword] = useState('');
   const [birthDate, setBirthDate] = useState('');
   const [remember, setRemember] = useState(true);
@@ -131,7 +132,7 @@ export default function AuthScreen() {
   };
 
   const finishSignIn = async (userId: string) => {
-    const client = supabase;
+    const client = neon;
     if (!client) return;
     const { data: profile, error: profileError } = await client
       .from('profiles')
@@ -150,7 +151,7 @@ export default function AuthScreen() {
 
     if (!validateForm()) return;
 
-    if (!supabase) {
+    if (!neon) {
       if (mode === 'signIn' && isDemoCredentials(email, password)) {
         startDemoSession();
         await writePreference('tachireel.remember', remember ? '1' : '0');
@@ -158,7 +159,7 @@ export default function AuthScreen() {
         router.replace('/(tabs)/home');
         return;
       }
-      setError('Connect a Supabase project in .env to create accounts. The demo login above works without one.');
+      setError('Connect a Neon project in .env to create accounts. The demo login above works without one.');
       return;
     }
 
@@ -167,31 +168,31 @@ export default function AuthScreen() {
       await writePreference('tachireel.remember', remember ? '1' : '0');
 
       if (mode === 'signUp') {
-        const result = await supabase.auth.signUp({
+        const result = await neon.auth.signUp({
           email: email.trim(),
           password,
           options: {
-            data: {
-              date_of_birth: birthDate,
-              display_name: fullName.trim(),
-              username: username.trim().toLowerCase(),
-              country: 'IN',
-              profile_visibility: teenAccount ? 'private' : 'public',
-              sensitive_content_enabled: false,
-              guardian_consent_status: teenAccount ? 'required' : 'not_required',
-            },
+            data: { displayName: fullName.trim() },
           },
         });
         if (result.error) throw result.error;
-        if (result.data.session?.user) {
-          await finishSignIn(result.data.session.user.id);
-        } else {
-          setView('verify');
-        }
+        if (!result.data.session?.user) throw new Error('Sign-up succeeded without a session. Please log in.');
+        // Profiles are created server-side so age, consent, and visibility
+        // are derived from the verified signup values, not trusted input.
+        const { error: profileError } = await neon.rpc('create_profile', {
+          p_username: username.trim().toLowerCase(),
+          p_display_name: fullName.trim(),
+          p_date_of_birth: birthDate,
+          p_country: 'IN',
+          p_profile_visibility: teenAccount ? 'private' : 'public',
+          p_sensitive_content_opt_in: false,
+        });
+        if (profileError) throw profileError;
+        await finishSignIn(result.data.session.user.id);
         return;
       }
 
-      const result = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+      const result = await neon.auth.signInWithPassword({ email: email.trim(), password });
       if (result.error) throw result.error;
       if (!result.data.user) throw new Error('Sign-in succeeded without a user session.');
       await finishSignIn(result.data.user.id);
@@ -209,13 +210,13 @@ export default function AuthScreen() {
       setFieldErrors({ email: 'Enter the email address on your account.' });
       return;
     }
-    if (!supabase) {
-      setError('Password reset needs a connected Supabase project.');
+    if (!neon) {
+      setError('Password reset needs a connected Neon project.');
       return;
     }
     setBusy(true);
     try {
-      const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: resetRedirect() });
+      const { error: resetError } = await neon.auth.resetPasswordForEmail(email.trim(), { redirectTo: resetRedirect() });
       if (resetError) throw resetError;
       setSuccess('If that email has a TachiReel account, a secure reset link is on its way.');
     } catch (resetError) {
@@ -228,10 +229,10 @@ export default function AuthScreen() {
   const resendVerification = async () => {
     setError(null);
     setSuccess(null);
-    if (!supabase) return;
+    if (!neon) return;
     setBusy(true);
     try {
-      const { error: resendError } = await supabase.auth.resend({ type: 'signup', email: email.trim() });
+      const { error: resendError } = await neon.auth.resend({ type: 'signup', email: email.trim() });
       if (resendError) throw resendError;
       setSuccess('Verification email sent. Check your inbox and spam folder.');
     } catch (resendError) {
@@ -247,7 +248,7 @@ export default function AuthScreen() {
       <Pressable
         key={item}
         onPress={() => switchMode(item)}
-        onFocus={() => setFocusedControl(item)}
+        onFocus={(event) => setFocusedControl(isKeyboardFocus(event) ? item : null)}
         onBlur={() => setFocusedControl((current) => (current === item ? null : current))}
         accessibilityRole="tab"
         accessibilityState={{ selected: active }}
@@ -378,7 +379,7 @@ export default function AuthScreen() {
           <Checkbox checked={remember} onToggle={() => setRemember((value) => !value)} label="Keep me signed in" />
           <Pressable
             onPress={() => { setView('forgot'); setError(null); setSuccess(null); }}
-            onFocus={() => setFocusedControl('forgot')}
+            onFocus={(event) => setFocusedControl(isKeyboardFocus(event) ? 'forgot' : null)}
             onBlur={() => setFocusedControl((current) => (current === 'forgot' ? null : current))}
             accessibilityRole="link"
             style={({ pressed }) => ({
@@ -409,7 +410,7 @@ export default function AuthScreen() {
         />
       </View>
 
-      {__DEV__ && !isSupabaseConfigured && mode === 'signIn' && !demoHintDismissed ? (
+      {__DEV__ && !isNeonConfigured && mode === 'signIn' && !demoHintDismissed ? (
         <View style={{ marginTop: 14 }}>
           <Notice
             text={`Preview mode. Demo login is prefilled: ${DEMO_EMAIL} / ${DEMO_PASSWORD}`}
@@ -609,9 +610,9 @@ export default function AuthScreen() {
                   {view === 'form' ? form : view === 'forgot' ? forgot : verify}
                 </ClayCard>
 
-                {isSupabaseConfigured ? (
+                {isNeonConfigured ? (
                   <Text style={[type.caption, { color: colors.muted, textAlign: 'center', marginTop: 12 }]}>
-                    Protected by Supabase Auth · Your data stays yours.
+                    Protected by Neon Auth · Your data stays yours.
                   </Text>
                 ) : null}
 

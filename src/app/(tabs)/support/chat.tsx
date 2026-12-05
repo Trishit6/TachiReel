@@ -27,7 +27,7 @@ import {
   type SupportChatMessage,
 } from '../../../lib/support';
 import { allSupportFaqs, loadPublishedHelpContent } from '../../../lib/support-content';
-import { supabase } from '../../../lib/supabase';
+import { neon } from '../../../lib/neon';
 import { useTheme } from '../../../theme/theme';
 
 type SpeechState = 'idle' | 'speaking' | 'paused';
@@ -35,7 +35,7 @@ type SpeechState = 'idle' | 'speaking' | 'paused';
 export default function SupportChatScreen() {
   const { colors, type } = useTheme();
   const { userId } = useSession();
-  const canUseBackend = !isDemoMode && Boolean(supabase && userId);
+  const canUseBackend = !isDemoMode && Boolean(neon && userId);
   const recognitionSupported = useState(() => isSpeechRecognitionSupported())[0];
   const synthesisSupported = useState(() => isSpeechSynthesisSupported())[0];
 
@@ -44,7 +44,7 @@ export default function SupportChatScreen() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [setupNotice, setSetupNotice] = useState<string | null>(null);
-  const [helpReady, setHelpReady] = useState(!supabase);
+  const [helpReady, setHelpReady] = useState(!neon);
   const [listening, setListening] = useState(false);
   const [speechState, setSpeechState] = useState<SpeechState>('idle');
   const [speakingId, setSpeakingId] = useState<string | null>(null);
@@ -77,16 +77,16 @@ export default function SupportChatScreen() {
   }, [synthesisSupported]);
 
   useEffect(() => {
-    if (!supabase || helpReady) return;
-    void loadPublishedHelpContent(supabase).finally(() => setHelpReady(true));
+    if (!neon || helpReady) return;
+    void loadPublishedHelpContent(neon).finally(() => setHelpReady(true));
   }, [helpReady]);
 
   useEffect(() => {
-    if (!canUseBackend || !supabase || !userId || loadedRef.current === userId) return;
+    if (!canUseBackend || !neon || !userId || loadedRef.current === userId) return;
     loadedRef.current = userId;
     void (async () => {
       try {
-        setMessages(await fetchSupportChatHistory(supabase, userId));
+        setMessages(await fetchSupportChatHistory(neon, userId));
       } catch (loadError) {
         setError(loadError instanceof Error ? loadError.message : 'Could not load the conversation.');
       }
@@ -101,8 +101,8 @@ export default function SupportChatScreen() {
   const send = async () => {
     const text = composer.trim();
     if (!text || sending) return;
-    if (!canUseBackend || !supabase) {
-      setSetupNotice('Support chat needs a connected Supabase project and a deployed AI function. The FAQ below still works.');
+    if (!canUseBackend || !neon) {
+      setSetupNotice('Support chat needs a connected Neon project and a deployed AI function. The FAQ below still works.');
       return;
     }
 
@@ -113,14 +113,14 @@ export default function SupportChatScreen() {
     setMessages((current) => [...current, { id: optimisticId, role: 'user', body: text, created_at: new Date().toISOString() }]);
     setComposer('');
     try {
-      const reply = await sendSupportChatMessage(supabase, text);
+      const reply = await sendSupportChatMessage(neon, text);
       setMessages((current) => [
         ...current.filter((message) => message.id !== optimisticId),
         { id: `assistant-${Date.now()}`, role: 'assistant', body: reply, created_at: new Date().toISOString() },
       ]);
       void (async () => {
         try {
-          setMessages(await fetchSupportChatHistory(supabase, userId!));
+          setMessages(await fetchSupportChatHistory(neon, userId!));
         } catch {
           // Keep the displayed conversation if the silent refresh fails.
         }
@@ -190,7 +190,7 @@ export default function SupportChatScreen() {
       {!canUseBackend || setupNotice || error ? (
         <View style={{ paddingHorizontal: 20, gap: 8 }}>
           {!canUseBackend ? (
-            <Notice tone="info" text="Preview mode: live AI replies need Supabase and the tachireel-support-chat Edge Function with a server-side key. The FAQ below is available now." />
+            <Notice tone="info" text="Preview mode: live AI replies need Neon and the tachireel-support-chat Edge Function with a server-side key. The FAQ below is available now." />
           ) : null}
           {setupNotice ? <Notice tone="error" text={setupNotice} /> : null}
           {error ? <Notice tone="error" text={error} /> : null}
