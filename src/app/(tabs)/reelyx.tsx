@@ -745,7 +745,6 @@ export default function ReelyxScreen() {
                 playback={playback}
                 onTogglePause={() => setPaused((value) => !value)}
                 onToggleMute={() => persistPlayback({ ...playbackRef.current, muted: !playbackRef.current.muted })}
-                onVolumeChange={(volume) => persistPlayback({ ...playbackRef.current, volume, muted: volume <= 0.001 ? true : false })}
                 onDoubleLike={() => {
                   if (activeVideo && !liked.has(activeVideo.id)) void toggleLike();
                 }}
@@ -787,7 +786,6 @@ export default function ReelyxScreen() {
                 playback={playback}
                 onTogglePause={() => setPaused((value) => !value)}
                 onToggleMute={() => persistPlayback({ ...playbackRef.current, muted: !playbackRef.current.muted })}
-                onVolumeChange={(volume) => persistPlayback({ ...playbackRef.current, volume, muted: volume <= 0.001 ? true : false })}
                 onDoubleLike={() => {
                   if (activeVideo && !liked.has(activeVideo.id)) void toggleLike();
                 }}
@@ -938,7 +936,6 @@ function ReelStage({
   playback,
   onTogglePause,
   onToggleMute,
-  onVolumeChange,
   onDoubleLike,
 }: {
   reelyx: ReelyxVideo;
@@ -946,7 +943,6 @@ function ReelStage({
   playback: PlaybackPrefs;
   onTogglePause: () => void;
   onToggleMute: () => void;
-  onVolumeChange: (volume: number) => void;
   onDoubleLike: () => void;
 }) {
   const { colors, motion, reduceMotion } = useTheme();
@@ -1102,36 +1098,27 @@ function ReelStage({
           </Animated.View>
         );
       })}
-      <View
+      <Pressable
+        onPress={onToggleMute}
+        accessibilityRole="button"
+        accessibilityLabel={effectiveMuted ? 'Unmute Reelyx' : 'Mute Reelyx'}
+        hitSlop={8}
         style={{
           position: 'absolute',
           right: 14,
           top: 14,
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 8,
-          backgroundColor: colors.mediaOverlay,
+          width: 40,
+          height: 40,
           borderRadius: 14,
-          paddingHorizontal: 8,
-          paddingVertical: 7,
+          backgroundColor: colors.mediaOverlay,
+          alignItems: 'center',
+          justifyContent: 'center',
           borderWidth: 1,
           borderColor: 'rgba(255,255,255,0.18)',
         }}
       >
-        <Pressable
-          onPress={onToggleMute}
-          accessibilityRole="button"
-          accessibilityLabel={effectiveMuted ? 'Unmute Reelyx' : 'Mute Reelyx'}
-          hitSlop={6}
-          style={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}
-        >
-          <Feather name={effectiveMuted ? 'volume-x' : playback.volume < 0.5 ? 'volume-1' : 'volume-2'} size={17} color="#F5F1E9" />
-        </Pressable>
-        <VolumeSlider value={playback.volume} muted={effectiveMuted} onChange={onVolumeChange} />
-        <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 10, color: '#F5F1E9', minWidth: 34, textAlign: 'right' }}>
-          {effectiveMuted ? 'Muted' : `${Math.round(playback.volume * 100)}%`}
-        </Text>
-      </View>
+        <Feather name={effectiveMuted ? 'volume-x' : 'volume-2'} size={18} color="#F5F1E9" />
+      </Pressable>
     </View>
   );
 }
@@ -1388,29 +1375,6 @@ function ActionButton({
   );
 }
 
-
-function VolumeSlider({ value, muted, onChange }: { value: number; muted: boolean; onChange: (value: number) => void }) {
-  const width = 96;
-  const clamp = (v: number) => Math.min(1, Math.max(0, v));
-  const setFromX = (x: number) => onChange(clamp(x / width));
-  return (
-    <View
-      accessibilityRole="adjustable"
-      accessibilityLabel="Reelyx volume"
-      accessibilityValue={{ min: 0, max: 100, now: Math.round((muted ? 0 : value) * 100) }}
-      onStartShouldSetResponder={() => true}
-      onMoveShouldSetResponder={() => true}
-      onResponderGrant={(e) => setFromX(e.nativeEvent.locationX)}
-      onResponderMove={(e) => setFromX(e.nativeEvent.locationX)}
-      style={{ width, height: 28, justifyContent: 'center' }}
-    >
-      <View style={{ height: 4, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.28)', overflow: 'hidden' }}>
-        <View style={{ width: `${Math.round((muted ? 0 : value) * 100)}%`, height: '100%', backgroundColor: '#F5F1E9' }} />
-      </View>
-      <View style={{ position: 'absolute', left: Math.max(0, Math.min(width - 12, (muted ? 0 : value) * width - 6)), width: 12, height: 12, borderRadius: 6, backgroundColor: '#F5F1E9' }} />
-    </View>
-  );
-}
 function RoundControl({ icon, label, onPress, disabled = false }: { icon: keyof typeof Feather.glyphMap; label: string; onPress: () => void; disabled?: boolean }) {
   const { colors } = useTheme();
   return (

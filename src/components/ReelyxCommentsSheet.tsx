@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { Animated, Modal, PanResponder, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { Animated, Modal, PanResponder, Platform, Pressable, ScrollView, Text, View, useWindowDimensions, type NativeSyntheticEvent, type TextInputKeyPressEvent } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Avatar, ClayButton, ClayInput } from './ui';
@@ -30,6 +30,8 @@ export function ReelyxCommentsSheet({ visible, video, onClose, onCommentAdded }:
   const [error, setError] = useState<string | null>(null);
   const [drag] = useState(() => new Animated.Value(0));
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const sendingRef = useRef(false);
+  const composingRef = useRef(false);
 
   const videoId = video?.id ?? null;
 
@@ -70,7 +72,7 @@ export function ReelyxCommentsSheet({ visible, video, onClose, onCommentAdded }:
   };
 
   const send = async () => {
-    if (!videoId || !userId || sending) return;
+    if (!videoId || !userId || sendingRef.current) return;
     const text = body.trim();
     if (!text) {
       setError('Write a comment before sending.');
@@ -93,10 +95,11 @@ export function ReelyxCommentsSheet({ visible, video, onClose, onCommentAdded }:
       created_at: new Date().toISOString(),
       pending: true,
     };
+    sendingRef.current = true;
+    setSending(true);
     setComments((rows) => [...rows, optimistic]);
     setBody('');
     setError(null);
-    setSending(true);
     try {
       const saved = await addReelyxComment({
         client: neon,
@@ -113,8 +116,20 @@ export function ReelyxCommentsSheet({ visible, video, onClose, onCommentAdded }:
       setBody(text);
       setError(sendError instanceof Error ? sendError.message : 'Could not send that comment.');
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
+  };
+
+  const onInputKeyPress = (event: NativeSyntheticEvent<TextInputKeyPressEvent>) => {
+    const native = event.nativeEvent as unknown as { key?: string; shiftKey?: boolean; isComposing?: boolean };
+    if (native.isComposing || composingRef.current) return;
+    if (native.key !== 'Enter' || native.shiftKey) return;
+    if (Platform.OS !== 'web') return;
+    // Web: Enter submits, Shift+Enter inserts newline.
+    const maybePreventDefault = (event as unknown as { preventDefault?: () => void }).preventDefault;
+    if (typeof maybePreventDefault === 'function') maybePreventDefault();
+    void send();
   };
 
   // A downward drag on the sheet handle closes the mobile panel.
@@ -220,7 +235,14 @@ export function ReelyxCommentsSheet({ visible, video, onClose, onCommentAdded }:
               maxLength={1000}
               style={{ flex: 1 }}
               inputStyle={{ fontSize: 13, maxHeight: 80 }}
-              onSubmitEditing={() => void send()}
+              blurOnSubmit={false}
+              onKeyPress={onInputKeyPress as never}
+              {...(Platform.OS === 'web'
+                ? ({
+                    onCompositionStart: () => { composingRef.current = true; },
+                    onCompositionEnd: () => { composingRef.current = false; },
+                  } as Record<string, unknown>)
+                : {})}
             />
             <ClayButton label="Send" icon="send" size="sm" onPress={() => void send()} loading={sending} disabled={!body.trim()} accessibilityLabel="Send comment" />
           </View>
