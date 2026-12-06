@@ -1,7 +1,7 @@
 import { adminPageMetadata } from '../../lib/seo';
 import { useCallback, useEffect, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
-import { ClayButton, ClayInput, ModalCard, SearchField, Select } from '../../components/ui';
+import { ClayButton, ClayInput, ModalCard, SearchField, Select, useToast } from '../../components/ui';
 import { useAdmin } from '../../components/admin/AdminProvider';
 import { AdminCard, AdminPage, AdminRestricted, DataTable, FilterRow, KeyValue, LoadingCard, Pagination, StatusBadge } from '../../components/admin/AdminUI';
 import { adminApi, formatDateTime, friendlyError, titleCase, truncate, type AdminAudit } from '../../lib/admin';
@@ -11,6 +11,9 @@ const PAGE_SIZE = 25;
 const ACTIONS = [
   'auth.login', 'auth.logout', 'analytics.export',
   'user.edit', 'user.suspend', 'user.reactivate', 'user.set_verification', 'user.warn', 'user.delete',
+  'user.ban', 'user.deactivate', 'user.restore', 'user.restrict', 'user.restriction_revoked',
+  'user.note', 'user.deletion_approved', 'user.deletion_rejected', 'user.deletion_executed',
+  'oversight.follow_requests_view', 'media.audit', 'media.orphan_delete',
   'content.set_status', 'content.remove', 'content.restore', 'content.feature', 'content.unfeature',
   'report.assign', 'report.decide', 'report.priority', 'report.category', 'report.note',
   'report.warn_user', 'report.suspend_user', 'report.remove_content',
@@ -21,7 +24,7 @@ const ACTIONS = [
   'setting.update', 'admin_role.upsert', 'admin_role.activate', 'admin_role.deactivate',
   'admin_role.remove', 'custom_role.upsert', 'custom_role.delete', 'admin_permissions.set',
 ];
-const RESOURCES = ['user', 'post', 'reelyx', 'comment', 'report', 'ticket', 'notification', 'setting', 'admin', 'admin_role', 'notification_template', 'category', 'article', 'faq', 'analytics'];
+const RESOURCES = ['user', 'post', 'reelyx', 'comment', 'report', 'ticket', 'notification', 'setting', 'admin', 'admin_role', 'notification_template', 'category', 'article', 'faq', 'analytics', 'media'];
 
 function displayValue(value: unknown): string {
   if (value === null || value === undefined || value === '') return '—';
@@ -31,6 +34,7 @@ function displayValue(value: unknown): string {
 
 export default function AdminAuditScreen() {
   const { can } = useAdmin();
+  const toast = useToast();
   const { colors, type } = useTheme();
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -45,6 +49,7 @@ export default function AdminAuditScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<AdminAudit | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -84,6 +89,29 @@ export default function AdminAuditScreen() {
     return () => clearTimeout(timer);
   }, [load]);
 
+  const exportAudit = async () => {
+    setExporting(true);
+    try {
+      const result = await adminApi.exportAudit(
+        from ? `${from}T00:00:00.000Z` : null,
+        to ? `${to}T23:59:59.999Z` : null,
+        action,
+        resource,
+      );
+      if (!result.count) {
+        toast.show('No audit records match those filters.', 'info');
+        return;
+      }
+      const Clipboard = await import('expo-clipboard');
+      await Clipboard.setStringAsync(JSON.stringify(result, null, 2));
+      toast.show(`Copied ${result.count} audit records as JSON.`, 'success');
+    } catch (caught) {
+      toast.show(friendlyError(caught), 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   if (!can('audit.view') && !can('audit_logs.view')) {
     return <AdminRestricted permission="audit.view or audit_logs.view" />;
   }
@@ -92,7 +120,14 @@ export default function AdminAuditScreen() {
     <AdminPage
       title="Audit Logs"
       subtitle="An append-only record of staff actions. Every decision, role change and setting update is captured here."
-      actions={<ClayButton label="Refresh" variant="secondary" size="sm" icon="refresh-cw" loading={loading} onPress={() => void load()} />}
+      actions={
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          {can('audit_logs.view') ? (
+            <ClayButton label="Export JSON" variant="outline" size="sm" icon="download" loading={exporting} onPress={() => void exportAudit()} />
+          ) : null}
+          <ClayButton label="Refresh" variant="secondary" size="sm" icon="refresh-cw" loading={loading} onPress={() => void load()} />
+        </View>
+      }
     >
       <AdminCard>
         <FilterRow>

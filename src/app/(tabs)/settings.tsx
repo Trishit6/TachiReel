@@ -8,7 +8,16 @@ import { isDemoMode } from '../../lib/demo-data';
 import { useSession } from '../../lib/session';
 import { readPreference, writePreference } from '../../lib/storage';
 import { changePassword, revokeAllSessions } from '../../lib/auth';
-import { deleteMyAccount, fetchBlockedUsers, unblockUser, type BlockedUser } from '../../lib/moderation';
+import { fetchBlockedUsers, unblockUser, type BlockedUser } from '../../lib/moderation';
+import {
+  cancelAccountDeletion,
+  deactivateMyAccount,
+  deletionStatusLine,
+  fetchMyDeletionRequest,
+  reactivateMyAccount,
+  requestAccountDeletion,
+  type DeletionRequest,
+} from '../../lib/lifecycle';
 import { neon } from '../../lib/neon';
 import { ROUTES } from '../../lib/routes';
 import { loadPlaybackPrefs, savePlaybackPrefs, DEFAULT_PLAYBACK_PREFS, type PlaybackPrefs } from '../../lib/playback';
@@ -46,6 +55,9 @@ export default function SettingsScreen() {
   const [globalOpen, setGlobalOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState('');
+  const [deactivateOpen, setDeactivateOpen] = useState(false);
+  const [reactivateOpen, setReactivateOpen] = useState(false);
+  const [deletionRequest, setDeletionRequest] = useState<DeletionRequest | null>(null);
   const [blockedUsers, setBlockedUsers] = useState<BlockedUser[]>([]);
   const [blockedLoading, setBlockedLoading] = useState(true);
   const [unblockingId, setUnblockingId] = useState<string | null>(null);
@@ -205,6 +217,15 @@ export default function SettingsScreen() {
     await signOut();
   };
 
+  useEffect(() => {
+    if (!neon || !userId || isDemoMode) return;
+    let active = true;
+    void fetchMyDeletionRequest(neon)
+      .then((request) => { if (active) setDeletionRequest(request); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [userId]);
+
   const removeBlock = async (user: BlockedUser) => {
     if (!neon) return;
     setUnblockingId(user.id);
@@ -233,12 +254,65 @@ export default function SettingsScreen() {
     if (!neon) return;
     setSaving('delete');
     try {
-      await deleteMyAccount(neon);
+      const request = await requestAccountDeletion(neon, '');
+      setDeletionRequest(request);
       setDeleteOpen(false);
-      await signOut();
+      setDeleteConfirm('');
+      await refresh();
+      setNotice({ tone: 'success', text: deletionStatusLine(request) ?? 'Deletion request recorded.' });
     } catch (error) {
-      setNotice({ tone: 'error', text: error instanceof Error ? error.message : 'Could not delete your account.' });
+      setNotice({ tone: 'error', text: error instanceof Error ? error.message : 'Could not request account deletion.' });
       setDeleteOpen(false);
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  const cancelDeletion = async () => {
+    if (!neon) return;
+    setSaving('cancel-delete');
+    try {
+      await cancelAccountDeletion(neon);
+      setDeletionRequest(null);
+      await refresh();
+      setNotice({ tone: 'success', text: 'Deletion cancelled. Your account is active again.' });
+    } catch (error) {
+      setNotice({ tone: 'error', text: error instanceof Error ? error.message : 'Could not cancel the deletion request.' });
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  const deactivateAccount = async () => {
+    if (isDemoMode) {
+      setDeactivateOpen(false);
+      setNotice({ tone: 'info', text: 'Preview mode: deactivation needs a connected Neon project.' });
+      return;
+    }
+    if (!neon) return;
+    setSaving('deactivate');
+    try {
+      await deactivateMyAccount(neon);
+      setDeactivateOpen(false);
+      await refresh();
+      setNotice({ tone: 'success', text: 'Account deactivated. Reactivate whenever you are ready.' });
+    } catch (error) {
+      setNotice({ tone: 'error', text: error instanceof Error ? error.message : 'Could not deactivate your account.' });
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  const reactivateAccount = async () => {
+    if (!neon) return;
+    setSaving('reactivate');
+    try {
+      await reactivateMyAccount(neon);
+      setReactivateOpen(false);
+      await refresh();
+      setNotice({ tone: 'success', text: 'Welcome back. Your account is active again.' });
+    } catch (error) {
+      setNotice({ tone: 'error', text: error instanceof Error ? error.message : 'Could not reactivate your account.' });
     } finally {
       setSaving(null);
     }
@@ -485,6 +559,19 @@ export default function SettingsScreen() {
               }}
             />
             <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 14 }} />
+            <ToggleRow
+              icon="volume-2"
+              title="Like sounds"
+              description="Play a short sound when you like a post."
+              value={playback.sounds}
+              disabled={playbackLoading}
+              onToggle={() => {
+                const next = { ...playback, sounds: !playback.sounds };
+                setPlayback(next);
+                void savePlaybackPrefs(isDemoMode ? null : neon, isDemoMode ? null : userId, next).catch(() => undefined);
+              }}
+            />
+            <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 14 }} />
             <Text style={[type.tiny, { color: colors.muted, marginBottom: 8 }]}>Default volume</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <Pressable onPress={() => { const next = { ...playback, muted: !playback.muted }; setPlayback(next); void savePlaybackPrefs(isDemoMode ? null : neon, isDemoMode ? null : userId, next).catch(() => undefined); }} accessibilityRole="button" accessibilityLabel={playback.muted ? 'Unmute' : 'Mute'}>
@@ -549,11 +636,52 @@ export default function SettingsScreen() {
 
           <SettingsCard icon="alert-triangle" title="Your data" subtitle="A clear view of what you control.">
             <Text style={[type.small, { color: colors.muted }]}>
-              Your posts, comments, likes, follows, and messages are stored in your Neon project. You can edit or delete your own posts and comments at any time. Deleting your account permanently removes your profile, posts, media records, messages, follows, and reports, and ends your access.
+              Your posts, comments, likes, follows, and messages are stored in your Neon project. You can edit or delete your own posts and comments at any time. Deleting your account removes your profile, posts, media records, messages, follows, and reports after a short grace period.
             </Text>
+
+            {profile?.account_status === 'deactivated' ? (
+              <View style={{ marginTop: 12, gap: 8 }}>
+                <Text style={[type.smallMedium, { color: colors.ink }]}>Your account is deactivated.</Text>
+                <Text style={[type.small, { color: colors.muted }]}>
+                  Your profile and content are hidden. You can reactivate now, or cancel a pending deletion request to keep your account.
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                  <ClayButton label="Reactivate account" size="sm" icon="rotate-ccw" loading={saving === 'reactivate'} onPress={() => setReactivateOpen(true)} />
+                  {deletionStatusLine(deletionRequest) ? (
+                    <ClayButton label="Cancel deletion" size="sm" variant="outline" icon="x" loading={saving === 'cancel-delete'} onPress={() => void cancelDeletion()} />
+                  ) : null}
+                </View>
+              </View>
+            ) : null}
+
+            {profile?.account_status === 'banned' ? (
+              <View style={{ marginTop: 12 }}>
+                <Text style={[type.smallMedium, { color: colors.ink }]}>This account is banned.</Text>
+                <Text style={[type.small, { color: colors.muted }]}>
+                  Contact support if you believe this was a mistake. Bans cannot be lifted from Settings.
+                </Text>
+                <ClayButton label="Contact support" size="sm" variant="outline" icon="life-buoy" style={{ marginTop: 8 }} onPress={() => router.push('/(tabs)/support/new')} />
+              </View>
+            ) : null}
+
+            {deletionStatusLine(deletionRequest) && profile?.account_status !== 'deactivated' ? (
+              <View style={{ marginTop: 12 }}>
+                <Text style={[type.smallMedium, { color: colors.ink }]}>{deletionStatusLine(deletionRequest)}</Text>
+              </View>
+            ) : null}
+
             <View style={{ marginTop: 12, flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
               <ClayButton label="Log out" variant="secondary" size="sm" icon="log-out" onPress={() => setLogoutOpen(true)} />
-              <ClayButton label="Delete account" variant="danger" size="sm" icon="trash-2" onPress={() => { setDeleteConfirm(''); setDeleteOpen(true); }} />
+              {profile?.account_status !== 'deactivated' && profile?.account_status !== 'banned' ? (
+                <>
+                  <ClayButton label="Deactivate account" variant="outline" size="sm" icon="pause-circle" onPress={() => setDeactivateOpen(true)} />
+                  {deletionStatusLine(deletionRequest) ? (
+                    <ClayButton label="Cancel deletion" variant="outline" size="sm" icon="x" loading={saving === 'cancel-delete'} onPress={() => void cancelDeletion()} />
+                  ) : (
+                    <ClayButton label="Delete account" variant="danger" size="sm" icon="trash-2" onPress={() => { setDeleteConfirm(''); setDeleteOpen(true); }} />
+                  )}
+                </>
+              ) : null}
             </View>
           </SettingsCard>
         </View>
@@ -584,10 +712,31 @@ export default function SettingsScreen() {
         destructive
       />
       <Dialog
+        visible={deactivateOpen}
+        title="Deactivate your account?"
+        message="Your profile and content become hidden and you cannot post or interact until you reactivate. This is reversible."
+        confirmLabel="Deactivate"
+        cancelLabel="Stay active"
+        onConfirm={() => void deactivateAccount()}
+        onCancel={() => setDeactivateOpen(false)}
+        destructive
+        loading={saving === 'deactivate'}
+      />
+      <Dialog
+        visible={reactivateOpen}
+        title="Reactivate your account?"
+        message="Your profile and content become visible again according to your privacy setting."
+        confirmLabel="Reactivate"
+        cancelLabel="Stay deactivated"
+        onConfirm={() => void reactivateAccount()}
+        onCancel={() => setReactivateOpen(false)}
+        loading={saving === 'reactivate'}
+      />
+      <Dialog
         visible={deleteOpen}
-        title="Delete your account?"
-        message="This cannot be undone. Your profile and content are removed, and any remaining sessions stop working. Type DELETE below to confirm."
-        confirmLabel="Delete account"
+        title="Request account deletion?"
+        message="Your account is deactivated immediately and permanently deleted after the grace period. You can cancel during the grace period from Settings. Type DELETE below to confirm."
+        confirmLabel="Request deletion"
         cancelLabel="Keep my account"
         onConfirm={() => void confirmDelete()}
         onCancel={() => { setDeleteOpen(false); setDeleteConfirm(''); }}

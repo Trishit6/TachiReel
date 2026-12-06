@@ -10,6 +10,7 @@ import { signPaths } from '../../lib/posts';
 import { useSession } from '../../lib/session';
 import { readPreference, writePreference } from '../../lib/storage';
 import { neon, type NeonClient } from '../../lib/neon';
+import { fetchMyNotices, markNoticeRead } from '../../lib/lifecycle';
 import { ROUTES } from '../../lib/routes';
 import { useTheme } from '../../theme/theme';
 
@@ -111,8 +112,29 @@ export default function NotificationsScreen() {
       throw rpcError;
     }
     const rows = (data ?? []) as Row[];
-    setItems(await mapRows(client, rows));
-    setTotalCount(Number(rows[0]?.total_count ?? rows.length));
+    const activity = await mapRows(client, rows);
+    // Account and moderation notices are delivered separately from activity
+    // notifications. Missing lifecycle_v9 simply yields no notices.
+    let notices: Notification[] = [];
+    try {
+      notices = (await fetchMyNotices(client, 20, 0)).map((notice) => ({
+        id: `notice:${notice.id}`,
+        type: 'announcement',
+        actorName: 'TachiReel',
+        actorUsername: null,
+        actorAvatar: null,
+        title: notice.title,
+        body: notice.body,
+        postId: null,
+        postCaption: null,
+        createdAt: notice.created_at,
+        read: Boolean(notice.read_at),
+      }));
+    } catch {
+      notices = [];
+    }
+    setItems([...notices, ...activity]);
+    setTotalCount(Number(rows[0]?.total_count ?? rows.length) + notices.length);
     setError(null);
   }, [userId]);
 
@@ -169,6 +191,10 @@ export default function NotificationsScreen() {
   const markOne = (item: Notification) => {
     if (item.read) return;
     setItems((current) => current.map((currentItem) => currentItem.id === item.id ? { ...currentItem, read: true } : currentItem));
+    if (!isDemoMode && neon && item.id.startsWith('notice:')) {
+      void markNoticeRead(neon, item.id.slice('notice:'.length)).catch(() => undefined);
+      return;
+    }
     if (!isDemoMode && neon) {
       void (async () => {
         try {
@@ -182,6 +208,13 @@ export default function NotificationsScreen() {
 
   const markAll = () => {
     const now = new Date().toISOString();
+    if (!isDemoMode && neon) {
+      for (const item of items) {
+        if (item.id.startsWith('notice:') && !item.read) {
+          void markNoticeRead(neon, item.id.slice('notice:'.length)).catch(() => undefined);
+        }
+      }
+    }
     setLastRead(now);
     setItems((current) => current.map((item) => ({ ...item, read: true })));
     void writePreference(readKey, now);

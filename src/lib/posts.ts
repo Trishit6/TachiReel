@@ -110,6 +110,19 @@ export type Follower = {
   followed_at: string;
 };
 
+export type FollowListPerson = {
+  user_id: string;
+  display_name: string;
+  username: string;
+  avatar_url: string | null;
+  bio: string | null;
+  profile_visibility: 'public' | 'followers' | 'private';
+  is_minor: boolean;
+  followed_at: string;
+  viewer_follow_state: FollowState;
+  total_count: number;
+};
+
 export type FollowState = 'self' | 'following' | 'requested' | 'none';
 
 export async function fetchFollowingIds(client: NeonClient, userId: string): Promise<string[]> {
@@ -198,14 +211,8 @@ export async function fetchFeed(
 }
 
 export async function fetchLikedIds(client: NeonClient, userId: string, postIds: string[]): Promise<Set<string>> {
-  if (postIds.length === 0) return new Set();
-  const { data, error } = await client
-    .from('post_likes')
-    .select('post_id')
-    .eq('user_id', userId)
-    .in('post_id', postIds);
-  if (error) throw error;
-  return new Set((data ?? []).map((row: { post_id: string }) => row.post_id));
+  const { fetchLikedPostIds } = await import('./likes');
+  return fetchLikedPostIds(client, userId, postIds);
 }
 
 export async function fetchSavedIds(client: NeonClient, userId: string, postIds?: string[]): Promise<Set<string>> {
@@ -259,11 +266,9 @@ export async function toggleLike(
   userId: string,
   postId: string,
   liked: boolean,
-): Promise<void> {
-  const { error } = liked
-    ? await client.from('post_likes').insert({ post_id: postId, user_id: userId })
-    : await client.from('post_likes').delete().eq('post_id', postId).eq('user_id', userId);
-  if (error) throw error;
+): Promise<{ liked: boolean; likeCount: number }> {
+  const { setPostLike } = await import('./likes');
+  return setPostLike(client, userId, postId, liked);
 }
 
 export async function fetchSuggestedPeople(client: NeonClient, userId: string, limit = 4) {
@@ -306,6 +311,51 @@ export async function fetchFollowers(client: NeonClient): Promise<Follower[]> {
 export async function removeFollower(client: NeonClient, followerId: string): Promise<void> {
   const { error } = await client.rpc('remove_follower', { p_follower_id: followerId });
   if (error) throw error;
+}
+
+const FOLLOW_LIST_PAGE = 30;
+
+function normalizeFollowList(rows: unknown): FollowListPerson[] {
+  return ((rows ?? []) as Record<string, unknown>[]).map((row) => ({
+    user_id: String(row.user_id),
+    display_name: String(row.display_name ?? ''),
+    username: String(row.username ?? ''),
+    avatar_url: (row.avatar_url as string | null) ?? null,
+    bio: (row.bio as string | null) ?? null,
+    profile_visibility: (row.profile_visibility as FollowListPerson['profile_visibility']) ?? 'public',
+    is_minor: Boolean(row.is_minor),
+    followed_at: String(row.followed_at ?? ''),
+    viewer_follow_state: (row.viewer_follow_state as FollowState) ?? 'none',
+    total_count: Number(row.total_count ?? 0),
+  }));
+}
+
+export async function fetchProfileFollowers(
+  client: NeonClient,
+  profileId: string,
+  options?: { limit?: number; offset?: number },
+): Promise<FollowListPerson[]> {
+  const { data, error } = await client.rpc('get_profile_followers', {
+    p_profile_id: profileId,
+    p_limit: options?.limit ?? FOLLOW_LIST_PAGE,
+    p_offset: options?.offset ?? 0,
+  });
+  if (error) throw error;
+  return normalizeFollowList(data);
+}
+
+export async function fetchProfileFollowing(
+  client: NeonClient,
+  profileId: string,
+  options?: { limit?: number; offset?: number },
+): Promise<FollowListPerson[]> {
+  const { data, error } = await client.rpc('get_profile_following', {
+    p_profile_id: profileId,
+    p_limit: options?.limit ?? FOLLOW_LIST_PAGE,
+    p_offset: options?.offset ?? 0,
+  });
+  if (error) throw error;
+  return normalizeFollowList(data);
 }
 
 export async function isFollowing(client: NeonClient, followerId: string, followedId: string): Promise<boolean> {

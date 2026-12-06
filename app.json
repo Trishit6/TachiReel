@@ -41,7 +41,8 @@
       "expo-image",
       "expo-video",
       "expo-secure-store",
-      "expo-font"
+      "expo-font",
+      "expo-audio"
     ],
     "experiments": {
       "typedRoutes": true

@@ -71,7 +71,7 @@ export function ProfileMenu({
     Animated.timing(animation, {
       toValue: 0,
       duration: 120,
-      useNativeDriver: true,
+      useNativeDriver: Platform.OS !== 'web',
     }).start(() => setOpen(false));
   }, [animation, reduceMotion]);
 
@@ -85,7 +85,7 @@ export function ProfileMenu({
     Animated.timing(animation, {
       toValue: 1,
       duration: 160,
-      useNativeDriver: true,
+      useNativeDriver: Platform.OS !== 'web',
     }).start();
   }, [animation, open, reduceMotion]);
 

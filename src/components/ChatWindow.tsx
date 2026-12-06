@@ -60,8 +60,16 @@ export function ChatWindow({
   const [sending, setSending] = useState(false);
   const [keyboardFocus, setKeyboardFocus] = useState(false);
   const [pointerFocus, setPointerFocus] = useState(false);
+  const [composing, setComposing] = useState(false);
+  const sendingRef = useRef(false);
   const pointerProps = Platform.OS === 'web'
     ? ({ onPointerDown: () => setPointerFocus(true) } as unknown as TextInputProps)
+    : {};
+  const compositionProps = Platform.OS === 'web'
+    ? ({
+        onCompositionStart: () => setComposing(true),
+        onCompositionEnd: () => setComposing(false),
+      } as unknown as TextInputProps)
     : {};
   const showKeyboardRing = keyboardFocus && !pointerFocus;
   const [emojiOpen, setEmojiOpen] = useState(false);
@@ -105,7 +113,7 @@ export function ChatWindow({
 
   const send = async () => {
     const body = text.trim();
-    if (!body || sending) return;
+    if (!body || sending || sendingRef.current) return;
     if (body.length > 4000) {
       setNotice('Messages can be up to 4,000 characters.');
       return;
@@ -113,11 +121,13 @@ export function ChatWindow({
     setText('');
     setEmojiOpen(false);
     setNotice(null);
+    sendingRef.current = true;
     const createdAt = new Date().toISOString();
 
     if (isDemo || !neon) {
       setMessages((current) => [...current, { id: `demo-${Date.now()}`, sender_id: me, body, created_at: createdAt }]);
       onSent?.(body);
+      sendingRef.current = false;
       return;
     }
 
@@ -133,6 +143,7 @@ export function ChatWindow({
       setText(body);
       setNotice(sendError instanceof Error ? sendError.message : 'Could not send that message.');
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   };
@@ -271,21 +282,28 @@ export function ChatWindow({
         </Pressable>
         <TextInput
           {...pointerProps}
+          {...compositionProps}
           value={text}
           onChangeText={(value) => { setText(value); if (notice) setNotice(null); }}
           placeholder="Write a message…"
           placeholderTextColor={colors.mutedLight}
           multiline
           maxLength={4000}
-          onSubmitEditing={() => void send()}
+          onSubmitEditing={() => {
+            if (Platform.OS !== 'web' && !sending && text.trim()) void send();
+          }}
           onFocus={(event) => setKeyboardFocus(isKeyboardFocus(event))}
           onBlur={() => {
             setKeyboardFocus(false);
             setPointerFocus(false);
+            setComposing(false);
           }}
           onKeyPress={(event) => {
-            if (Platform.OS === 'web' && event.nativeEvent.key === 'Enter' && !(event.nativeEvent as { shiftKey?: boolean }).shiftKey) {
-              void send();
+            if (Platform.OS !== 'web' || composing) return;
+            const native = event.nativeEvent as unknown as { key?: string; shiftKey?: boolean; isComposing?: boolean };
+            if (native.key === 'Enter' && !native.shiftKey && !native.isComposing) {
+              (event as unknown as { preventDefault?: () => void }).preventDefault?.();
+              if (!sending && text.trim()) void send();
             }
           }}
           style={[

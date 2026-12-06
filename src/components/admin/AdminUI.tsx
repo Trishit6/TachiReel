@@ -263,6 +263,7 @@ export function ReasonDialog({
   requireReason = true,
   reasonLabel,
   reasonPlaceholder,
+  children,
 }: {
   visible: boolean;
   title: string;
@@ -277,6 +278,8 @@ export function ReasonDialog({
   requireReason?: boolean;
   reasonLabel?: string;
   reasonPlaceholder?: string;
+  /** Extra fields (duration, scope) rendered above the reason input. */
+  children?: ReactNode;
 }) {
   const invalid = requireReason && reason.trim().length < 3;
   return (
@@ -290,6 +293,7 @@ export function ReasonDialog({
       onConfirm={invalid ? undefined : onConfirm}
       onCancel={onCancel}
     >
+      {children}
       <ClayInput
         label={reasonLabel ?? (requireReason ? 'Reason (saved to the audit log)' : 'Note (optional)')}
         value={reason}

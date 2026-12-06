@@ -20,7 +20,7 @@ import {
 import { profileLink, shareLink } from '../../../lib/share';
 import { useSession } from '../../../lib/session';
 import { neon } from '../../../lib/neon';
-import { postHref, ROUTES } from '../../../lib/routes';
+import { followersHref, followingHref, postHref, ROUTES } from '../../../lib/routes';
 import { useTheme } from '../../../theme/theme';
 
 export default function UserProfileScreen() {
@@ -307,6 +307,8 @@ export default function UserProfileScreen() {
             onMessage={() => void message()}
             onShare={() => void shareLink({ url: profileLink(profile.username), message: `Come find @${profile.username} on TachiReel` })}
             onOpenPost={(post) => router.push(postHref(post.id))}
+            onOpenFollowers={() => router.push(followersHref(profile.id, profile.username))}
+            onOpenFollowing={() => router.push(followingHref(profile.id, profile.username))}
           />
           <ClayCard style={{ marginTop: 14, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <Text style={{ flex: 1, minWidth: 180, color: colors.muted, fontSize: 12 }}>

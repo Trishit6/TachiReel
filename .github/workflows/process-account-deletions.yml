@@ -1,0 +1,30 @@
+name: Process account deletions
+
+# Completes deletion requests after their grace period. The job is idempotent
+# and safe to re-run; each request is processed once and keeps its audit row.
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: account-deletions
+  cancel-in-progress: false
+
+jobs:
+  process:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Run due-deletion processor
+        run: node scripts/process-due-deletions.mjs --limit 25
+        env:
+          # Server-only Neon connection string. Add it under
+          # Settings -> Secrets and variables -> Actions -> New repository secret.
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}

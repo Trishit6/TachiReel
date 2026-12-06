@@ -33,6 +33,7 @@ import {
   type IconName,
 } from '../../components/ui';
 import { ReelyxCommentsSheet } from '../../components/ReelyxCommentsSheet';
+import { GlobalLikeButton } from '../../components/GlobalLikeButton';
 import { SemanticHeading } from '../../components/SemanticHeading';
 import { DEMO_REELYX, isDemoMode } from '../../lib/demo-data';
 import {
@@ -47,7 +48,6 @@ import {
   followReelyxCreator,
   recordReelyxShare,
   recordReelyxView,
-  toggleReelyxLike,
   toggleReelyxSave,
   unfollowReelyxCreator,
   type ReelyxAuthor,
@@ -58,7 +58,9 @@ import { reelyxLink, shareLink } from '../../lib/share';
 import { normalizeReelyxId, publicReelyxId, reelyxHref, ROUTES } from '../../lib/routes';
 import { useSession } from '../../lib/session';
 import { neon } from '../../lib/neon';
+import { useLikeAction } from '../../lib/use-like-action';
 import { DEFAULT_PLAYBACK_PREFS, loadPlaybackPrefs, normalizePlaybackPrefs, savePlaybackPrefs, shouldAutoplayVideo, webAutoplayMuted, type PlaybackPrefs } from '../../lib/playback';
+import { clampVolume } from '../../lib/playback-prefs';
 import { useTheme } from '../../theme/theme';
 
 const NAV_COOLDOWN = 220;
@@ -81,8 +83,8 @@ export default function ReelyxScreen() {
 
   const [videos, setVideos] = useState<ReelyxVideo[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
-  const [liked, setLiked] = useState<Set<string>>(new Set());
   const [saved, setSaved] = useState<Set<string>>(new Set());
+  const likes = useLikeAction({ client: neon, userId });
   const [followed, setFollowed] = useState<Set<string>>(new Set());
   const [requested, setRequested] = useState<Set<string>>(new Set());
   const [creatorStats, setCreatorStats] = useState<Record<string, ReelyxCreatorStats>>({});
@@ -125,7 +127,7 @@ export default function ReelyxScreen() {
     const authorIds = items.map((item) => item.author.id);
     if (isDemoMode || !client || !viewerId) {
       const demoIds = new Set(ids);
-      setLiked((previous) => new Set([...previous, ...DEMO_REELYX.filter((item) => demoIds.has(item.id) && item.liked).map((item) => item.id)]));
+      likes.seed(DEMO_REELYX.filter((item) => demoIds.has(item.id)).map((item) => ({ postId: item.id, liked: item.liked, likeCount: item.like_count })));
       setSaved((previous) => new Set([...previous, ...DEMO_REELYX.filter((item) => demoIds.has(item.id) && item.saved).map((item) => item.id)]));
       setFollowed((previous) => new Set([...previous, ...DEMO_REELYX.filter((item) => demoIds.has(item.id) && item.author.id === 'p-omar').map((item) => item.author.id as string)]));
       setRequested(new Set());
@@ -140,7 +142,7 @@ export default function ReelyxScreen() {
       fetchReelyxCreatorStats(client, authorIds),
       fetchReelyxMetrics(client, ids),
     ]);
-    setLiked((previous) => new Set([...previous, ...likedIds]));
+    likes.seed(items.map((item) => ({ postId: item.id, liked: likedIds.has(item.id), likeCount: item.like_count })));
     setSaved((previous) => new Set([...previous, ...savedIds]));
     setFollowed((previous) => new Set([
       ...previous,
@@ -152,7 +154,7 @@ export default function ReelyxScreen() {
     ]));
     setCreatorStats((previous) => ({ ...previous, ...stats }));
     setVideos((previous) => previous.map((item) => metrics[item.id] ? { ...item, ...metrics[item.id] } : item));
-  }, []);
+  }, [likes]);
 
   useEffect(() => {
     let active = true;
@@ -163,7 +165,7 @@ export default function ReelyxScreen() {
       setVideos([]);
       setCurrentId(null);
       setNextOffset(0);
-      setLiked(new Set());
+      // likes reset naturally on new seed
       setSaved(new Set());
       setFollowed(new Set());
       setRequested(new Set());
@@ -454,27 +456,12 @@ export default function ReelyxScreen() {
   const toggleLike = async () => {
     const video = activeVideo;
     if (!video) return;
-    const wasLiked = liked.has(video.id);
-    const delta = wasLiked ? -1 : 1;
-    setLiked((previous) => {
-      const next = new Set(previous);
-      if (wasLiked) next.delete(video.id);
-      else next.add(video.id);
-      return next;
-    });
-    setVideos((items) => items.map((item) => item.id === video.id ? { ...item, like_count: Math.max(0, item.like_count + delta) } : item));
-    if (isDemoMode) return;
-    if (!neon || !userId) return;
+    const current = likes.snapshot(video.id, { liked: false, likeCount: video.like_count });
+    if (current.pending) return;
     try {
-      await toggleReelyxLike(neon, userId, video.id, !wasLiked);
+      const result = await likes.toggle(video.id, { liked: current.liked, likeCount: current.likeCount });
+      setVideos((items) => items.map((item) => item.id === video.id ? { ...item, like_count: result.likeCount } : item));
     } catch {
-      setLiked((previous) => {
-        const next = new Set(previous);
-        if (wasLiked) next.add(video.id);
-        else next.delete(video.id);
-        return next;
-      });
-      setVideos((items) => items.map((item) => item.id === video.id ? { ...item, like_count: Math.max(0, item.like_count - delta) } : item));
       show('Could not save that like.', 'error');
     }
   };
@@ -649,10 +636,13 @@ export default function ReelyxScreen() {
     );
   }
 
+  const activeLike = activeVideo ? likes.snapshot(activeVideo.id, { liked: false, likeCount: activeVideo.like_count }) : { liked: false, likeCount: 0, pending: false };
   const actions = activeVideo ? (
     <ReelActions
       video={activeVideo}
-      liked={liked.has(activeVideo.id)}
+      liked={activeLike.liked}
+      likeCount={activeLike.likeCount}
+      likePending={activeLike.pending}
       saved={saved.has(activeVideo.id)}
       onLike={() => void toggleLike()}
       onSave={() => void toggleSave()}
@@ -745,8 +735,9 @@ export default function ReelyxScreen() {
                 playback={playback}
                 onTogglePause={() => setPaused((value) => !value)}
                 onToggleMute={() => persistPlayback({ ...playbackRef.current, muted: !playbackRef.current.muted })}
+                onVolumeChange={(delta) => persistPlayback({ ...playbackRef.current, volume: clampVolume(playbackRef.current.volume + delta), muted: delta > 0 ? false : playbackRef.current.muted })}
                 onDoubleLike={() => {
-                  if (activeVideo && !liked.has(activeVideo.id)) void toggleLike();
+                  if (activeVideo && !likes.snapshot(activeVideo.id, { liked: false, likeCount: activeVideo.like_count }).liked) void toggleLike();
                 }}
               />
             ) : null}
@@ -786,8 +777,9 @@ export default function ReelyxScreen() {
                 playback={playback}
                 onTogglePause={() => setPaused((value) => !value)}
                 onToggleMute={() => persistPlayback({ ...playbackRef.current, muted: !playbackRef.current.muted })}
+                onVolumeChange={(delta) => persistPlayback({ ...playbackRef.current, volume: clampVolume(playbackRef.current.volume + delta), muted: delta > 0 ? false : playbackRef.current.muted })}
                 onDoubleLike={() => {
-                  if (activeVideo && !liked.has(activeVideo.id)) void toggleLike();
+                  if (activeVideo && !likes.snapshot(activeVideo.id, { liked: false, likeCount: activeVideo.like_count }).liked) void toggleLike();
                 }}
               />
             ) : null}
@@ -936,6 +928,7 @@ function ReelStage({
   playback,
   onTogglePause,
   onToggleMute,
+  onVolumeChange,
   onDoubleLike,
 }: {
   reelyx: ReelyxVideo;
@@ -943,6 +936,7 @@ function ReelStage({
   playback: PlaybackPrefs;
   onTogglePause: () => void;
   onToggleMute: () => void;
+  onVolumeChange: (delta: number) => void;
   onDoubleLike: () => void;
 }) {
   const { colors, motion, reduceMotion } = useTheme();
@@ -1098,27 +1092,62 @@ function ReelStage({
           </Animated.View>
         );
       })}
-      <Pressable
-        onPress={onToggleMute}
-        accessibilityRole="button"
-        accessibilityLabel={effectiveMuted ? 'Unmute Reelyx' : 'Mute Reelyx'}
-        hitSlop={8}
-        style={{
-          position: 'absolute',
-          right: 14,
-          top: 14,
-          width: 40,
-          height: 40,
-          borderRadius: 14,
-          backgroundColor: colors.mediaOverlay,
-          alignItems: 'center',
-          justifyContent: 'center',
-          borderWidth: 1,
-          borderColor: 'rgba(255,255,255,0.18)',
-        }}
-      >
-        <Feather name={effectiveMuted ? 'volume-x' : 'volume-2'} size={18} color="#F5F1E9" />
-      </Pressable>
+      <View style={{ position: 'absolute', right: 14, top: 14, flexDirection: 'row', gap: 8 }}>
+        <Pressable
+          onPress={() => onVolumeChange(-0.1)}
+          accessibilityRole="button"
+          accessibilityLabel="Decrease Reelyx volume"
+          hitSlop={8}
+          style={{
+            width: 36,
+            height: 36,
+            borderRadius: 12,
+            backgroundColor: colors.mediaOverlay,
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderWidth: 1,
+            borderColor: 'rgba(255,255,255,0.18)',
+          }}
+        >
+          <Feather name="volume-1" size={16} color="#F5F1E9" />
+        </Pressable>
+        <Pressable
+          onPress={onToggleMute}
+          accessibilityRole="button"
+          accessibilityLabel={effectiveMuted ? 'Unmute Reelyx' : 'Mute Reelyx'}
+          hitSlop={8}
+          style={{
+            width: 40,
+            height: 40,
+            borderRadius: 14,
+            backgroundColor: colors.mediaOverlay,
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderWidth: 1,
+            borderColor: 'rgba(255,255,255,0.18)',
+          }}
+        >
+          <Feather name={effectiveMuted ? 'volume-x' : 'volume-2'} size={18} color="#F5F1E9" />
+        </Pressable>
+        <Pressable
+          onPress={() => onVolumeChange(0.1)}
+          accessibilityRole="button"
+          accessibilityLabel="Increase Reelyx volume"
+          hitSlop={8}
+          style={{
+            width: 36,
+            height: 36,
+            borderRadius: 12,
+            backgroundColor: colors.mediaOverlay,
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderWidth: 1,
+            borderColor: 'rgba(255,255,255,0.18)',
+          }}
+        >
+          <Feather name="volume-2" size={16} color="#F5F1E9" />
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -1199,6 +1228,8 @@ function formatActionCount(value: number): string {
 function ReelActions({
   video,
   liked,
+  likeCount,
+  likePending,
   saved,
   onLike,
   onSave,
@@ -1208,6 +1239,8 @@ function ReelActions({
 }: {
   video: ReelyxVideo;
   liked: boolean;
+  likeCount: number;
+  likePending: boolean;
   saved: boolean;
   onLike: () => void;
   onSave: () => void;
@@ -1217,97 +1250,11 @@ function ReelActions({
 }) {
   return (
     <>
-      <LikeAction liked={liked} count={video.like_count} onPress={onLike} onMedia={onMedia} />
+      <GlobalLikeButton liked={liked} count={likeCount} pending={likePending} onPress={onLike} tone={onMedia ? 'media' : 'surface'} accessibilityLabel={liked ? 'Unlike Reelyx' : 'Like Reelyx'} />
       <ActionButton icon="message-circle" label="Comment" count={video.comment_count} onPress={onComment} onMedia={onMedia} />
       <ActionButton icon="send" label="Share" count={video.share_count ?? 0} onPress={onShare} onMedia={onMedia} />
       <ActionButton icon="bookmark" label={saved ? 'Remove from saved' : 'Save'} onPress={onSave} active={saved} onMedia={onMedia} />
     </>
-  );
-}
-
-function AnimatedCount({ value, color }: { value: number; color: string }) {
-  const { motion, reduceMotion } = useTheme();
-  const [animation] = useState(() => new Animated.Value(value));
-  const [display, setDisplay] = useState(value);
-
-  useEffect(() => {
-    const listenerId = animation.addListener(({ value: current }) => setDisplay(Math.round(current)));
-    if (reduceMotion) {
-      animation.setValue(value);
-    } else {
-      Animated.timing(animation, {
-        toValue: value,
-        duration: motion.duration.standard,
-        easing: motion.easing,
-        useNativeDriver: false,
-      }).start();
-    }
-    return () => {
-      animation.stopAnimation();
-      animation.removeListener(listenerId);
-    };
-  }, [animation, motion, reduceMotion, value]);
-
-  return (
-    <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 10, color, letterSpacing: -0.1 }}>
-      {formatActionCount(display)}
-    </Text>
-  );
-}
-
-/** Floating social actions: no permanent card, border or heavy shadow. */
-function LikeAction({ liked, count, onPress, onMedia = false }: { liked: boolean; count: number; onPress: () => void; onMedia?: boolean }) {
-  const { colors, motion, reduceMotion } = useTheme();
-  const { hovered, hoverProps } = useHover();
-  const [scale] = useState(() => new Animated.Value(1));
-
-  useEffect(() => {
-    if (reduceMotion) {
-      scale.setValue(1);
-      return;
-    }
-    Animated.sequence([
-      Animated.timing(scale, { toValue: 1.22, duration: motion.duration.instant, easing: motion.easing, useNativeDriver: Platform.OS !== 'web' }),
-      Animated.timing(scale, { toValue: 1, duration: motion.duration.standard, easing: motion.easing, useNativeDriver: Platform.OS !== 'web' }),
-    ]).start();
-  }, [liked, motion, reduceMotion, scale]);
-
-  return (
-    <Pressable
-      onPress={onPress}
-      {...hoverProps}
-      accessibilityLabel={liked ? 'Unlike Reelyx' : 'Like Reelyx'}
-      accessibilityRole="button"
-      accessibilityState={{ selected: liked }}
-      style={({ pressed }) => ({
-        minWidth: 54,
-        minHeight: 54,
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 2,
-        opacity: pressed ? 0.72 : 1,
-      })}
-    >
-      <Animated.View style={{ transform: [{ scale }] }}>
-        <View
-          style={{
-            width: 46,
-            height: 46,
-            borderRadius: 23,
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: hovered ? (onMedia ? 'rgba(255,255,255,0.12)' : colors.backgroundAlt) : 'transparent',
-          }}
-        >
-          <Ionicons
-            name={liked ? 'heart' : 'heart-outline'}
-            size={28}
-            color={liked ? REEL_RED : onMedia ? '#FFFFFF' : colors.inkSoft}
-          />
-        </View>
-      </Animated.View>
-      <AnimatedCount value={count} color={onMedia ? 'rgba(255,255,255,0.9)' : colors.muted} />
-    </Pressable>
   );
 }
 

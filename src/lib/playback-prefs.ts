@@ -4,6 +4,8 @@ export type PlaybackPrefs = {
   autoplay: boolean;
   dataSaver: boolean;
   captions: boolean;
+  /** UI feedback sounds such as the like pop. */
+  sounds: boolean;
 };
 
 export const DEFAULT_PLAYBACK_PREFS: PlaybackPrefs = {
@@ -12,6 +14,7 @@ export const DEFAULT_PLAYBACK_PREFS: PlaybackPrefs = {
   autoplay: true,
   dataSaver: false,
   captions: false,
+  sounds: true,
 };
 
 export function clampVolume(value: unknown): number {
@@ -27,6 +30,7 @@ export function normalizePlaybackPrefs(input?: Partial<PlaybackPrefs> | null): P
     autoplay: input?.autoplay !== false,
     dataSaver: Boolean(input?.dataSaver),
     captions: Boolean(input?.captions),
+    sounds: input?.sounds !== false,
   };
 }
 

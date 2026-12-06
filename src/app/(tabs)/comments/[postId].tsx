@@ -47,8 +47,15 @@ export default function CommentsScreen() {
   const [keyboardFocus, setKeyboardFocus] = useState(false);
   const [pointerFocus, setPointerFocus] = useState(false);
   const [sending, setSending] = useState(false);
+  const [composing, setComposing] = useState(false);
   const pointerProps = Platform.OS === 'web'
     ? ({ onPointerDown: () => setPointerFocus(true) } as unknown as TextInputProps)
+    : {};
+  const compositionProps = Platform.OS === 'web'
+    ? ({
+        onCompositionStart: () => setComposing(true),
+        onCompositionEnd: () => setComposing(false),
+      } as unknown as TextInputProps)
     : {};
   const showKeyboardRing = keyboardFocus && !pointerFocus;
   const [notice, setNotice] = useState<string | null>(null);
@@ -360,6 +367,7 @@ export default function CommentsScreen() {
               <Avatar uri={profile?.avatar_url} name={profile?.display_name ?? 'You'} size={34} />
               <TextInput
                 {...pointerProps}
+                {...compositionProps}
                 value={text}
                 onChangeText={(value) => { setText(value); if (notice) setNotice(null); }}
                 placeholder={profile ? (replyingTo ? `Reply to ${replyingTo.author?.display_name ?? 'comment'}…` : 'Add a kind comment…') : 'Log in to comment'}
@@ -367,10 +375,22 @@ export default function CommentsScreen() {
                 editable={Boolean(profile)}
                 multiline
                 maxLength={1000}
+                onSubmitEditing={() => {
+                  if (Platform.OS !== 'web' && !sending && text.trim()) void submit();
+                }}
+                onKeyPress={(event) => {
+                  if (Platform.OS !== 'web' || composing) return;
+                  const native = event.nativeEvent as unknown as { key?: string; shiftKey?: boolean; isComposing?: boolean };
+                  if (native.key === 'Enter' && !native.shiftKey && !native.isComposing) {
+                    event.preventDefault?.();
+                    if (!sending && text.trim()) void submit();
+                  }
+                }}
                 onFocus={(event) => setKeyboardFocus(isKeyboardFocus(event))}
                 onBlur={() => {
                   setKeyboardFocus(false);
                   setPointerFocus(false);
+                  setComposing(false);
                 }}
                 style={[
                   type.small,

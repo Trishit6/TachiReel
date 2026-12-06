@@ -249,12 +249,16 @@ try {
   await run('neon/features_v3.sql', readFileSync(join(root, 'neon/features_v3.sql'), 'utf8'));
   await run('neon/privacy_v4.sql', readFileSync(join(root, 'neon/privacy_v4.sql'), 'utf8'));
   await run('neon/privacy_v5.sql', readFileSync(join(root, 'neon/privacy_v5.sql'), 'utf8'));
+  await run('neon/lifecycle_v9.sql', readFileSync(join(root, 'neon/lifecycle_v9.sql'), 'utf8'));
+  await run('neon/oversight_v10.sql', readFileSync(join(root, 'neon/oversight_v10.sql'), 'utf8'));
 
-  // Idempotency: the RBAC and feature migrations must be safe to re-apply.
+  // Idempotency: the RBAC, feature and lifecycle migrations must be safe to re-apply.
   await run('neon/admin_rbac_v2.sql (re-apply)', readFileSync(join(root, 'neon/admin_rbac_v2.sql'), 'utf8'));
   await run('neon/features_v3.sql (re-apply)', readFileSync(join(root, 'neon/features_v3.sql'), 'utf8'));
   await run('neon/privacy_v4.sql (re-apply)', readFileSync(join(root, 'neon/privacy_v4.sql'), 'utf8'));
   await run('neon/privacy_v5.sql (re-apply)', readFileSync(join(root, 'neon/privacy_v5.sql'), 'utf8'));
+  await run('neon/lifecycle_v9.sql (re-apply)', readFileSync(join(root, 'neon/lifecycle_v9.sql'), 'utf8'));
+  await run('neon/oversight_v10.sql (re-apply)', readFileSync(join(root, 'neon/oversight_v10.sql'), 'utf8'));
 
   await run(
     'neon/tests/rbac_local.sql',
@@ -271,6 +275,14 @@ try {
   await run(
     'neon/tests/privacy_v5_local.sql',
     substituteVariables(readFileSync(join(root, 'neon/tests/privacy_v5_local.sql'), 'utf8')),
+  );
+  await run(
+    'neon/tests/lifecycle_local.sql',
+    substituteVariables(readFileSync(join(root, 'neon/tests/lifecycle_local.sql'), 'utf8')),
+  );
+  await run(
+    'neon/tests/oversight_v10_local.sql',
+    substituteVariables(readFileSync(join(root, 'neon/tests/oversight_v10_local.sql'), 'utf8')),
   );
 
   const passes = notices.filter((message) => message.includes('PASS:')).length;

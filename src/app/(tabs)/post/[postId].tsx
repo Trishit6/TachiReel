@@ -7,7 +7,8 @@ import { SemanticHeading } from '../../../components/SemanticHeading';
 import { ClayCard, ErrorState, LoadingState, Notice } from '../../../components/ui';
 import { PostCard } from '../../../components/PostCard';
 import { DEMO_POSTS, isDemoMode } from '../../../lib/demo-data';
-import { attachMedia, fetchLikedIds, fetchSavedIds, toggleLike, toggleSaved, type FeedPost } from '../../../lib/posts';
+import { attachMedia, fetchLikedIds, fetchSavedIds, toggleSaved, type FeedPost } from '../../../lib/posts';
+import { useLikeAction } from '../../../lib/use-like-action';
 import { useSession } from '../../../lib/session';
 import { neon } from '../../../lib/neon';
 import { profileHref, reelyxHref } from '../../../lib/routes';
@@ -30,8 +31,8 @@ export default function PostDetailScreen() {
   const { colors, type } = useTheme();
   const { postId } = useLocalSearchParams<{ postId?: string }>();
   const { userId } = useSession();
+  const likes = useLikeAction({ client: neon, userId });
   const [post, setPost] = useState<FeedPost | null>(null);
-  const [liked, setLiked] = useState(false);
   const [saved, setSaved] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -54,7 +55,7 @@ export default function PostDetailScreen() {
         media_url: demo.media_url,
         poster_url: demo.poster_url,
       });
-      setLiked(demo.liked);
+      likes.seed([{ postId: demo.id, liked: demo.liked, likeCount: demo.like_count }]);
       setSaved(demo.saved);
       setError(null);
       return;
@@ -91,14 +92,14 @@ export default function PostDetailScreen() {
     };
     const [withMedia] = await attachMedia(client, [base]);
     setPost(withMedia);
-    const [likes, saves] = await Promise.all([
+    const [likesSet, saves] = await Promise.all([
       fetchLikedIds(client, userId, [row.id]),
       fetchSavedIds(client, userId, [row.id]),
     ]);
-    setLiked(likes.has(row.id));
+    likes.seed([{ postId: withMedia.id, liked: likesSet.has(row.id), likeCount: withMedia.like_count }]);
     setSaved(saves.has(row.id));
     setError(null);
-  }, [postId, userId]);
+  }, [likes, postId, userId]);
 
   useEffect(() => {
     let active = true;
@@ -118,16 +119,11 @@ export default function PostDetailScreen() {
 
   const like = async () => {
     if (!post) return;
-    const wasLiked = liked;
-    setLiked(!wasLiked);
-    setPost({ ...post, like_count: Math.max(0, post.like_count + (wasLiked ? -1 : 1)) });
-    if (isDemoMode) return;
-    if (!neon || !userId) return;
+    const current = likes.snapshot(post.id, { liked: false, likeCount: post.like_count });
     try {
-      await toggleLike(neon, userId, post.id, !wasLiked);
+      const result = await likes.toggle(post.id, { liked: current.liked, likeCount: current.likeCount });
+      setPost((item) => (item ? { ...item, like_count: result.likeCount } : item));
     } catch (likeError) {
-      setLiked(wasLiked);
-      setPost({ ...post });
       setNotice(likeError instanceof Error ? likeError.message : 'Could not save that like.');
     }
   };
@@ -169,7 +165,7 @@ export default function PostDetailScreen() {
         <Feather name="bookmark" size={18} color={saved ? colors.accent : colors.muted} />
       </View>
 
-      {notice ? <Notice text={notice} tone="error" /> : null}
+      {notice ? <Notice text={notice} tone="info" /> : null}
 
       {loading ? (
         <LoadingState label="Opening this moment…" />
@@ -178,16 +174,17 @@ export default function PostDetailScreen() {
       ) : (
         <PostCard
           post={post}
-          liked={liked}
+          liked={likes.snapshot(post.id, { liked: false, likeCount: post.like_count }).liked}
           saved={saved}
-          likeCount={post.like_count}
+          likeCount={likes.snapshot(post.id, { liked: false, likeCount: post.like_count }).likeCount}
+          likePending={likes.snapshot(post.id, { liked: false, likeCount: post.like_count }).pending}
           commentCount={post.comment_count}
           onToggleLike={() => void like()}
           onToggleSave={() => void save()}
           onComment={() => router.push({ pathname: '/(tabs)/comments/[postId]', params: { postId: post.id } })}
           onAuthor={post.author ? () => router.push(profileHref(post.author!.username)) : undefined}
           onPlay={() => router.push(reelyxHref(post.id))}
-          onNotice={(text, tone = 'info') => setNotice(tone === 'error' ? text : null)}
+          onNotice={(text) => setNotice(text)}
         />
       )}
 

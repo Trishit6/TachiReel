@@ -38,6 +38,8 @@ export function ProfileView({
   onCreate,
   followRequests = [],
   onRespondFollowRequest,
+  onOpenFollowers,
+  onOpenFollowing,
   loading = false,
 }: {
   profile: ProfilePerson;
@@ -57,6 +59,8 @@ export function ProfileView({
   onCreate?: () => void;
   followRequests?: FollowRequest[];
   onRespondFollowRequest?: (followerId: string, accept: boolean) => void;
+  onOpenFollowers?: () => void;
+  onOpenFollowing?: () => void;
   loading?: boolean;
 }) {
   const { colors, type, radii } = useTheme();
@@ -138,9 +142,9 @@ export function ProfileView({
           <View style={{ flexDirection: 'row', gap: 12, marginTop: 18, flexWrap: 'wrap' }}>
             <Stat label="Posts" value={stats.posts} />
             <View style={{ width: 1, backgroundColor: colors.line }} />
-            <Stat label="Followers" value={stats.followers} />
+            <Stat label="Followers" value={stats.followers} onPress={onOpenFollowers} />
             <View style={{ width: 1, backgroundColor: colors.line }} />
-            <Stat label="Following" value={stats.following} />
+            <Stat label="Following" value={stats.following} onPress={onOpenFollowing} />
           </View>
 
           {profile.is_minor ? (
@@ -275,13 +279,19 @@ export function ProfileView({
   );
 }
 
-function Stat({ label, value }: { label: string; value: number }) {
+function Stat({ label, value, onPress }: { label: string; value: number; onPress?: () => void }) {
   const { colors, type } = useTheme();
-  return (
-    <View style={{ paddingRight: 8 }}>
+  const content = (
+    <View style={{ paddingRight: 8, minHeight: 44, justifyContent: 'center' }}>
       <Text style={[type.h3, { color: colors.ink }]}>{value.toLocaleString()}</Text>
       <Text style={[type.tiny, { color: colors.muted, fontSize: 8, marginTop: 1 }]}>{label}</Text>
     </View>
+  );
+  if (!onPress) return content;
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`Open ${label.toLowerCase()}`} hitSlop={4} style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}>
+      {content}
+    </Pressable>
   );
 }
 

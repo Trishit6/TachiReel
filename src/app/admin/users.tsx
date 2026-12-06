@@ -24,12 +24,14 @@ import {
   truncate,
   type AdminUser,
   type AdminUserDetail,
+  type AdminUserLifecycle,
 } from '../../lib/admin';
 import { useTheme } from '../../theme/theme';
 
 const PAGE_SIZE = 25;
 const DETAIL_TABS = [
   { key: 'overview', label: 'Overview' },
+  { key: 'safety', label: 'Safety' },
   { key: 'posts', label: 'Posts' },
   { key: 'reelyx', label: 'Reelyx' },
   { key: 'reports', label: 'Reports' },
@@ -37,7 +39,22 @@ const DETAIL_TABS = [
   { key: 'activity', label: 'Activity' },
 ];
 
-type UserAction = { user: AdminUser; action: 'suspend' | 'reactivate' | 'verify' | 'reject_verification' | 'warn' | 'delete' };
+type RestrictionScope = 'post' | 'comment' | 'message';
+type UserActionKind =
+  | 'suspend' | 'reactivate' | 'suspend_temp' | 'ban' | 'deactivate' | 'restore'
+  | 'restrict_post' | 'restrict_comment' | 'restrict_message' | 'restrict_revoke'
+  | 'verify' | 'reject_verification' | 'warn' | 'note' | 'delete';
+type UserAction = { user: AdminUser; action: UserActionKind; scope?: RestrictionScope; restrictionId?: string };
+
+function userFromDetail(detail: AdminUserDetail): AdminUser {
+  return {
+    ...detail.profile,
+    post_count: detail.counts.posts ?? 0,
+    reelyx_count: detail.counts.reelyx ?? 0,
+    report_count: detail.counts.reports ?? 0,
+    warning_count: detail.counts.warnings ?? 0,
+  };
+}
 
 function value(row: Record<string, unknown>, key: string): string {
   const found = row[key];
@@ -68,6 +85,9 @@ export default function AdminUsersScreen() {
   const [pending, setPending] = useState<UserAction | null>(null);
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
+  const [durationDays, setDurationDays] = useState(7);
+  const [lifecycle, setLifecycle] = useState<AdminUserLifecycle | null>(null);
+  const [lifecycleError, setLifecycleError] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -107,13 +127,28 @@ export default function AdminUsersScreen() {
     return () => clearTimeout(timer);
   }, [load]);
 
+  const loadLifecycle = async (userId: string) => {
+    setLifecycleError(null);
+    try {
+      setLifecycle(await adminApi.getUserLifecycle(userId));
+    } catch (caught) {
+      setLifecycle(null);
+      setLifecycleError(friendlyError(caught));
+    }
+  };
+
   const openDetail = async (user: AdminUser) => {
     setDetailLoading(true);
     setDetail(null);
+    setLifecycle(null);
     setDetailError(null);
     setDetailTab('overview');
     try {
-      setDetail(await adminApi.getUser(user.id));
+      const [loaded] = await Promise.all([
+        adminApi.getUser(user.id),
+        loadLifecycle(user.id),
+      ]);
+      setDetail(loaded);
     } catch (caught) {
       const message = friendlyError(caught);
       setDetailError(message);
@@ -121,6 +156,11 @@ export default function AdminUsersScreen() {
     } finally {
       setDetailLoading(false);
     }
+  };
+
+  const refreshDetail = async (userId: string) => {
+    setDetail(await adminApi.getUser(userId));
+    await loadLifecycle(userId);
   };
 
   const openEditUser = async (userId: string) => {
@@ -155,15 +195,34 @@ export default function AdminUsersScreen() {
 
   const startAction = (item: UserAction) => {
     setReason('');
+    setDurationDays(7);
     setPending(item);
   };
 
   const confirmAction = async () => {
     if (!pending) return;
     setSaving(true);
+    const until = new Date(Date.now() + durationDays * 86_400_000).toISOString();
     try {
       if (pending.action === 'warn') {
         await adminApi.warnUser(pending.user.id, reason);
+      } else if (pending.action === 'note') {
+        await adminApi.addUserNote(pending.user.id, reason);
+      } else if (pending.action.startsWith('restrict_')) {
+        const scope = pending.scope ?? 'post';
+        if (pending.action === 'restrict_revoke') {
+          await adminApi.setRestriction(pending.user.id, scope, 'revoke', reason || 'Restriction lifted');
+        } else {
+          await adminApi.setRestriction(pending.user.id, scope, 'apply', reason, until);
+        }
+      } else if (pending.action === 'suspend_temp') {
+        await adminApi.setAccountState(pending.user.id, 'suspended', until, reason);
+      } else if (pending.action === 'ban') {
+        await adminApi.setAccountState(pending.user.id, 'banned', null, reason);
+      } else if (pending.action === 'deactivate') {
+        await adminApi.setAccountState(pending.user.id, 'deactivated', null, reason);
+      } else if (pending.action === 'restore') {
+        await adminApi.setAccountState(pending.user.id, 'active', null, reason || 'Account restored');
       } else {
         const mapped = pending.action === 'verify'
           ? { action: 'set_verification', value: 'verified' }
@@ -176,7 +235,7 @@ export default function AdminUsersScreen() {
       setPending(null);
       void load();
       if (detail) {
-        try { setDetail(await adminApi.getUser(detail.profile.id)); }
+        try { await refreshDetail(detail.profile.id); }
         catch (caught) { toast.show(`Account updated, but details could not refresh: ${friendlyError(caught)}`, 'error'); }
       }
     } catch (caught) {
@@ -188,9 +247,20 @@ export default function AdminUsersScreen() {
 
   if (!can('users.view')) return <AdminRestricted permission="users.view" />;
 
-  const destructive = pending?.action === 'delete';
-  const requireReason = pending?.action === 'delete' || pending?.action === 'warn' || pending?.action === 'suspend';
-  const confirmLabel = pending?.action === 'delete' ? 'Delete account' : pending?.action === 'reactivate' ? 'Reactivate' : 'Apply action';
+  const destructive = pending?.action === 'delete' || pending?.action === 'ban' || pending?.action === 'deactivate';
+  const requireReason = pending?.action !== 'restore' && pending?.action !== 'reactivate';
+  const confirmLabel = pending?.action === 'delete'
+    ? 'Delete account'
+    : pending?.action === 'ban'
+      ? 'Ban account'
+      : pending?.action === 'suspend_temp'
+        ? 'Suspend account'
+        : pending?.action === 'restore' || pending?.action === 'reactivate'
+          ? 'Restore account'
+          : pending?.action === 'note'
+            ? 'Save note'
+            : 'Apply action';
+  const needsDuration = pending?.action === 'suspend_temp' || (pending?.action.startsWith('restrict_') && pending?.action !== 'restrict_revoke');
 
   return (
     <AdminPage
@@ -276,7 +346,13 @@ export default function AdminUsersScreen() {
                       { key: 'view', label: 'View details', icon: 'eye', onPress: () => void openDetail(row) },
                       { key: 'edit', label: 'Edit profile', icon: 'edit-3', disabled: !can('users.edit') || row.id === access?.user_id, onPress: () => void openEditUser(row.id) },
                       { key: 'suspend', label: 'Suspend', icon: 'slash', disabled: !can('users.suspend'), onPress: () => startAction({ user: row, action: 'suspend' }) },
-                      { key: 'reactivate', label: 'Reactivate', icon: 'check-circle', disabled: !can('users.suspend'), onPress: () => startAction({ user: row, action: 'reactivate' }) },
+                      { key: 'suspend_temp', label: 'Temporary suspension', icon: 'clock', disabled: !can('users.suspend'), onPress: () => startAction({ user: row, action: 'suspend_temp' }) },
+                      { key: 'ban', label: 'Ban permanently', icon: 'user-x', tone: 'danger', disabled: !can('users.suspend'), onPress: () => startAction({ user: row, action: 'ban' }) },
+                      { key: 'deactivate', label: 'Deactivate (policy)', icon: 'pause-circle', disabled: !can('users.suspend'), onPress: () => startAction({ user: row, action: 'deactivate' }) },
+                      { key: 'restore', label: 'Restore account', icon: 'rotate-ccw', disabled: !can('users.suspend'), onPress: () => startAction({ user: row, action: 'restore' }) },
+                      { key: 'restrict_post', label: 'Restrict posting', icon: 'edit-3', disabled: !can('users.suspend'), onPress: () => startAction({ user: row, action: 'restrict_post', scope: 'post' }) },
+                      { key: 'restrict_comment', label: 'Restrict commenting', icon: 'message-square', disabled: !can('users.suspend'), onPress: () => startAction({ user: row, action: 'restrict_comment', scope: 'comment' }) },
+                      { key: 'restrict_message', label: 'Restrict messaging', icon: 'send', disabled: !can('users.suspend'), onPress: () => startAction({ user: row, action: 'restrict_message', scope: 'message' }) },
                       { key: 'verify', label: 'Mark verified', icon: 'shield', disabled: !can('users.verify_minor'), onPress: () => startAction({ user: row, action: 'verify' }) },
                       { key: 'reject', label: 'Reject verification', icon: 'x-circle', disabled: !can('users.verify_minor'), onPress: () => startAction({ user: row, action: 'reject_verification' }) },
                       { key: 'warn', label: 'Issue warning', icon: 'alert-triangle', disabled: !can('users.suspend'), onPress: () => startAction({ user: row, action: 'warn' }) },
@@ -329,6 +405,68 @@ export default function AdminUsersScreen() {
                   <KeyValue label="Bio" value={truncate(detail.profile.bio, 180)} />
                 </View>
               ) : null}
+              {detailTab === 'safety' ? (
+                <View style={{ gap: 12 }}>
+                  {lifecycleError ? <Text style={[type.small, { color: colors.danger }]}>{lifecycleError}</Text> : null}
+                  {!lifecycle && !lifecycleError ? <Text style={[type.small, { color: colors.muted }]}>Loading safety state…</Text> : null}
+                  {lifecycle ? (
+                    <View>
+                      <KeyValue label="Suspended until" value={lifecycle.lifecycle.suspended_until ? formatDateTime(lifecycle.lifecycle.suspended_until) : '—'} />
+                      <KeyValue label="Suspension reason" value={lifecycle.lifecycle.suspended_reason ?? '—'} />
+                      <KeyValue label="Deactivated at" value={lifecycle.lifecycle.deactivated_at ? formatDateTime(lifecycle.lifecycle.deactivated_at) : '—'} />
+                      <KeyValue label="Banned at" value={lifecycle.lifecycle.banned_at ? formatDateTime(lifecycle.lifecycle.banned_at) : '—'} />
+                      <KeyValue label="Ban reason" value={lifecycle.lifecycle.ban_reason ?? '—'} />
+                      <KeyValue
+                        label="Deletion request"
+                        value={
+                          lifecycle.deletion_request?.status
+                            ? `${titleCase(lifecycle.deletion_request.status)} · scheduled ${formatDateTime(lifecycle.deletion_request.scheduled_for)}`
+                            : 'None'
+                        }
+                      />
+                    </View>
+                  ) : null}
+
+                  <Text style={[type.smallMedium, { color: colors.ink }]}>Active restrictions</Text>
+                  {lifecycle?.restrictions?.length ? lifecycle.restrictions.map((restriction) => (
+                    <View key={restriction.id} style={{ borderRadius: 12, borderWidth: 1, borderColor: colors.line, padding: 12, gap: 6 }}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
+                        <Text style={[type.smallMedium, { color: colors.ink }]}>{titleCase(restriction.scope)} restriction</Text>
+                        <StatusBadge status={restriction.expires_at ? 'high' : 'active'} />
+                      </View>
+                      <Text style={[type.tiny, { color: colors.muted }]}>{restriction.reason}</Text>
+                      <Text style={[type.tiny, { color: colors.muted }]}>
+                        Applied {formatDateTime(restriction.created_at)}
+                        {restriction.expires_at ? ` · expires ${formatDateTime(restriction.expires_at)}` : ' · no end date'}
+                      </Text>
+                      {can('users.suspend') ? (
+                        <ClayButton
+                          label="Revoke restriction"
+                          size="sm"
+                          variant="outline"
+                          icon="unlock"
+                          onPress={() => startAction({ user: userFromDetail(detail), action: 'restrict_revoke', scope: restriction.scope })}
+                        />
+                      ) : null}
+                    </View>
+                  )) : <Text style={[type.small, { color: colors.muted }]}>No posting, commenting or messaging restrictions.</Text>}
+
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <Text style={[type.smallMedium, { color: colors.ink }]}>Private administrator notes</Text>
+                    {can('users.view') ? (
+                      <ClayButton label="Add note" size="sm" variant="secondary" icon="file-text" onPress={() => startAction({ user: userFromDetail(detail), action: 'note' })} />
+                    ) : null}
+                  </View>
+                  {lifecycle?.notes?.length ? lifecycle.notes.map((note) => (
+                    <View key={note.id} style={{ borderRadius: 12, borderWidth: 1, borderColor: colors.line, padding: 12, gap: 4 }}>
+                      <Text style={[type.small, { color: colors.ink }]}>{note.body}</Text>
+                      <Text style={[type.tiny, { color: colors.muted }]}>
+                        {note.author_username ? `@${note.author_username}` : 'Staff'} · {formatDateTime(note.created_at)}
+                      </Text>
+                    </View>
+                  )) : <Text style={[type.small, { color: colors.muted }]}>No notes yet.</Text>}
+                </View>
+              ) : null}
               {detailTab === 'posts' ? <DetailList rows={detail.posts} empty="No posts." primary="caption" secondary="sensitive_review_status" /> : null}
               {detailTab === 'reelyx' ? <DetailList rows={detail.reelyx} empty="No Reelyx videos." primary="caption" secondary="is_featured" /> : null}
               {detailTab === 'reports' ? <DetailList rows={detail.reports} empty="No reports against this account." primary="reason" secondary="status" /> : null}
@@ -368,7 +506,21 @@ export default function AdminUsersScreen() {
         requireReason={requireReason}
         onConfirm={() => void confirmAction()}
         onCancel={() => setPending(null)}
-      />
+      >
+        {needsDuration ? (
+          <Select
+            label="Duration"
+            value={String(durationDays)}
+            onValueChange={(next) => setDurationDays(Number(next))}
+            options={[
+              { label: '1 day', value: '1' },
+              { label: '7 days', value: '7' },
+              { label: '30 days', value: '30' },
+              { label: '90 days', value: '90' },
+            ]}
+          />
+        ) : null}
+      </ReasonDialog>
     </AdminPage>
   );
 }

@@ -12,6 +12,9 @@ import {
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
+import { GlobalLikeButton } from '../../components/GlobalLikeButton';
+import { LikeTapArea } from '../../components/LikeBurst';
+import { postLink, shareLink } from '../../lib/share';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
@@ -37,7 +40,6 @@ import {
   fetchSavedIds,
   fetchSuggestedPeople,
   followUser,
-  toggleLike,
   toggleSaved,
   unfollowUser,
   type FeedPost,
@@ -45,6 +47,7 @@ import {
 } from '../../lib/posts';
 import { useSession } from '../../lib/session';
 import { neon } from '../../lib/neon';
+import { useLikeAction } from '../../lib/use-like-action';
 import { useTheme } from '../../theme/theme';
 
 const CATEGORIES = ['All', 'Travel', 'Food', 'Style', 'Art', 'Technology', 'Lifestyle', 'Wellness'] as const;
@@ -113,8 +116,8 @@ export default function DiscoverScreen() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
-  const [liked, setLiked] = useState<Set<string>>(new Set());
   const [saved, setSaved] = useState<Set<string>>(new Set());
+  const likes = useLikeAction({ client: neon, userId });
   const [following, setFollowing] = useState<Set<string>>(new Set());
   const [visible, setVisible] = useState(PAGE_SIZE);
   const [loading, setLoading] = useState(true);
@@ -137,7 +140,7 @@ export default function DiscoverScreen() {
       const feed = DEMO_POSTS.map(toFeedPost);
       setPosts(feed);
       setPeople(DEMO_PEOPLE);
-      setLiked(new Set(DEMO_POSTS.filter((post) => post.liked).map((post) => post.id)));
+      likes.seed(DEMO_POSTS.map((post) => ({ postId: post.id, liked: post.liked, likeCount: post.like_count })));
       setSaved(new Set(DEMO_POSTS.filter((post) => post.saved).map((post) => post.id)));
       setError(null);
       return;
@@ -166,11 +169,11 @@ export default function DiscoverScreen() {
 
     setPosts(feed);
     setPeople([...byId.values()]);
-    setLiked(likedIds);
+    likes.seed(feed.map((post) => ({ postId: post.id, liked: likedIds.has(post.id), likeCount: post.like_count })));
     setSaved(savedIds);
     setFollowing(new Set(followingIds));
     setError(null);
-  }, [userId]);
+  }, [likes, userId]);
 
   useEffect(() => {
     let active = true;
@@ -200,28 +203,11 @@ export default function DiscoverScreen() {
   };
 
   const onLike = async (post: FeedPost) => {
-    const wasLiked = liked.has(post.id);
-    const delta = wasLiked ? -1 : 1;
-    const apply = (change: number) => {
-      setLiked((current) => {
-        const next = new Set(current);
-        if (change > 0) next.add(post.id);
-        else next.delete(post.id);
-        return next;
-      });
-      setPosts((current) =>
-        current.map((item) =>
-          item.id === post.id ? { ...item, like_count: Math.max(0, item.like_count + change) } : item,
-        ),
-      );
-    };
-    apply(delta);
-    if (isDemoMode) return;
-    if (!neon || !userId) return;
+    const current = likes.snapshot(post.id, { liked: false, likeCount: post.like_count });
     try {
-      await toggleLike(neon, userId, post.id, !wasLiked);
+      const result = await likes.toggle(post.id, { liked: current.liked, likeCount: current.likeCount });
+      setPosts((items) => items.map((item) => item.id === post.id ? { ...item, like_count: result.likeCount } : item));
     } catch (likeError) {
-      apply(-delta);
       setNotice(likeError instanceof Error ? likeError.message : 'Could not update that like.');
     }
   };
@@ -480,29 +466,39 @@ export default function DiscoverScreen() {
               />
               <View style={{ flexDirection: width >= 900 ? 'row' : 'column', gap: 14 }}>
                 <View style={{ flex: width >= 900 ? 2 : undefined, minWidth: 0 }}>
+                  {(() => { const like = likes.snapshot(featured[0].id, { liked: false, likeCount: featured[0].like_count }); return (
                   <FeaturedCard
                     post={featured[0]}
                     saved={saved.has(featured[0].id)}
-                    liked={liked.has(featured[0].id)}
+                    liked={like.liked}
+                    likeCount={like.likeCount}
+                    likePending={like.pending}
                     onSave={() => void onSave(featured[0])}
                     onLike={() => void onLike(featured[0])}
                     onOpen={() => router.push({ pathname: '/(tabs)/post/[postId]', params: { postId: featured[0].id } })}
+                    onComment={() => router.push({ pathname: '/(tabs)/comments/[postId]', params: { postId: featured[0].id } })}
+                    onShare={() => void shareLink({ url: postLink(featured[0].id), message: featured[0].caption })}
                     onAuthor={featured[0].author ? () => router.push({ pathname: '/(tabs)/user/[username]', params: { username: featured[0].author!.username } }) : undefined}
                     size="large"
-                  />
+                  />); })()}
                 </View>
                 {featured[1] ? (
                   <View style={{ flex: width >= 900 ? 1 : undefined, minWidth: 0 }}>
+                    {(() => { const like = likes.snapshot(featured[1].id, { liked: false, likeCount: featured[1].like_count }); return (
                     <FeaturedCard
                       post={featured[1]}
                       saved={saved.has(featured[1].id)}
-                      liked={liked.has(featured[1].id)}
+                      liked={like.liked}
+                      likeCount={like.likeCount}
+                      likePending={like.pending}
                       onSave={() => void onSave(featured[1])}
                       onLike={() => void onLike(featured[1])}
                       onOpen={() => router.push({ pathname: '/(tabs)/post/[postId]', params: { postId: featured[1].id } })}
+                      onComment={() => router.push({ pathname: '/(tabs)/comments/[postId]', params: { postId: featured[1].id } })}
+                      onShare={() => void shareLink({ url: postLink(featured[1].id), message: featured[1].caption })}
                       onAuthor={featured[1].author ? () => router.push({ pathname: '/(tabs)/user/[username]', params: { username: featured[1].author!.username } }) : undefined}
                       size="small"
-                    />
+                    />); })()}
                   </View>
                 ) : null}
               </View>
@@ -536,20 +532,26 @@ export default function DiscoverScreen() {
                   <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
                     {masonry.map((column, columnIndex) => (
                       <View key={columnIndex} style={{ flex: 1, gap: 12, minWidth: 0 }}>
-                        {column.map((post, index) => (
+                        {column.map((post, index) => {
+                          const like = likes.snapshot(post.id, { liked: false, likeCount: post.like_count });
+                          return (
                           <ExploreTile
                             key={post.id}
                             post={post}
                             tall={(index + columnIndex) % 3 !== 1}
                             saved={saved.has(post.id)}
-                            liked={liked.has(post.id)}
+                            liked={like.liked}
+                            likeCount={like.likeCount}
+                            likePending={like.pending}
                             onSave={() => void onSave(post)}
                             onLike={() => void onLike(post)}
                             onOpen={() => router.push({ pathname: '/(tabs)/post/[postId]', params: { postId: post.id } })}
                             onComment={() => router.push({ pathname: '/(tabs)/comments/[postId]', params: { postId: post.id } })}
+                            onShare={() => void shareLink({ url: postLink(post.id), message: post.caption })}
                             onAuthor={post.author ? () => router.push({ pathname: '/(tabs)/user/[username]', params: { username: post.author!.username } }) : undefined}
                           />
-                        ))}
+                          );
+                        })}
                       </View>
                     ))}
                   </View>
@@ -653,18 +655,26 @@ function FeaturedCard({
   post,
   liked,
   saved,
+  likeCount,
+  likePending,
   onLike,
   onSave,
   onOpen,
+  onComment,
+  onShare,
   onAuthor,
   size,
 }: {
   post: FeedPost;
   liked: boolean;
   saved: boolean;
+  likeCount: number;
+  likePending: boolean;
   onLike: () => void;
   onSave: () => void;
   onOpen: () => void;
+  onComment: () => void;
+  onShare: () => void;
   onAuthor?: () => void;
   size: 'large' | 'small';
 }) {
@@ -674,8 +684,14 @@ function FeaturedCard({
 
   return (
     <ClayCard style={{ padding: 0, overflow: 'hidden' }} elevated="soft" radius={22}>
-      <PressableScale onPress={onOpen} accessibilityLabel="Open featured post">
-        <View style={{ height, backgroundColor: colors.surfaceDeep }}>
+      <View style={{ height, backgroundColor: colors.surfaceDeep }}>
+        <LikeTapArea
+          liked={liked}
+          onLike={onLike}
+          onPress={onOpen}
+          accessibilityLabel="Open featured post. Double tap to like."
+          style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+        >
           {image ? (
             <Image source={{ uri: image }} style={{ width: '100%', height: '100%' }} contentFit="cover" transition={260} />
           ) : (
@@ -687,53 +703,62 @@ function FeaturedCard({
             colors={['rgba(20,18,16,0.05)', 'rgba(20,18,16,0.18)', 'rgba(20,18,16,0.82)']}
             style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}
           />
-          <View style={{ position: 'absolute', top: 14, left: 14, flexDirection: 'row', gap: 8 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(245,241,233,0.92)', borderRadius: 9, paddingHorizontal: 9, paddingVertical: 5 }}>
-              <Feather name="star" size={11} color="#20221F" />
-              <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 9, color: '#20221F', letterSpacing: 0.4 }}>FEATURED</Text>
-            </View>
-            {post.media_type === 'video' ? (
-              <View style={{ backgroundColor: 'rgba(20,18,16,0.5)', borderRadius: 9, padding: 6 }}>
-                <Feather name="play" size={11} color="#F5F1E9" />
-              </View>
-            ) : null}
-          </View>
-          <Pressable
-            onPress={onSave}
-            accessibilityLabel={saved ? 'Remove from saved' : 'Save post'}
-            hitSlop={6}
-            style={{ position: 'absolute', top: 12, right: 12, width: 34, height: 34, borderRadius: 12, backgroundColor: 'rgba(20,18,16,0.42)', alignItems: 'center', justifyContent: 'center' }}
-          >
-            <Feather name="bookmark" size={16} color={saved ? colors.accent : '#F5F1E9'} />
-          </Pressable>
+        </LikeTapArea>
 
-          <View style={{ position: 'absolute', left: 18, right: 18, bottom: 16, gap: 8 }}>
-            {post.topic ? (
-              <View style={{ alignSelf: 'flex-start', backgroundColor: 'rgba(245,241,233,0.16)', borderRadius: 7, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1, borderColor: 'rgba(245,241,233,0.22)' }}>
-                <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 9, color: '#F5F1E9', letterSpacing: 0.6 }}>{post.topic.toUpperCase()}</Text>
-              </View>
-            ) : null}
+        <View pointerEvents="none" style={{ position: 'absolute', top: 14, left: 14, flexDirection: 'row', gap: 8 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(245,241,233,0.92)', borderRadius: 9, paddingHorizontal: 9, paddingVertical: 5 }}>
+            <Feather name="star" size={11} color="#20221F" />
+            <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 9, color: '#20221F', letterSpacing: 0.4 }}>FEATURED</Text>
+          </View>
+          {post.media_type === 'video' ? (
+            <View style={{ backgroundColor: 'rgba(20,18,16,0.5)', borderRadius: 9, padding: 6 }}>
+              <Feather name="play" size={11} color="#F5F1E9" />
+            </View>
+          ) : null}
+        </View>
+
+        <Pressable
+          onPress={onSave}
+          accessibilityLabel={saved ? 'Remove from saved' : 'Save post'}
+          hitSlop={6}
+          style={{ position: 'absolute', top: 12, right: 12, width: 34, height: 34, borderRadius: 12, backgroundColor: 'rgba(20,18,16,0.42)', alignItems: 'center', justifyContent: 'center' }}
+        >
+          <Feather name="bookmark" size={16} color={saved ? colors.accent : '#F5F1E9'} />
+        </Pressable>
+
+        <View style={{ position: 'absolute', left: 18, right: 18, bottom: 16, gap: 8 }}>
+          {post.topic ? (
+            <View style={{ alignSelf: 'flex-start', backgroundColor: 'rgba(245,241,233,0.16)', borderRadius: 7, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1, borderColor: 'rgba(245,241,233,0.22)' }}>
+              <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 9, color: '#F5F1E9', letterSpacing: 0.6 }}>{post.topic.toUpperCase()}</Text>
+            </View>
+          ) : null}
+          <Pressable onPress={onOpen} accessibilityRole="button" accessibilityLabel="Open post caption">
             <Text numberOfLines={2} style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: size === 'large' ? 20 : 17, color: '#F5F1E9', letterSpacing: -0.3 }}>
               {post.caption || 'A little moment'}
             </Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-              <Pressable onPress={onAuthor} disabled={!onAuthor} accessibilityLabel="Open author profile" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
-                <Avatar uri={post.author?.avatar_url} name={post.author?.display_name ?? 'TachiReel'} size={26} />
-                <Text numberOfLines={1} style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, color: 'rgba(245,241,233,0.92)' }}>
-                  @{post.author?.username ?? 'tachireel'}
-                </Text>
-                <Text style={{ fontFamily: 'PlusJakartaSans_400Regular', fontSize: 9, color: 'rgba(245,241,233,0.62)' }}>
-                  {formatRelativeTime(post.created_at)}
-                </Text>
+          </Pressable>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
+            <Pressable onPress={onAuthor} disabled={!onAuthor} accessibilityLabel="Open author profile" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
+              <Avatar uri={post.author?.avatar_url} name={post.author?.display_name ?? 'TachiReel'} size={26} />
+              <Text numberOfLines={1} style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, color: 'rgba(245,241,233,0.92)' }}>
+                @{post.author?.username ?? 'tachireel'}
+              </Text>
+              <Text style={{ fontFamily: 'PlusJakartaSans_400Regular', fontSize: 9, color: 'rgba(245,241,233,0.62)' }}>
+                {formatRelativeTime(post.created_at)}
+              </Text>
+            </Pressable>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Pressable onPress={onComment} accessibilityLabel="Open comments" hitSlop={6} style={{ width: 34, height: 34, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(20,18,16,0.34)' }}>
+                <Feather name="message-circle" size={16} color="#F5F1E9" />
               </Pressable>
-              <Pressable onPress={onLike} accessibilityLabel={liked ? 'Unlike post' : 'Like post'} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4 }}>
-                <Feather name="heart" size={14} color={liked ? colors.secondaryAccent : 'rgba(245,241,233,0.85)'} />
-                <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 10, color: 'rgba(245,241,233,0.85)' }}>{post.like_count.toLocaleString()}</Text>
+              <Pressable onPress={onShare} accessibilityLabel="Share post" hitSlop={6} style={{ width: 34, height: 34, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(20,18,16,0.34)' }}>
+                <Feather name="send" size={16} color="#F5F1E9" />
               </Pressable>
+              <GlobalLikeButton liked={liked} count={likeCount} pending={likePending} onPress={onLike} tone="media" size="compact" accessibilityLabel={liked ? 'Unlike post' : 'Like post'} />
             </View>
           </View>
         </View>
-      </PressableScale>
+      </View>
     </ClayCard>
   );
 }
@@ -743,28 +768,40 @@ function ExploreTile({
   tall,
   saved,
   liked,
+  likeCount,
+  likePending,
   onSave,
   onLike,
   onOpen,
   onComment,
+  onShare,
   onAuthor,
 }: {
   post: FeedPost;
   tall: boolean;
   saved: boolean;
   liked: boolean;
+  likeCount: number;
+  likePending: boolean;
   onSave: () => void;
   onLike: () => void;
   onOpen: () => void;
   onComment: () => void;
+  onShare: () => void;
   onAuthor?: () => void;
 }) {
   const { colors, type, radii } = useTheme();
   const image = post.media_type === 'video' ? post.poster_url : post.media_url ?? post.poster_url;
   return (
     <ClayCard style={{ padding: 0, overflow: 'hidden' }} radius={18} elevated="soft">
-      <PressableScale onPress={onOpen} accessibilityLabel="Open post">
-        <View style={{ height: tall ? 248 : 180, backgroundColor: colors.surfaceDeep }}>
+      <View style={{ height: tall ? 248 : 180, backgroundColor: colors.surfaceDeep }}>
+        <LikeTapArea
+          liked={liked}
+          onLike={onLike}
+          onPress={onOpen}
+          accessibilityLabel="Open post. Double tap to like."
+          style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+        >
           {image ? (
             <Image source={{ uri: image }} style={{ width: '100%', height: '100%' }} contentFit="cover" transition={240} />
           ) : (
@@ -776,31 +813,31 @@ function ExploreTile({
             colors={['transparent', 'rgba(20,18,16,0.66)']}
             style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 96 }}
           />
-          {post.media_type === 'video' ? (
-            <View style={{ position: 'absolute', top: 10, left: 10, backgroundColor: 'rgba(20,18,16,0.55)', borderRadius: 8, padding: 6 }}>
-              <Feather name="play" size={11} color="#F5F1E9" />
-            </View>
-          ) : null}
-          <Pressable
-            onPress={onSave}
-            accessibilityLabel={saved ? 'Remove from saved' : 'Save post'}
-            hitSlop={6}
-            style={{ position: 'absolute', top: 9, right: 9, width: 30, height: 30, borderRadius: 10, backgroundColor: 'rgba(20,18,16,0.42)', alignItems: 'center', justifyContent: 'center' }}
-          >
-            <Feather name="bookmark" size={14} color={saved ? colors.accent : '#F5F1E9'} />
-          </Pressable>
-          <View style={{ position: 'absolute', left: 11, right: 11, bottom: 10, gap: 3 }}>
-            {post.topic ? (
-              <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 8, color: 'rgba(245,241,233,0.72)', letterSpacing: 0.7 }}>
-                {post.topic.toUpperCase()}
-              </Text>
-            ) : null}
-            <Text numberOfLines={2} style={[type.smallMedium, { color: '#F5F1E9', fontSize: 11.5 }]}>
-              {post.caption || 'A little moment'}
-            </Text>
+        </LikeTapArea>
+        {post.media_type === 'video' ? (
+          <View pointerEvents="none" style={{ position: 'absolute', top: 10, left: 10, backgroundColor: 'rgba(20,18,16,0.55)', borderRadius: 8, padding: 6 }}>
+            <Feather name="play" size={11} color="#F5F1E9" />
           </View>
-        </View>
-      </PressableScale>
+        ) : null}
+        <Pressable
+          onPress={onSave}
+          accessibilityLabel={saved ? 'Remove from saved' : 'Save post'}
+          hitSlop={6}
+          style={{ position: 'absolute', top: 9, right: 9, width: 30, height: 30, borderRadius: 10, backgroundColor: 'rgba(20,18,16,0.42)', alignItems: 'center', justifyContent: 'center' }}
+        >
+          <Feather name="bookmark" size={14} color={saved ? colors.accent : '#F5F1E9'} />
+        </Pressable>
+        <Pressable onPress={onOpen} accessibilityRole="button" accessibilityLabel="Open post caption" style={{ position: 'absolute', left: 11, right: 11, bottom: 10, gap: 3 }}>
+          {post.topic ? (
+            <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 8, color: 'rgba(245,241,233,0.72)', letterSpacing: 0.7 }}>
+              {post.topic.toUpperCase()}
+            </Text>
+          ) : null}
+          <Text numberOfLines={2} style={[type.smallMedium, { color: '#F5F1E9', fontSize: 11.5 }]}>
+            {post.caption || 'A little moment'}
+          </Text>
+        </Pressable>
+      </View>
       <View style={{ paddingHorizontal: 10, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <PressableScale onPress={onAuthor} disabled={!onAuthor} style={{ flex: 1, minWidth: 0 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -810,19 +847,17 @@ function ExploreTile({
             </Text>
           </View>
         </PressableScale>
-        <Pressable onPress={onLike} accessibilityLabel={liked ? 'Unlike post' : 'Like post'} hitSlop={5} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 3 }}>
-          <Feather name="heart" size={14} color={liked ? colors.secondaryAccent : colors.muted} />
-          <Text style={[type.small, { color: liked ? colors.secondaryAccent : colors.muted, fontSize: 9.5 }]}>
-            {post.like_count > 999 ? `${(post.like_count / 1000).toFixed(1)}k` : post.like_count}
-          </Text>
-        </Pressable>
+        <GlobalLikeButton liked={liked} count={likeCount} pending={likePending} onPress={onLike} tone="surface" size="compact" accessibilityLabel={liked ? 'Unlike post' : 'Like post'} />
         <Pressable onPress={onComment} accessibilityLabel="Open comments" hitSlop={5} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 3 }}>
           <Feather name="message-circle" size={14} color={colors.muted} />
           <Text style={[type.small, { color: colors.muted, fontSize: 9.5 }]}>{post.comment_count}</Text>
         </Pressable>
+        <Pressable onPress={onShare} accessibilityLabel="Share post" hitSlop={5} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 3 }}>
+          <Feather name="send" size={14} color={colors.muted} />
+        </Pressable>
       </View>
       <View style={{ height: 3, marginHorizontal: 10, marginBottom: 8, borderRadius: radii.pill, backgroundColor: colors.accentSoft, overflow: 'hidden' }}>
-        <View style={{ width: `${Math.min(100, (post.like_count / 40))}%`, height: '100%', backgroundColor: colors.accent }} />
+        <View style={{ width: `${Math.min(100, (likeCount / 40))}%`, height: '100%', backgroundColor: colors.accent }} />
       </View>
     </ClayCard>
   );

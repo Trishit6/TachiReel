@@ -39,10 +39,9 @@ const NAV: NavItem[] = [
 
 const MOBILE_NAV: NavItem[] = [
   { label: 'Home', icon: 'home', href: ROUTES.home },
-  { label: 'Explore', icon: 'compass', href: ROUTES.discover },
-  { label: 'Create', icon: 'plus', href: ROUTES.create },
+  { label: 'Discover', icon: 'compass', href: ROUTES.discover },
+  { label: 'Create', icon: 'plus-square', href: ROUTES.create },
   { label: 'Reelyx', icon: 'film', href: ROUTES.reelyx },
-  { label: 'Inbox', icon: 'message-circle', href: ROUTES.inbox },
   { label: 'Profile', icon: 'user', href: ROUTES.profile },
 ];
 
@@ -497,10 +496,16 @@ function TopNav({ compact }: { compact: boolean }) {
 }
 
 function MobileNav() {
-  const { colors, type, radii, shadows, reduceMotion } = useTheme();
+  const { type, reduceMotion } = useTheme();
   const router = useRouter();
   const isActive = useActiveRoute();
   const insets = useSafeAreaInsets();
+  // Reelyx-reference bar: dark translucent surface, muted inactive, red active/create.
+  const barBg = 'rgba(20, 18, 18, 0.94)';
+  const barBorder = 'rgba(255,255,255,0.08)';
+  const inactive = 'rgba(245,241,233,0.62)';
+  const activeColor = '#F5F1E9';
+  const reelRed = '#C8341D';
 
   return (
     <View
@@ -508,47 +513,44 @@ function MobileNav() {
         flexDirection: 'row',
         alignItems: 'flex-end',
         justifyContent: 'space-around',
-        paddingTop: 7,
+        paddingHorizontal: 8,
+        paddingTop: 8,
         paddingBottom: Math.max(insets.bottom, 8),
-        backgroundColor: colors.nav,
+        backgroundColor: barBg,
         borderTopWidth: 1,
-        borderTopColor: colors.line,
+        borderTopColor: barBorder,
       }}
     >
       {MOBILE_NAV.map((item) => {
-        const active = isActive(item.href);
         const isCreate = item.label === 'Create';
+        const active = !isCreate && isActive(item.href);
+
         if (isCreate) {
           return (
             <Pressable
               key={item.label}
               onPress={() => router.push(item.href)}
-              accessibilityLabel={item.label}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-              style={{ alignItems: 'center', width: 56, marginTop: -20 }}
+              accessibilityLabel="Create"
+              accessibilityRole="button"
+              style={({ pressed }) => ({ alignItems: 'center', width: 68, marginTop: -18, opacity: pressed ? 0.86 : 1 })}
             >
               <View
-                style={[
-                  shadows.soft,
-                  {
-                    width: 48,
-                    height: 48,
-                    borderRadius: 16,
-                    backgroundColor: colors.accent,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    borderWidth: 3,
-                    borderColor: colors.nav,
-                  },
-                ]}
+                style={{
+                  width: 52,
+                  height: 44,
+                  borderRadius: 14,
+                  backgroundColor: reelRed,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
               >
-                <Feather name="plus" size={22} color={colors.accentContrast} />
+                <Feather name="plus" size={24} color="#F5F1E9" />
               </View>
-              <Text style={[type.tiny, { fontSize: 9, color: colors.muted, marginTop: 3 }]}>{item.label}</Text>
+              <Text style={[type.tiny, { fontSize: 10, color: inactive, marginTop: 5 }]}>{item.label}</Text>
             </Pressable>
           );
         }
+
         return (
           <Pressable
             key={item.label}
@@ -556,11 +558,18 @@ function MobileNav() {
             accessibilityLabel={item.label}
             accessibilityRole="tab"
             accessibilityState={{ selected: active }}
-            style={{ alignItems: 'center', width: 52, minHeight: 48, justifyContent: 'center', borderRadius: radii.control }}
+            style={({ pressed }) => ({
+              alignItems: 'center',
+              width: 64,
+              minHeight: 52,
+              justifyContent: 'flex-end',
+              opacity: pressed ? 0.82 : 1,
+              paddingBottom: 2,
+            })}
           >
-            <Feather name={item.icon} size={19} color={active ? colors.accent : colors.muted} />
-            <Text style={[type.tiny, { fontSize: 9, color: active ? colors.accent : colors.muted, marginTop: 4 }]}>{item.label}</Text>
-            <View style={{ width: 18, height: 3, borderRadius: 2, marginTop: 3, backgroundColor: active ? colors.accent : 'transparent', opacity: reduceMotion ? 1 : 1 }} />
+            <Feather name={item.icon} size={22} color={active ? activeColor : inactive} />
+            <Text style={[type.tiny, { fontSize: 10, color: active ? activeColor : inactive, marginTop: 4, fontFamily: active ? 'PlusJakartaSans_600SemiBold' : 'PlusJakartaSans_500Medium' }]}>{item.label}</Text>
+            <View style={{ width: 22, height: 2, borderRadius: 2, marginTop: 5, backgroundColor: active ? reelRed : 'transparent', opacity: reduceMotion ? 1 : 1 }} />
           </Pressable>
         );
       })}

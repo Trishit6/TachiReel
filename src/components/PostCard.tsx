@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import Feather from '@expo/vector-icons/Feather';
+import { GlobalLikeButton } from './GlobalLikeButton';
+import { LikeTapArea } from './LikeBurst';
 import { ClayCard } from './ClayCard';
 import { Avatar, ClayButton, ClayInput, Chip, Dialog, Notice, PressableScale, type IconName } from './ui';
 import { formatRelativeTime } from '../lib/format';
@@ -26,6 +28,7 @@ export function PostCard({
   liked,
   saved,
   likeCount,
+  likePending = false,
   commentCount,
   onToggleLike,
   onToggleSave,
@@ -38,6 +41,7 @@ export function PostCard({
   liked: boolean;
   saved: boolean;
   likeCount: number;
+  likePending?: boolean;
   commentCount: number;
   onToggleLike: () => void;
   onToggleSave: () => void;
@@ -130,14 +134,15 @@ export function PostCard({
         </Pressable>
       ) : null}
 
-      <Pressable
+      <LikeTapArea
+        liked={liked}
+        onLike={onToggleLike}
         onPress={post.media_type === 'video' ? onPlay : undefined}
-        disabled={post.media_type !== 'video' || !onPlay}
         accessibilityRole={post.media_type === 'video' ? 'button' : 'image'}
         accessibilityLabel={
           post.media_type === 'video'
-            ? `Video from ${authorName}. Play in Reelyx.`
-            : `Photo from ${authorName}${post.caption ? `: ${post.caption}` : ''}`
+            ? `Video from ${authorName}. Play in Reelyx. Double tap to like.`
+            : `Photo from ${authorName}${post.caption ? `: ${post.caption}` : ''}. Double tap to like.`
         }
         style={{ backgroundColor: colors.surfaceDeep, width: '100%', height: mediaHeight, maxHeight: mediaHeight }}
       >
@@ -193,12 +198,12 @@ export function PostCard({
             <Text style={[type.tiny, { color: colors.white, fontSize: 9}]}>{post.topic}</Text>
           </View>
         ) : null}
-      </Pressable>
+      </LikeTapArea>
 
       <View style={{ paddingHorizontal: 14, paddingTop: 11, paddingBottom: 13 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Action icon="heart" label={likeCount.toLocaleString()} active={liked} activeColor={colors.secondaryAccent} onPress={onToggleLike} accessibilityLabel={liked ? 'Unlike post' : 'Like post'} />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <GlobalLikeButton liked={liked} count={likeCount} pending={likePending} onPress={onToggleLike} tone="surface" accessibilityLabel={liked ? 'Unlike post' : 'Like post'} />
             <Action icon="message-circle" label={commentCount.toLocaleString()} onPress={onComment} accessibilityLabel="Open comments" />
             <Action icon="send" label="Share" onPress={() => void doShare()} accessibilityLabel="Share post" />
           </View>
@@ -253,6 +258,7 @@ function Action({
   active = false,
   activeColor,
   accessibilityLabel,
+  disabled = false,
 }: {
   icon: IconName;
   label: string;
@@ -260,12 +266,15 @@ function Action({
   active?: boolean;
   activeColor?: string;
   accessibilityLabel: string;
+  disabled?: boolean;
 }) {
   const { colors, type } = useTheme();
   return (
     <Pressable
-      onPress={onPress}
+      onPress={disabled ? undefined : onPress}
+      disabled={disabled}
       accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ selected: Boolean(active), disabled }}
       style={({ pressed, hovered }) => ({
         flexDirection: 'row',
         alignItems: 'center',
@@ -275,6 +284,7 @@ function Action({
         paddingHorizontal: Platform.OS === 'web' ? 10 : 8,
         borderRadius: 12,
         backgroundColor: pressed || hovered ? colors.backgroundAlt : 'transparent',
+        opacity: disabled ? 0.55 : 1,
       })}
     >
       <Feather name={icon} size={20} color={active && activeColor ? activeColor : colors.inkSoft} />

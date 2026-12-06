@@ -142,7 +142,9 @@ export default function AuthScreen() {
     if (profileError) throw profileError;
     if (profile?.account_status === 'pending_guardian') router.replace('/guardian-pending');
     else if (profile?.account_status === 'active') router.replace('/(tabs)/home');
-    else throw new Error('Your account is not active. Contact support for help.');
+    else if (profile?.account_status === 'deactivated' || profile?.account_status === 'banned') {
+      router.replace('/(tabs)/settings');
+    } else throw new Error('Your account is not active. Contact support for help.');
   };
 
   const authenticate = async () => {

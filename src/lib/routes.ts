@@ -25,6 +25,18 @@ export function profileHref(username: string): Href {
   return { pathname: '/(tabs)/user/[username]', params: { username } };
 }
 
+export function followersHref(profileId: string, username?: string): Href {
+  return username
+    ? { pathname: '/(tabs)/user/[username]/followers', params: { username, profileId } }
+    : { pathname: '/(tabs)/user/[username]/followers', params: { username: profileId, profileId } };
+}
+
+export function followingHref(profileId: string, username?: string): Href {
+  return username
+    ? { pathname: '/(tabs)/user/[username]/following', params: { username, profileId } }
+    : { pathname: '/(tabs)/user/[username]/following', params: { username: profileId, profileId } };
+}
+
 export function postHref(postId: string): Href {
   return { pathname: '/(tabs)/post/[postId]', params: { postId } };
 }

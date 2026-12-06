@@ -458,6 +458,100 @@ export type AdminRoleDefinition = {
   assigned_count: number;
 };
 
+export type AdminRestriction = {
+  id: string;
+  scope: 'post' | 'comment' | 'message';
+  reason: string;
+  created_at: string;
+  expires_at: string | null;
+  revoked_at: string | null;
+  created_by: string | null;
+  revoked_by: string | null;
+};
+
+export type AdminUserNote = {
+  id: string;
+  body: string;
+  created_at: string;
+  author_username: string | null;
+};
+
+export type AdminUserLifecycle = {
+  profile: {
+    id: string;
+    username: string;
+    display_name: string;
+    account_status: string;
+    profile_visibility: string;
+    is_minor: boolean;
+    guardian_consent_status: string;
+    created_at: string;
+  };
+  lifecycle: {
+    suspended_until?: string | null;
+    suspended_reason?: string | null;
+    deactivated_at?: string | null;
+    banned_at?: string | null;
+    ban_reason?: string | null;
+    updated_at?: string | null;
+  };
+  restrictions: AdminRestriction[];
+  restriction_history: AdminRestriction[];
+  notes: AdminUserNote[];
+  deletion_request: {
+    id?: string;
+    status?: string;
+    reason?: string;
+    requested_at?: string;
+    scheduled_for?: string;
+    decision_note?: string | null;
+  };
+};
+
+export type AdminActivityItem = {
+  id: string;
+  event: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+  actor_username: string | null;
+};
+
+export type AdminDeletionRequest = {
+  id: string;
+  user_id: string | null;
+  status: string;
+  reason: string;
+  requested_at: string;
+  scheduled_for: string;
+  processed_at: string | null;
+  decision_note: string | null;
+  username: string | null;
+  display_name: string | null;
+  avatar_url: string | null;
+  account_status: string | null;
+};
+
+export type AdminFollowProfile = {
+  id: string;
+  username: string;
+  display_name: string;
+  avatar_url: string | null;
+};
+
+export type AdminFollowRequest = {
+  id: string;
+  status: 'pending' | 'accepted' | 'rejected';
+  created_at: string;
+  requester: AdminFollowProfile;
+  target: AdminFollowProfile;
+};
+
+export type AdminFollowRequestPage = {
+  items: AdminFollowRequest[];
+  total: number;
+  summary: { pending?: number; accepted?: number; rejected?: number };
+};
+
 export type AdminAssignee = {
   user_id: string;
   role: string;
@@ -528,6 +622,9 @@ export function friendlyError(error: unknown): string {
   }
   if (message.includes('42883') || message.includes('42P01') || message.toLowerCase().includes('could not find the function')) {
     return 'The admin database migration has not been applied yet. Ask a Neon administrator to apply neon/admin_schema.sql and neon/admin_rbac_v2.sql in order.';
+  }
+  if (message.includes('23514') || message.toLowerCase().includes('invalid input value for enum')) {
+    return 'The account lifecycle migration has not been applied yet. Apply neon/lifecycle_v9.sql after neon/follows_v8.sql.';
   }
   return message;
 }
@@ -608,6 +705,38 @@ export const adminApi = {
     callRpc<Record<string, unknown>>('admin_set_admin_access', {
       p_user_id: userId, p_custom_role: customRole, p_extra_permissions: extraPermissions,
     }),
+
+  setAccountState: (userId: string, state: 'active' | 'suspended' | 'banned' | 'deactivated', until: string | null, reason: string) =>
+    callRpc<Record<string, unknown>>('admin_set_account_state', {
+      p_user_id: userId, p_state: state, p_until: until, p_reason: reason,
+    }),
+  setRestriction: (userId: string, scope: 'post' | 'comment' | 'message', action: 'apply' | 'revoke', reason: string, until: string | null = null) =>
+    callRpc<Record<string, unknown>>('admin_set_restriction', {
+      p_user_id: userId, p_scope: scope, p_action: action, p_reason: reason, p_until: until,
+    }),
+  addUserNote: (userId: string, body: string) =>
+    callRpc<Record<string, unknown>>('admin_add_user_note', { p_user_id: userId, p_body: body }),
+  getUserLifecycle: (userId: string) => callRpc<AdminUserLifecycle>('admin_get_user_lifecycle', { p_user_id: userId }),
+  listUserActivity: (userId: string, limit = 40, offset = 0) =>
+    callRpc<{ items: AdminActivityItem[]; total: number }>('admin_list_user_activity', {
+      p_user_id: userId, p_limit: limit, p_offset: offset,
+    }),
+  listDeletionRequests: (status: string, limit = 25, offset = 0) =>
+    callRpc<{ items: AdminDeletionRequest[]; total: number }>('admin_list_deletion_requests', {
+      p_status: status, p_limit: limit, p_offset: offset,
+    }),
+  mutateDeletionRequest: (requestId: string, action: 'approve' | 'reject' | 'cancel' | 'execute', note = '') =>
+    callRpc<Record<string, unknown>>('admin_mutate_deletion_request', {
+      p_request_id: requestId, p_action: action, p_note: note,
+    }),
+  exportAudit: (from: string | null, to: string | null, action: string, resource: string) =>
+    callRpc<{ exported_at: string; count: number; items: AdminAudit[] }>('admin_export_audit', {
+      p_from: from, p_to: to, p_action: action, p_resource: resource,
+    }),
+  listFollowRequests: (args: Record<string, unknown>) =>
+    callRpc<AdminFollowRequestPage>('admin_list_follow_requests', args),
+  logOversightView: (view: 'follow_requests') =>
+    callRpc<Record<string, unknown>>('admin_log_oversight_view', { p_view: view }),
 };
 
 export async function signAdminPaths(paths: string[], bucket: MediaBucket = 'post-media'): Promise<Record<string, string>> {

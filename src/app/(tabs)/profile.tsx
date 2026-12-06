@@ -4,7 +4,7 @@ import { ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { SemanticHeading } from '../../components/SemanticHeading';
 import { ClayButton, ClayCard, EmptyState, ErrorState, LoadingState, PageHeader } from '../../components/ui';
-import { ROUTES } from '../../lib/routes';
+import { ROUTES, followersHref, followingHref } from '../../lib/routes';
 import { ProfileView } from '../../components/ProfileView';
 import { DEMO_POSTS, DEMO_PROFILE, isDemoMode } from '../../lib/demo-data';
 import { fetchFeed, fetchSavedPosts, type FeedPost } from '../../lib/posts';
@@ -125,7 +125,9 @@ export default function ProfileScreen() {
         }
       />
 
-      {error ? (
+      {loading ? (
+        <LoadingState label="Loading your profile" variant="profile" />
+      ) : error ? (
         <ClayCard><ErrorState message={error} onRetry={() => { setLoading(true); void load().finally(() => setLoading(false)); }} /></ClayCard>
       ) : (
         <ProfileView
@@ -148,6 +150,8 @@ export default function ProfileScreen() {
           onSettings={() => router.push(ROUTES.settings)}
           onCreate={() => router.push(ROUTES.create)}
           onOpenPost={(post) => router.push({ pathname: '/(tabs)/post/[postId]', params: { postId: post.id } })}
+          onOpenFollowers={() => router.push(followersHref(profile.id, profile.username))}
+          onOpenFollowing={() => router.push(followingHref(profile.id, profile.username))}
           onShare={() => void shareLink({ url: profileLink(profile.username), message: 'Come find me on TachiReel' })}
         />
       )}

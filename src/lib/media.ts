@@ -22,6 +22,25 @@ const MIME_EXTENSIONS: Record<string, string> = {
 
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
+export type MediaUsageBucket = { bucket: MediaBucket; objects: number; bytes: number };
+export type MediaUsageOrphan = { bucket: string; path: string; size: number; last_modified: string };
+export type MediaUsage = {
+  checked_at: string;
+  known_objects: number;
+  totals: { objects: number; bytes: number };
+  buckets: MediaUsageBucket[];
+  orphans: {
+    count: number;
+    counted: number;
+    bytes: number;
+    items: MediaUsageOrphan[];
+    /** Unreferenced objects still inside the upload grace window. */
+    pending?: number;
+    grace_hours?: number;
+    truncated: boolean;
+  };
+};
+
 type SignError = { error?: string; message?: string };
 
 function mediaError(payload: unknown, fallback: string): string {
@@ -50,6 +69,32 @@ async function callSigner<T>(path: string, body: unknown): Promise<T> {
   const payload = await response.json().catch(() => null);
   if (!response.ok) throw new Error(mediaError(payload, `Media request failed (${response.status}).`));
   return payload as T;
+}
+
+/**
+ * Admin-only R2 audit. The Worker verifies the session JWT and rechecks the
+ * posts.view permission in Postgres before listing the bucket.
+ */
+export async function fetchMediaUsage(): Promise<MediaUsage> {
+  return callSigner<MediaUsage>('/usage', {});
+}
+
+export type OrphanDeleteResult = {
+  deleted: number;
+  skipped: number;
+  failed: number;
+  deleted_keys: string[];
+  skipped_keys: string[];
+  failed_keys: string[];
+};
+
+/**
+ * Ask the Worker to delete orphan candidates. The Worker rechecks posts.delete
+ * and re-verifies every key against the database; referenced objects are
+ * skipped even if the client sends them.
+ */
+export async function deleteOrphanedMedia(keys: string[]): Promise<OrphanDeleteResult> {
+  return callSigner<OrphanDeleteResult>('/delete-orphans', { keys });
 }
 
 export function fileExtension(asset: ImagePickerAsset): string {

@@ -72,7 +72,9 @@ export default function IndexScreen() {
         if (!active) return;
         if (profile?.account_status === 'pending_guardian') router.replace('/guardian-pending');
         else if (profile?.account_status === 'active') router.replace('/(tabs)/home');
-        else {
+        else if (profile?.account_status === 'deactivated' || profile?.account_status === 'banned') {
+          router.replace('/(tabs)/settings');
+        } else {
           await neon.auth.signOut();
         }
       } catch {

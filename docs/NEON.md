@@ -58,6 +58,20 @@ Apply in order from the Neon SQL editor or `psql`:
    adds `user_settings` (playback preferences, RLS owner-only) and query-pattern
    indexes for feeds, interactions, comments, messaging, and follows. Apply it
    after v5 and re-apply it freely.
+8. `neon/creator_v7.sql` — additive creator drafts/scheduling, collections,
+   playlists, and profile pins.
+9. `neon/follows_v8.sql` — additive follower/following list RPCs that respect
+   privacy, blocks, and guardian consent.
+10. `neon/lifecycle_v9.sql` — additive account lifecycle migration. It adds
+    `deactivated`/`banned` account states, temporary suspension metadata,
+    posting/commenting/messaging restrictions enforced in RLS,
+    `account_deletion_requests` with a configurable grace period
+    (`admin_platform_settings.account_deletion_grace_days`, default 30),
+    private administrator notes, append-only `user_activity_events`,
+    per-user `user_notices`, and authorized audit export. The scheduled
+    `process_due_account_deletions(integer)` processor must be called with the
+    service role (never the app); admins can also approve/execute requests from
+    `/admin/deletion-requests`. Apply it last and re-apply it freely.
 
 Changes from the old Supabase schema:
 
@@ -128,22 +142,80 @@ The script is idempotent, never creates users, never sets or prints a password,
 and grants only the existing account's `super_admin` role. Sign in at
 `/admin/dashboard` afterwards.
 
-## 6. Local checks
+## 6. Scheduled account deletion
+
+Deletion requests created through `request_my_account_deletion` stay pending for
+`admin_platform_settings.account_deletion_grace_days` (default 30 days).
+`process_due_account_deletions(limit)` is revoked from `anonymous` and
+`authenticated`; run it with the server-only `DATABASE_URL`:
+
+```bash
+DATABASE_URL=postgresql://... npm run deletions:run
+DATABASE_URL=postgresql://... npm run deletions:run -- --limit 50
+DATABASE_URL=postgresql://... npm run deletions:run -- --dry-run
+```
+
+The repository ships `.github/workflows/process-account-deletions.yml`, which
+runs every 15 minutes and on manual dispatch. Add `DATABASE_URL` under the
+repository's **Settings → Secrets and variables → Actions**; never commit it and
+never expose it as `EXPO_PUBLIC_*`. The job is idempotent, serialized with a
+concurrency group, and exits non-zero if any request is skipped so the problem is
+visible. Skipped requests keep their reason in `account_deletion_requests` and
+remain reviewable at `/admin/deletion-requests`.
+
+Any other scheduler works too (Neon scheduled function, system cron, a platform
+job). The only requirements are the server-only connection string and a
+15–60 minute cadence.
+
+## 7. Follow request oversight
+
+`neon/oversight_v10.sql` adds `admin_list_follow_requests`, a read-only queue
+for `users.view` staff at `/admin/follow-requests`. It exposes only public
+profile summaries (username, display name, avatar), request status and
+timestamps. Administrators cannot accept or reject requests on a user's behalf—
+that remains with `respond_to_follow_request`. No email, bio, DOB, private
+content, messages or guardian data is returned. Opening the view writes a
+throttled `oversight.follow_requests_view` audit entry (at most one per
+administrator every five minutes).
+
+## 8. Media audit (R2 usage and orphans)
+
+Deploy the updated `workers/media` Worker with a `DATABASE_URL` secret, then open
+`/admin/media` (requires `posts.view`). `POST /usage` verifies the caller JWT,
+rechecks the permission in Postgres with
+`private.admin_has_permission_for(user_id, 'posts.view')`, lists all three
+bucket prefixes, and compares them with the keys referenced by profiles, posts
+and support attachments. It returns per-prefix object/byte totals plus up to 500
+orphaned objects. Nothing is deleted automatically, and unreferenced objects
+newer than 24 hours are withheld (`orphans.pending`) so in-flight uploads are
+never mistaken for orphans.
+
+Review the list, then delete individual objects or all visible orphans from
+`/admin/media` (requires `posts.delete`). Deletion requires typing `DELETE` and
+`POST /delete-orphans` re-verifies every key against the database and performs a
+HEAD age check at delete time; referenced or too-recent objects are skipped even
+if a stale audit listed them. Selections larger than 100 are sent in sequential
+batches. Each run writes a `media.orphan_delete` audit entry, and `/usage`
+writes a throttled `media.audit` entry.
+
+## 9. Local checks
 
 ```bash
 npm run lint
 npm run typecheck
+npm test
 npm run verify:rbac   # requires local PostgreSQL binaries (PG_BIN to override)
 ```
 
-`verify:rbac` creates a temporary PostgreSQL cluster, applies the five Neon
-migrations with local `neon_auth`/`auth` stubs, re-applies the idempotent
-migrations, and runs `neon/tests/rbac_local.sql`,
-`neon/tests/features_local.sql`, and `neon/tests/privacy_local.sql`. It never
-touches a live Neon project. It does not exercise the Data API, Neon Auth, R2, or
-the support function.
+`verify:rbac` creates a temporary PostgreSQL cluster, applies the migrations
+through `neon/oversight_v10.sql` with local `neon_auth`/`auth` stubs, re-applies
+the idempotent migrations, and runs `neon/tests/rbac_local.sql`,
+`features_local.sql`, `privacy_local.sql`, `privacy_v5_local.sql`,
+`lifecycle_local.sql` and `oversight_v10_local.sql` (96 assertions). It never touches a live Neon
+project and does not exercise the Data API, Neon Auth, R2, or the support
+function.
 
-## 7. Production checklist
+## 10. Production checklist
 
 - Data API and Neon Auth are enabled on the production branch, not just a dev
   branch.
@@ -155,3 +227,6 @@ the support function.
 - Post media RLS still exposes only `sensitive_review_status = 'safe'` posts.
 - The first `super_admin` exists and the UI permission matrix matches
   `private.admin_permissions_for_role()`.
+- The deletion scheduler has a working `DATABASE_URL` secret and has been run
+  once with `--dry-run`.
+- The media Worker is redeployed with `DATABASE_URL` if `/admin/media` is used.

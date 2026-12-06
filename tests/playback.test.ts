@@ -9,6 +9,7 @@ test('normalizePlaybackPrefs clamps volume and fills defaults', () => {
     autoplay: false,
     dataSaver: true,
     captions: true,
+    sounds: true,
   });
   assert.deepEqual(normalizePlaybackPrefs({ volume: -1 }), { ...DEFAULT_PLAYBACK_PREFS, volume: 0 });
   assert.deepEqual(normalizePlaybackPrefs(null), DEFAULT_PLAYBACK_PREFS);

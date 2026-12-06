@@ -13,7 +13,7 @@ export type Profile = {
   avatar_url: string | null;
   bio: string;
   is_minor: boolean;
-  account_status: 'pending_guardian' | 'active' | 'suspended';
+  account_status: 'pending_guardian' | 'active' | 'suspended' | 'deactivated' | 'banned';
   profile_visibility: 'public' | 'followers' | 'private';
   sensitive_content_opt_in: boolean;
   guardian_consent_status: 'required' | 'pending' | 'verified' | 'rejected' | 'not_required';

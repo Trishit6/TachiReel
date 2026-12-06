@@ -19,10 +19,10 @@ import {
   fetchSavedIds,
   fetchSuggestedPeople,
   followUser,
-  toggleLike,
   toggleSaved,
   type FeedPost,
 } from '../../lib/posts';
+import { useLikeAction } from '../../lib/use-like-action';
 import { useSession } from '../../lib/session';
 import { neon } from '../../lib/neon';
 import { reelyxHref } from '../../lib/routes';
@@ -40,8 +40,8 @@ export default function HomeScreen() {
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [circle, setCircle] = useState<Person[]>([]);
   const [suggested, setSuggested] = useState<Person[]>([]);
-  const [liked, setLiked] = useState<Set<string>>(new Set());
   const [saved, setSaved] = useState<Set<string>>(new Set());
+  const likes = useLikeAction({ client: neon, userId });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,7 +73,7 @@ export default function HomeScreen() {
         media_url: post.media_url,
         poster_url: post.poster_url,
       })));
-      setLiked(new Set(source.filter((post) => post.liked).map((post) => post.id)));
+      likes.seed(source.map((post) => ({ postId: post.id, liked: post.liked, likeCount: post.like_count })));
       setSaved(new Set(source.filter((post) => post.saved).map((post) => post.id)));
       setCircle(DEMO_PEOPLE.slice(0, 5));
       setSuggested(DEMO_PEOPLE.slice(1, 5));
@@ -108,12 +108,12 @@ export default function HomeScreen() {
       .filter((person): person is Person => Boolean(person));
 
     setPosts(feed);
-    setLiked(likedIds);
+    likes.seed(feed.map((post) => ({ postId: post.id, liked: likedIds.has(post.id), likeCount: post.like_count })));
     setSaved(savedIds);
     setCircle(people);
     setSuggested(suggestions);
     setError(null);
-  }, [mode, userId]);
+  }, [likes, mode, userId]);
 
   useEffect(() => {
     let active = true;
@@ -156,24 +156,11 @@ export default function HomeScreen() {
   };
 
   const onLike = async (post: FeedPost) => {
-    const wasLiked = liked.has(post.id);
-    const delta = wasLiked ? -1 : 1;
-    const apply = (change: number) => {
-      setLiked((current) => {
-        const next = new Set(current);
-        if (change > 0) next.add(post.id);
-        else next.delete(post.id);
-        return next;
-      });
-      setPosts((current) => current.map((item) => item.id === post.id ? { ...item, like_count: Math.max(0, item.like_count + change) } : item));
-    };
-    apply(delta);
-    if (isDemoMode) return;
-    if (!neon || !userId) return;
+    const current = likes.snapshot(post.id, { liked: false, likeCount: post.like_count });
     try {
-      await toggleLike(neon, userId, post.id, !wasLiked);
+      const result = await likes.toggle(post.id, { liked: current.liked, likeCount: current.likeCount });
+      setPosts((items) => items.map((item) => item.id === post.id ? { ...item, like_count: result.likeCount } : item));
     } catch (likeError) {
-      apply(-delta);
       setNotice({ text: likeError instanceof Error ? likeError.message : 'Could not save that like.', tone: 'error' });
     }
   };
@@ -391,9 +378,10 @@ export default function HomeScreen() {
           <PostCard
             key={post.id}
             post={post}
-            liked={liked.has(post.id)}
+            liked={likes.snapshot(post.id, { liked: false, likeCount: post.like_count }).liked}
             saved={saved.has(post.id)}
-            likeCount={post.like_count}
+            likeCount={likes.snapshot(post.id, { liked: false, likeCount: post.like_count }).likeCount}
+            likePending={likes.snapshot(post.id, { liked: false, likeCount: post.like_count }).pending}
             commentCount={post.comment_count}
             onToggleLike={() => void onLike(post)}
             onToggleSave={() => void onSave(post)}

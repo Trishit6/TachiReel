@@ -743,16 +743,100 @@ export function EmptyState({
   );
 }
 
+export function FeedPostSkeleton() {
+  return (
+    <SkeletonCard style={{ padding: 0, overflow: 'hidden' }}>
+      <View style={{ padding: 14, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <SkeletonAvatar size={40} />
+        <View style={{ flex: 1, gap: 8 }}>
+          <Skeleton width="42%" height={12} radius={6} />
+          <Skeleton width="28%" height={9} radius={5} />
+        </View>
+      </View>
+      <Skeleton width="100%" height={280} radius={0} />
+      <View style={{ padding: 14, gap: 10 }}>
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <Skeleton width={54} height={30} radius={15} />
+          <Skeleton width={54} height={30} radius={15} />
+          <Skeleton width={54} height={30} radius={15} />
+        </View>
+        <SkeletonText lines={2} lineHeight={10} />
+      </View>
+    </SkeletonCard>
+  );
+}
+
+export function ProfileSkeleton() {
+  return (
+    <View style={{ gap: 16 }}>
+      <SkeletonCard style={{ padding: 0, overflow: 'hidden' }}>
+        <Skeleton width="100%" height={160} radius={0} />
+        <View style={{ padding: 18, gap: 12, marginTop: -28 }}>
+          <SkeletonAvatar size={84} />
+          <Skeleton width="45%" height={18} radius={9} />
+          <Skeleton width="30%" height={10} radius={5} />
+          <SkeletonText lines={2} />
+          <View style={{ flexDirection: 'row', gap: 12 }}>
+            <Skeleton width={64} height={34} radius={10} />
+            <Skeleton width={64} height={34} radius={10} />
+            <Skeleton width={64} height={34} radius={10} />
+          </View>
+        </View>
+      </SkeletonCard>
+      <View style={{ flexDirection: 'row', gap: 6 }}>
+        {[0,1,2,3,4,5].map((i) => <Skeleton key={i} width="32%" height={110} radius={14} style={{ flexGrow: 1, flexBasis: '30%' }} />)}
+      </View>
+    </View>
+  );
+}
+
+export function NotificationSkeletonList({ count = 6 }: { count?: number }) {
+  return (
+    <View style={{ gap: 10 }}>
+      {Array.from({ length: count }).map((_, i) => (
+        <SkeletonCard key={i} style={{ padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <SkeletonAvatar size={42} />
+          <View style={{ flex: 1, gap: 8 }}>
+            <Skeleton width="70%" height={11} radius={6} />
+            <Skeleton width="38%" height={9} radius={5} />
+          </View>
+          <Skeleton width={42} height={42} radius={10} />
+        </SkeletonCard>
+      ))}
+    </View>
+  );
+}
+
+export function CommentSkeletonList({ count = 5 }: { count?: number }) {
+  return (
+    <View style={{ gap: 14 }}>
+      {Array.from({ length: count }).map((_, i) => (
+        <View key={i} style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
+          <SkeletonAvatar size={34} />
+          <View style={{ flex: 1, gap: 8 }}>
+            <Skeleton width="35%" height={10} radius={5} />
+            <SkeletonText lines={2} />
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 /**
  * Content placeholder. Loaded surfaces use skeleton rows rather than a spinner
  * so the page keeps its shape and nothing jumps when data arrives.
  */
-export function LoadingState({ label = 'Loading' }: { label?: string }) {
+export function LoadingState({ label = 'Loading', variant = 'list' }: { label?: string; variant?: 'list' | 'feed' | 'profile' | 'notifications' | 'comments' }) {
   const { type, colors } = useTheme();
   return (
-    <View accessibilityLabel={label} accessibilityLiveRegion="polite" style={{ gap: 18, paddingVertical: 10 }}>
+    <View accessibilityLabel={label} accessibilityLiveRegion="polite" accessibilityRole="progressbar" style={{ gap: 18, paddingVertical: 10 }}>
       <Text style={[type.small, { color: colors.muted }]}>{label}</Text>
-      {[0, 1, 2].map((item) => (
+      {variant === 'feed' ? <><FeedPostSkeleton /><FeedPostSkeleton /></> : null}
+      {variant === 'profile' ? <ProfileSkeleton /> : null}
+      {variant === 'notifications' ? <NotificationSkeletonList /> : null}
+      {variant === 'comments' ? <CommentSkeletonList /> : null}
+      {variant === 'list' ? [0, 1, 2].map((item) => (
         <View
           key={item}
           style={{
@@ -766,13 +850,13 @@ export function LoadingState({ label = 'Loading' }: { label?: string }) {
             borderColor: colors.highlight,
           }}
         >
-          <Skeleton width={44} height={44} radius={22} />
+          <SkeletonAvatar size={44} />
           <View style={{ flex: 1, gap: 8 }}>
             <Skeleton width="55%" height={12} radius={6} />
             <Skeleton width="80%" height={10} radius={5} />
           </View>
         </View>
-      ))}
+      )) : null}
     </View>
   );
 }
@@ -789,16 +873,32 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
   );
 }
 
-export function Skeleton({ width = '100%', height = 16, radius = 10, style }: { width?: number | string; height?: number; radius?: number; style?: StyleProp<ViewStyle> }) {
+export function Skeleton({
+  width = '100%',
+  height = 16,
+  radius = 10,
+  circle = false,
+  style,
+}: {
+  width?: number | string;
+  height?: number;
+  radius?: number;
+  circle?: boolean;
+  style?: StyleProp<ViewStyle>;
+}) {
   const { colors, reduceMotion } = useTheme();
-  const [pulse] = useState(() => new Animated.Value(0.55));
+  const [pulse] = useState(() => new Animated.Value(0.45));
+  const size = typeof width === 'number' ? width : height;
 
   useEffect(() => {
-    if (reduceMotion) return;
+    if (reduceMotion) {
+      pulse.setValue(0.7);
+      return;
+    }
     const loop = Animated.loop(
       Animated.sequence([
-        Animated.timing(pulse, { toValue: 1, duration: 900, useNativeDriver: Platform.OS !== 'web' }),
-        Animated.timing(pulse, { toValue: 0.55, duration: 900, useNativeDriver: Platform.OS !== 'web' }),
+        Animated.timing(pulse, { toValue: 0.9, duration: 850, useNativeDriver: Platform.OS !== 'web' }),
+        Animated.timing(pulse, { toValue: 0.45, duration: 850, useNativeDriver: Platform.OS !== 'web' }),
       ]),
     );
     loop.start();
@@ -807,11 +907,46 @@ export function Skeleton({ width = '100%', height = 16, radius = 10, style }: { 
 
   return (
     <Animated.View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
       style={[
-        { width: width as number, height, borderRadius: radius, backgroundColor: colors.skeleton, opacity: pulse },
+        {
+          width: (circle ? size : width) as number,
+          height: circle ? size : height,
+          borderRadius: circle ? size / 2 : radius,
+          backgroundColor: colors.skeleton,
+          opacity: pulse,
+        },
         style,
       ]}
     />
+  );
+}
+
+export function SkeletonText({ lines = 1, lineHeight = 10, gap = 8, lastLineWidth = '72%', style }: { lines?: number; lineHeight?: number; gap?: number; lastLineWidth?: number | string; style?: StyleProp<ViewStyle> }) {
+  return (
+    <View style={[{ gap }, style]}>
+      {Array.from({ length: lines }).map((_, i) => (
+        <Skeleton key={i} width={i === lines - 1 && lines > 1 ? lastLineWidth : '100%'} height={lineHeight} radius={lineHeight / 2} />
+      ))}
+    </View>
+  );
+}
+
+export function SkeletonAvatar({ size = 44, style }: { size?: number; style?: StyleProp<ViewStyle> }) {
+  return <Skeleton width={size} height={size} circle style={style} />;
+}
+
+export function SkeletonButton({ width = 96, height = 40, style }: { width?: number | string; height?: number; style?: StyleProp<ViewStyle> }) {
+  return <Skeleton width={width} height={height} radius={height / 2} style={style} />;
+}
+
+export function SkeletonCard({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const { colors, radii } = useTheme();
+  return (
+    <View style={[{ backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.highlight, borderRadius: radii.card, padding: 16 }, style]}>
+      {children}
+    </View>
   );
 }
 

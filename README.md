@@ -25,6 +25,7 @@ npm run lint         # expo lint
 npm run typecheck    # tsc --noEmit
 npm run verify:rbac  # local PostgreSQL RBAC assertions
 npm run seed:super-admin  # grant the existing admin@admin.com account its role
+npm run deletions:run     # process due account deletion requests (DATABASE_URL)
 npm run media:dev         # R2 signer Worker locally
 npm run media:deploy      # deploy the R2 signer Worker
 npx expo export --platform web
@@ -50,8 +51,8 @@ Without Neon, TachiReel runs in Preview mode. Demo login is
    Better Auth).
 2. Apply the migrations in order: `neon/schema.sql` → `neon/admin_schema.sql` →
    `neon/admin_rbac_v2.sql` → `neon/features_v3.sql` → `neon/privacy_v4.sql` →
-   `neon/privacy_v5.sql` →
-   `neon/perf_v6.sql`.
+   `neon/privacy_v5.sql` → `neon/perf_v6.sql` → `neon/creator_v7.sql` →
+   `neon/follows_v8.sql` → `neon/lifecycle_v9.sql` → `neon/oversight_v10.sql`.
    Only the "Redesign additions" appendix in `schema.sql` is safe to re-apply;
    the rest is fresh-setup only. `features_v3.sql` adds comment replies, hashtag
    search, Reelyx view/share counters, notification read receipts and the
@@ -59,6 +60,10 @@ Without Neon, TachiReel runs in Preview mode. Demo login is
    follow requests, follower removal, private-post RLS protection, and follow
    notifications. `privacy_v5.sql` adds server-enforced blocking, user reports,
    and self-service account deletion with bootstrap/last-Super-Admin guards.
+   `lifecycle_v9.sql` adds deactivated/banned account states, temporary
+   suspension, posting/commenting/messaging restrictions enforced in RLS,
+   deletion requests with a grace period, admin notes, append-only activity
+   events, moderation notices, and audit export.
 3. Sign up the official `admin@admin.com` account, then run
    `npm run seed:super-admin` with a server-only `DATABASE_URL` to grant its
    Super Admin role. There is no client-side "make admin" path.

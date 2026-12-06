@@ -47,6 +47,10 @@ Apply in order on an existing database (all additive/idempotent except base sche
 5. `neon/privacy_v4.sql`
 6. `neon/privacy_v5.sql`
 7. `neon/perf_v6.sql`
+8. `neon/creator_v7.sql`
+9. `neon/follows_v8.sql`
+10. `neon/lifecycle_v9.sql` (account lifecycle, restrictions, deletion requests)
+11. `neon/oversight_v10.sql` (follow-request oversight, media audit permission check)
 
 Rules:
 - Never reset/drop production data.
@@ -92,6 +96,8 @@ Rules:
 - [ ] Verify Reelyx playback/mute/volume persistence
 - [ ] Verify uploads/downloads with configured R2 worker
 - [ ] Verify support assistant/tickets with configured function + secrets
+- [ ] Schedule `npm run deletions:run` (or the provided GitHub Action) with a server-only `DATABASE_URL`
+- [ ] Redeploy `workers/media` with `DATABASE_URL` and verify `/admin/media`
 - [ ] Verify CORS/origins (`APP_ORIGIN`, Neon trusted origins, app URL)
 
 ## Rollback
