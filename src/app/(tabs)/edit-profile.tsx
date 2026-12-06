@@ -1,6 +1,6 @@
 import { privatePageMetadata } from '../../lib/seo';
 import { useState } from 'react';
-import { Platform, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { router } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import Feather from '@expo/vector-icons/Feather';
@@ -28,6 +28,9 @@ export default function EditProfileScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [privacyChoice, setPrivacyChoice] = useState<boolean | null>(null);
+  const [privacyBusy, setPrivacyBusy] = useState(false);
+  const isPrivate = privacyChoice ?? (profile ? profile.profile_visibility !== 'public' : false);
 
   if (!profile) {
     return (
@@ -124,6 +127,36 @@ export default function EditProfileScreen() {
     }
   };
 
+  const updatePrivacy = async (next: boolean) => {
+    setError(null);
+    setSuccess(null);
+    if (profile?.is_minor && !next) {
+      setError('Teen accounts cannot be public. Private account stays on.');
+      return;
+    }
+    if (isDemoMode) {
+      setPrivacyChoice(next);
+      setSuccess('Preview mode: your privacy choice is validated but needs a connected Neon project to save.');
+      return;
+    }
+    if (!neon || !userId) {
+      setError('Log in to change your account privacy.');
+      return;
+    }
+    setPrivacyBusy(true);
+    try {
+      const { error: privacyError } = await neon.rpc('set_my_privacy', { p_private: next });
+      if (privacyError) throw privacyError;
+      await refresh();
+      setPrivacyChoice(next);
+      setSuccess(next ? 'Your account is private. New followers need your approval.' : 'Your account is public. People can follow you immediately.');
+    } catch (privacyError) {
+      setError(privacyError instanceof Error ? privacyError.message : 'Could not update account privacy.');
+    } finally {
+      setPrivacyBusy(false);
+    }
+  };
+
   const avatarUri = avatar?.uri;
 
   return (
@@ -213,6 +246,51 @@ export default function EditProfileScreen() {
                 <Text style={[type.small, { color: colors.mutedLight, fontSize: 9 }]}>{bio.length}/160</Text>
               </View>
             </View>
+          </ClayCard>
+
+          <ClayCard style={{ padding: 22 }} elevated="soft">
+            <Text style={[type.h3, { color: colors.ink }]}>Account privacy</Text>
+            <Text style={[type.small, { color: colors.muted, marginTop: 3, marginBottom: 12 }]}>
+              Public accounts can be followed instantly. Private accounts require your approval first.
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+              {([
+                { value: false, label: 'Public account', icon: 'globe' as const },
+                { value: true, label: 'Private account', icon: 'lock' as const },
+              ]).map((option) => {
+                const active = isPrivate === option.value;
+                const disabled = Boolean(profile?.is_minor && !option.value) || privacyBusy;
+                return (
+                  <Pressable
+                    key={option.label}
+                    onPress={() => void updatePrivacy(option.value)}
+                    disabled={disabled}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: active, disabled }}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      paddingHorizontal: 13,
+                      paddingVertical: 9,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: active ? colors.accent : colors.line,
+                      backgroundColor: active ? colors.accentSoft : colors.surface,
+                      opacity: disabled ? 0.4 : 1,
+                    }}
+                  >
+                    <Feather name={option.icon} size={13} color={active ? colors.accent : colors.muted} />
+                    <Text style={[type.buttonSmall, { color: active ? colors.accent : colors.inkSoft }]}>{option.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, marginTop: 9 }]}>
+              {isPrivate
+                ? 'Only approved followers can see your posts, Reelyx videos and media. Requests wait in Follow requests.'
+                : 'Anyone on TachiReel can follow you and see the posts you choose to share publicly.'}
+            </Text>
           </ClayCard>
 
           <ClayCard style={{ padding: 22 }} elevated="soft">

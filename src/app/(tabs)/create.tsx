@@ -37,7 +37,7 @@ export default function CreateScreen() {
   const params = useLocalSearchParams<{ type?: string }>();
   const wide = width >= 1000;
 
-  const [postType, setPostType] = useState<PostType>(params.type === 'video' || params.type === 'reel' ? 'video' : 'photo');
+  const [postType, setPostType] = useState<PostType>(params.type === 'video' || params.type === 'reelyx' ? 'video' : 'photo');
   const [media, setMedia] = useState<ImagePicker.ImagePickerAsset | null>(null);
   const [caption, setCaption] = useState('');
   const [topic, setTopic] = useState<string | null>(null);

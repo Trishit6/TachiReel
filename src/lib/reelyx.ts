@@ -1,6 +1,6 @@
 import type { NeonClient } from './neon';
-import { DEMO_REELS, DEMO_REEL_COMMENTS } from './demo-data';
-import { attachMedia, fetchFollowingIds, fetchLikedIds, fetchSavedIds, followUser, toggleLike, toggleSaved, unfollowUser, type FeedPost } from './posts';
+import { DEMO_POSTS, DEMO_REELYX, DEMO_REELYX_COMMENTS } from './demo-data';
+import { attachMedia, fetchFollowStates, fetchLikedIds, fetchSavedIds, followUser, cancelFollowRequest, toggleLike, toggleSaved, unfollowUser, type FeedPost } from './posts';
 
 export type ReelyxAuthor = {
   id?: string | null;
@@ -18,6 +18,8 @@ export type ReelyxVideo = {
   poster?: string;
   like_count: number;
   comment_count: number;
+  view_count?: number;
+  share_count?: number;
 };
 
 export type ReelyxComment = {
@@ -157,17 +159,17 @@ export async function fetchReelyxPage(options: {
   const offset = Math.max(0, options.offset);
 
   if (!options.client) {
-    const items = DEMO_REELS.slice(offset, offset + limit).map((reel) => ({
-      id: reel.id,
-      author: reel.author,
-      caption: reel.caption,
-      audio: reel.audio,
-      video: reel.video,
-      poster: reel.poster,
-      like_count: reel.like_count,
-      comment_count: reel.comment_count,
+    const items = DEMO_REELYX.slice(offset, offset + limit).map((item) => ({
+      id: item.id,
+      author: item.author,
+      caption: item.caption,
+      audio: item.audio,
+      video: item.video,
+      poster: item.poster,
+      like_count: item.like_count,
+      comment_count: item.comment_count,
     }));
-    return { items, nextOffset: offset + limit < DEMO_REELS.length ? offset + limit : null };
+    return { items, nextOffset: offset + limit < DEMO_REELYX.length ? offset + limit : null };
   }
 
   const { data, error } = await options.client
@@ -176,7 +178,7 @@ export async function fetchReelyxPage(options: {
     .eq('media_type', 'video')
     .order('created_at', { ascending: false })
     .range(offset, offset + limit - 1)
-    .returns();
+    .returns<RawVideoPost[]>();
   if (error) throw error;
 
   const posts = await attachMedia(options.client, (data ?? []).map(mapVideoPost));
@@ -189,7 +191,7 @@ export async function fetchReelyxVideoById(options: {
   client: NeonClient | null;
   id: string;
 }): Promise<ReelyxVideo | null> {
-  const demo = DEMO_REELS.find((reel) => reel.id === options.id);
+  const demo = DEMO_REELYX.find((item) => item.id === options.id);
   if (demo) {
     return {
       id: demo.id,
@@ -202,6 +204,19 @@ export async function fetchReelyxVideoById(options: {
       comment_count: demo.comment_count,
     };
   }
+  const demoPost = DEMO_POSTS.find((post) => post.id === options.id && post.media_type === 'video');
+  if (demoPost) {
+    return {
+      id: demoPost.id,
+      author: demoPost.author,
+      caption: demoPost.caption,
+      audio: `original audio · ${demoPost.author.username}`,
+      video: demoPost.media_url ?? '',
+      poster: demoPost.poster_url,
+      like_count: demoPost.like_count,
+      comment_count: demoPost.comment_count,
+    };
+  }
   if (!options.client) return null;
 
   const { data, error } = await options.client
@@ -209,6 +224,7 @@ export async function fetchReelyxVideoById(options: {
     .select(VIDEO_SELECT)
     .eq('id', options.id)
     .eq('media_type', 'video')
+    .returns<RawVideoPost>()
     .maybeSingle();
   if (error) throw error;
   if (!data) return null;
@@ -222,7 +238,7 @@ export async function fetchReelyxComments(options: {
   videoId: string;
 }): Promise<ReelyxComment[]> {
   if (!options.client) {
-    return (DEMO_REEL_COMMENTS[options.videoId] ?? []).map((comment) => ({
+    return (DEMO_REELYX_COMMENTS[options.videoId] ?? []).map((comment) => ({
       id: comment.id,
       author: comment.author,
       body: comment.body,
@@ -236,7 +252,7 @@ export async function fetchReelyxComments(options: {
     .eq('post_id', options.videoId)
     .order('created_at', { ascending: true })
     .limit(200)
-    .returns();
+    .returns<RawComment[]>();
   if (error) throw error;
   return (data ?? []).map((row: RawComment) => ({
     id: row.id,
@@ -273,18 +289,57 @@ export async function addReelyxComment(options: {
     .select(COMMENT_SELECT)
     .single();
   if (error) throw error;
+  const row = data as unknown as RawComment;
   return {
-    id: data.id,
-    author: data.author ?? options.profile,
-    body: data.body,
-    created_at: data.created_at,
+    id: row.id,
+    author: row.author ?? options.profile,
+    body: row.body,
+    created_at: row.created_at,
   };
+}
+
+export type ReelyxMetrics = { view_count: number; share_count: number };
+
+/** Aggregate view/share counters from privacy-safe security-definer RPCs. */
+export async function fetchReelyxMetrics(
+  client: NeonClient | null,
+  videoIds: string[],
+): Promise<Record<string, ReelyxMetrics>> {
+  const ids = [...new Set(videoIds.filter(Boolean))];
+  if (!client || ids.length === 0) return {};
+  const { data, error } = await client.rpc('get_reelyx_metrics', { p_post_ids: ids });
+  if (error) {
+    // Older databases do not have the v3 metrics RPC yet.
+    if (/function|does not exist|schema cache/i.test(error.message)) return {};
+    throw error;
+  }
+  const metrics: Record<string, ReelyxMetrics> = {};
+  for (const row of (data ?? []) as { post_id: string; view_count: number; share_count: number }[]) {
+    metrics[row.post_id] = {
+      view_count: Number(row.view_count ?? 0),
+      share_count: Number(row.share_count ?? 0),
+    };
+  }
+  return metrics;
+}
+
+export async function recordReelyxView(client: NeonClient | null, videoId: string): Promise<void> {
+  if (!client) return;
+  const { error } = await client.rpc('record_reelyx_view', { p_post_id: videoId });
+  if (error && !/function|does not exist|schema cache/i.test(error.message)) throw error;
+}
+
+export async function recordReelyxShare(client: NeonClient | null, videoId: string): Promise<void> {
+  if (!client) return;
+  const { error } = await client.rpc('record_reelyx_share', { p_post_id: videoId });
+  if (error && !/function|does not exist|schema cache/i.test(error.message)) throw error;
 }
 
 export const fetchReelyxLikedIds = fetchLikedIds;
 export const fetchReelyxSavedIds = fetchSavedIds;
-export const fetchReelyxFollowingIds = fetchFollowingIds;
+export const fetchReelyxFollowStates = fetchFollowStates;
 export const toggleReelyxLike = toggleLike;
 export const toggleReelyxSave = toggleSaved;
 export const followReelyxCreator = followUser;
 export const unfollowReelyxCreator = unfollowUser;
+export const cancelReelyxFollowRequest = cancelFollowRequest;

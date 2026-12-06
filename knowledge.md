@@ -5,7 +5,7 @@
 `TachiReel` (package `tachireel`) is an Expo SDK 58 / React Native 0.88 social
 app with a minor-safety onboarding flow, a public marketing landing page, a help
 center, and a staff admin workspace. The entrypoint is `expo-router/entry`; all
-routes live in `src/app/`. The short-video feed is **Reelyx** (`/reels` is only a
+routes live in `src/app/`. The short-video feed is **Reelyx** (`reels.tsx` is only a
 legacy redirect). Web is a first-class target: static export with SEO metadata and
 a responsive shell.
 
@@ -16,8 +16,10 @@ media. There is no Supabase dependency, SQL, or configuration.
 
 ## Commands
 
-Package manager is npm (`package-lock.json`; no bun/yarn lockfile). A fresh clone
-has no `node_modules`, so run `npm install` first.
+Package manager is npm (`package-lock.json`). A fresh clone has no
+`node_modules`, so run `npm install` first. `pnpm-lock.yaml` and
+`pnpm-workspace.yaml` are tracked but unused — the workspace file is a
+placeholder (`set this to true or false`), so run npm, not pnpm.
 
 ```bash
 npm install                      # install deps
@@ -27,7 +29,7 @@ npm run ios                      # iOS simulator
 npm run android                  # Android emulator
 npm run lint                     # expo lint
 npm run typecheck                # tsc --noEmit
-npm run verify:rbac              # throwaway local PostgreSQL RBAC assertions
+npm run verify:rbac              # throwaway local PostgreSQL RBAC + feature assertions
 npm run seed:super-admin         # grant the existing admin@admin.com role
 npm run media:dev                # R2 signer Worker locally
 npm run media:deploy             # deploy the R2 signer Worker
@@ -46,8 +48,11 @@ npx expo export --platform web  # static web export into dist/
 - `npm run verify:rbac` creates a temporary PostgreSQL cluster (`PG_BIN` overrides
   the auto-detected binary directory), stubs local `auth.uid()` and
   `neon_auth.user`, applies `schema.sql` → `admin_schema.sql` →
-  `admin_rbac_v2.sql`, then runs `neon/tests/rbac_local.sql`. It never touches a
-  live Neon project, Data API, Neon Auth, R2, or the support function.
+  `admin_rbac_v2.sql` → `features_v3.sql` → `privacy_v4.sql` →
+  `privacy_v5.sql`, re-applies the idempotent migrations, then runs
+  `neon/tests/rbac_local.sql`, `neon/tests/features_local.sql`,
+  `neon/tests/privacy_local.sql`, and `neon/tests/privacy_v5_local.sql`. It never
+  touches a live Neon project, Data API, Neon Auth, R2, or the support function.
 - `npm run seed:super-admin` needs a server-only `DATABASE_URL`. It requires
   `admin@admin.com` to have signed up and opened the app once, grants only that
   existing account's `super_admin` role, creates no users, and is idempotent.
@@ -77,7 +82,7 @@ npx expo export --platform web  # static web export into dist/
     mobile bottom nav, immersive Reelyx on mobile) around a `Slot`, not a Tabs
     navigator
   - `(tabs)/home.tsx` feed, `discover.tsx` explore, `create.tsx` composer/upload,
-    `reelyx.tsx` immersive video feed, `reels.tsx` legacy redirect
+    `reelyx.tsx` immersive video feed, `reels.tsx` legacy redirect to Reelyx
   - `(tabs)/inbox.tsx` + `chat/[id].tsx`, `profile.tsx`, `user/[username].tsx`,
     `edit-profile.tsx`, `notifications.tsx`, `settings.tsx`,
     `post/[postId].tsx`, `comments/[postId].tsx`
@@ -85,9 +90,10 @@ npx expo export --platform web  # static web export into dist/
     `articles/[slug].tsx`, `tickets/[id].tsx`)
   - `admin/` — staff workspace routes (`dashboard`, `users`, `posts`,
     `comments`, `reelyx`, `reports`, `tickets`, `roles`, `administrators`,
-    `audit`, `analytics`, `notifications`, `settings`, `profile`, `login`,
-    `index`)
-  - `+html.tsx` — web document shell: preloaded WOFF2 `@font-face` rules,
+    `community`, `security`, `audit`, `analytics`, `notifications`, `settings`,
+    `profile`, `login`, `index`)
+  - `+html.tsx` / `+not-found.tsx` — reserved Expo Router web filenames; keep
+    the `+` prefix. `+html.tsx` is the document shell: preloaded WOFF2 `@font-face` rules,
     theme-before-paint script, JSON-LD structured data, not-found metadata;
     `+not-found.tsx` is the in-app fallback
 - `src/components/` — `AppShell`, `Brand` (`TachiReelMark`/`TachiReelWordmark`/
@@ -106,10 +112,15 @@ npx expo export --platform web  # static web export into dist/
   Palette values in `src/theme/colors.ts`; logo colors in `src/theme/brand.ts`.
 - `src/lib/` — Neon/data helpers: `neon`, `media`, `posts`, `reelyx`,
   `messages`, `admin`, `support`, `support-content`, `upload`, `search`, `share`,
-  `site`, `seo`, `speech`, `format`, `storage`, `demo-data`, `demo-session`,
-  `session.tsx`, and `auth.ts` (password change/reset)
+  `site`, `seo`, `speech`, `format`, `storage`, `a11y` (`isKeyboardFocus`),
+  `demo-data`, `demo-session`, `session.tsx`, and `auth.ts` (password
+  change/reset)
 - `neon/` — `schema.sql` (fresh setup), `admin_schema.sql` (additive),
-  `admin_rbac_v2.sql` (additive RBAC v2), `tests/rbac_local.sql`
+  `admin_rbac_v2.sql` (additive RBAC v2), `features_v3.sql` (additive features),
+  `privacy_v4.sql` (additive privacy/follows), `privacy_v5.sql` (additive
+  blocking/reports/account deletion), `tests/rbac_local.sql`,
+  `tests/features_local.sql`, `tests/privacy_local.sql`,
+  `tests/privacy_v5_local.sql`
 - `workers/media/` — Cloudflare Worker that presigns R2 uploads/downloads and
   deletes; verifies Neon Auth JWTs
 - `functions/tachireel-support-chat/` — Deno support assistant; verifies the
@@ -168,10 +179,14 @@ npx expo export --platform web  # static web export into dist/
   `DATABASE_URL`, `NEON_AUTH_JWKS_URL`, `SUPPORT_AI_API_KEY`, and
   `SUPPORT_AI_MODEL`. Full guide: `docs/NEON.md`.
 - Migration order: `neon/schema.sql` -> `neon/admin_schema.sql` ->
-  `neon/admin_rbac_v2.sql`. Only the "Redesign additions" appendix in
-  `schema.sql` is safe to re-apply; the rest is fresh-setup only. Re-applying
-  `admin_schema.sql` after v2 deliberately fails (anti-downgrade) — re-apply
-  `admin_rbac_v2.sql`.
+  `neon/admin_rbac_v2.sql` -> `neon/features_v3.sql` -> `neon/privacy_v4.sql` ->
+  `neon/privacy_v5.sql`.
+  Only the "Redesign additions" appendix in `schema.sql` is safe to re-apply;
+  the rest is fresh-setup only. Re-applying `admin_schema.sql` after v2 deliberately fails
+  (anti-downgrade) — re-apply `admin_rbac_v2.sql`, then `features_v3.sql`, then
+  `privacy_v4.sql`, then `privacy_v5.sql`.
+  v3 adds comment replies, indexed hashtags + search RPCs, Reelyx view/share
+  counters, notification read receipts, and the admin community overview.
 - Profiles reference `neon_auth.user(id)`, and signup calls the security-definer
   `public.create_profile(p_username, p_display_name, p_date_of_birth, p_country,
   p_profile_visibility, p_sensitive_content_opt_in)` RPC. It derives `is_minor`

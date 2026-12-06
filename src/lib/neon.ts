@@ -95,9 +95,9 @@ export const neon = isNeonConfigured
   : null;
 
 // The app has no generated database types yet, so helper functions accept the
-// client structurally. This keeps the PostgREST query surface (from/rpc/auth)
-// without pretending the schema is typed.
-export type NeonClient = any;
+// concrete client returned by createClient. This keeps the PostgREST query
+// surface (from/rpc/auth) without pretending the schema is typed.
+export type NeonClient = NonNullable<typeof neon>;
 
 export async function clearNeonSession(): Promise<void> {
   cookieJar = new Map();

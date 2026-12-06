@@ -102,14 +102,51 @@ export type FollowRequest = {
   created_at: string;
 };
 
+export type Follower = {
+  follower_id: string;
+  display_name: string;
+  username: string;
+  avatar_url: string | null;
+  followed_at: string;
+};
+
+export type FollowState = 'self' | 'following' | 'requested' | 'none';
+
 export async function fetchFollowingIds(client: NeonClient, userId: string): Promise<string[]> {
   const { data, error } = await client
     .from('follows')
     .select('followed_id')
     .eq('follower_id', userId)
-    .in('status', ['pending', 'accepted']);
+    .eq('status', 'accepted');
   if (error) throw error;
   return (data ?? []).map((row: { followed_id: string }) => row.followed_id);
+}
+
+export async function fetchFollowStates(
+  client: NeonClient,
+  followerId: string,
+  followedIds: string[],
+): Promise<Record<string, FollowState>> {
+  const ids = [...new Set(followedIds.filter(Boolean))];
+  if (ids.length === 0) return {};
+  const { data, error } = await client
+    .from('follows')
+    .select('followed_id,status')
+    .eq('follower_id', followerId)
+    .in('followed_id', ids);
+  if (error) throw error;
+  const states: Record<string, FollowState> = {};
+  for (const row of (data ?? []) as { followed_id: string; status: string }[]) {
+    states[row.followed_id] = row.status === 'accepted' ? 'following' : 'requested';
+  }
+  return states;
+}
+
+export async function fetchFollowState(client: NeonClient, userId: string): Promise<FollowState> {
+  const { data, error } = await client.rpc('get_follow_state', { p_user_id: userId });
+  if (error) throw error;
+  const value = typeof data === 'string' ? data : null;
+  return value === 'self' || value === 'following' || value === 'requested' ? value : 'none';
 }
 
 export async function fetchFollowRequests(client: NeonClient): Promise<FollowRequest[]> {
@@ -148,7 +185,7 @@ export async function fetchFeed(
       .limit(options.limit ?? 30);
     if (options.authorId) query = query.eq('author_id', options.authorId);
     else if (options.mode === 'Following') query = query.in('author_id', followingIds);
-    return query.returns();
+    return query.returns<RawPost[]>();
   };
 
   let result = await run(SELECT);
@@ -192,7 +229,7 @@ export async function fetchSavedPosts(client: NeonClient, userId: string): Promi
       .select(select)
       .in('id', ids)
       .order('created_at', { ascending: false })
-      .returns();
+      .returns<RawPost[]>();
 
   let result = await run(SELECT);
   if (result.error && /topic|thumbnail_key/i.test(result.error.message)) result = await run(LEGACY_SELECT);
@@ -244,19 +281,30 @@ export async function fetchSuggestedPeople(client: NeonClient, userId: string, l
     .slice(0, limit) as (PostAuthor & { bio: string | null })[];
 }
 
-export async function followUser(client: NeonClient, followerId: string, followedId: string): Promise<void> {
-  const { error } = await client
-    .from('follows')
-    .upsert({ follower_id: followerId, followed_id: followedId, status: 'pending' }, { onConflict: 'follower_id,followed_id' });
+export async function followUser(client: NeonClient, followedId: string): Promise<'following' | 'requested'> {
+  const { data, error } = await client.rpc('follow_user', { p_followed_id: followedId });
+  if (error) throw error;
+  return data === 'accepted' ? 'following' : 'requested';
+}
+
+export async function unfollowUser(client: NeonClient, followedId: string): Promise<void> {
+  const { error } = await client.rpc('unfollow_user', { p_followed_id: followedId });
   if (error) throw error;
 }
 
-export async function unfollowUser(client: NeonClient, followerId: string, followedId: string): Promise<void> {
-  const { error } = await client
-    .from('follows')
-    .delete()
-    .eq('follower_id', followerId)
-    .eq('followed_id', followedId);
+export async function cancelFollowRequest(client: NeonClient, followedId: string): Promise<void> {
+  const { error } = await client.rpc('cancel_follow_request', { p_followed_id: followedId });
+  if (error) throw error;
+}
+
+export async function fetchFollowers(client: NeonClient): Promise<Follower[]> {
+  const { data, error } = await client.rpc('get_my_followers', { p_limit: 100, p_offset: 0 });
+  if (error) throw error;
+  return (data ?? []) as Follower[];
+}
+
+export async function removeFollower(client: NeonClient, followerId: string): Promise<void> {
+  const { error } = await client.rpc('remove_follower', { p_follower_id: followerId });
   if (error) throw error;
 }
 
@@ -266,6 +314,7 @@ export async function isFollowing(client: NeonClient, followerId: string, follow
     .select('followed_id')
     .eq('follower_id', followerId)
     .eq('followed_id', followedId)
+    .eq('status', 'accepted')
     .maybeSingle();
   if (error) throw error;
   return Boolean(data);

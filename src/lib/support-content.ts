@@ -55,7 +55,7 @@ export const SUPPORT_ARTICLES: SupportArticle[] = [
     summary: 'Navigate the short-video feed, like a specific video, follow its creator and comment on the right clip.',
     category: 'Posts & Reelyx',
     minutes: 4,
-    keywords: ['reelyx', 'reels', 'video', 'swipe', 'wheel', 'like', 'follow', 'comment', 'audio'],
+    keywords: ['reelyx', 'reelyx video', 'video', 'swipe', 'wheel', 'like', 'follow', 'comment', 'audio'],
     sections: [
       { heading: 'Move between videos', body: 'On mobile, swipe up or down. On desktop, use the mouse wheel while the player is active, the arrow keys, or the on-screen controls. Only the video you are watching plays automatically.' },
       { heading: 'Engagement belongs to the video', body: 'Likes, saves and comments are attached to the exact Reelyx video you are watching, not to the previous clip. Double-tap to like at the tap position; the like count animates as it changes.' },

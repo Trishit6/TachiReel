@@ -23,7 +23,7 @@ npm run ios                      # iOS simulator
 npm run android                  # Android emulator
 npm run lint                     # expo lint
 npm run typecheck                # tsc --noEmit
-npm run verify:rbac              # throwaway local PostgreSQL RBAC assertions
+npm run verify:rbac              # throwaway local PostgreSQL RBAC + feature assertions
 npm run seed:super-admin         # server-side admin@admin.com role bootstrap
 npm run media:dev                # R2 signer Worker locally
 npm run media:deploy             # deploy the R2 signer Worker
@@ -50,10 +50,14 @@ check the SDK 58 docs at `https://docs.expo.dev/versions/v58.0.0/` or the index 
 
 - `src/app/` — Expo Router routes. `(tabs)/_layout.tsx` wraps a `Slot` in the
   custom `AppShell`, not a Tabs navigator. `reels.tsx` is only a legacy redirect
-  to `reelyx.tsx`; the short-video feed is **Reelyx**.
+  to `reelyx.tsx`; the short-video feed is **Reelyx** (use "Reelyx", not "reel/reels").
 - `src/app/admin/` — staff workspace gated by `AdminProvider` → `AdminGate` →
-  `AdminShell`; admin UI lives in `src/components/admin/`. Admin data is never
-  available in Preview mode.
+  `AdminShell`; admin UI lives in `src/components/admin/`. Modules include the
+  dashboard, users, posts, Reelyx, comments, reports, tickets, notifications,
+  community management, analytics, administrators, roles, security center, audit,
+  settings and profile. Admin data is never available in Preview mode.
+- `+html.tsx` and `+not-found.tsx` are **reserved Expo Router web filenames**.
+  Keep the `+` prefix.
 - `src/components/` — shared UI (`ui.tsx` primitives incl. `PressableScale`,
   `AppShell`, `PostCard`, `ProfileView`, `ChatWindow`, `ReelyxCommentsSheet`).
 - `src/theme/theme.tsx` — `ThemeProvider` and `useTheme()` tokens; palette values
@@ -78,7 +82,11 @@ check the SDK 58 docs at `https://docs.expo.dev/versions/v58.0.0/` or the index 
 - Typed routes are enabled (`experiments.typedRoutes`); `.expo/types` is generated
   by `expo start`.
 - `neon/` — `schema.sql` (fresh setup), `admin_schema.sql` (additive),
-  `admin_rbac_v2.sql` (additive RBAC v2), `tests/rbac_local.sql`.
+  `admin_rbac_v2.sql` (additive RBAC v2), `features_v3.sql` (additive features),
+  `privacy_v4.sql` (additive privacy/follow requests), `privacy_v5.sql` (blocking,
+  reports, self-service account deletion), `tests/rbac_local.sql`,
+  `tests/features_local.sql`, `tests/privacy_local.sql`,
+  `tests/privacy_v5_local.sql`.
 - `workers/media/` — Cloudflare Worker that presigns R2 uploads/downloads and
   deletes, verifying Neon Auth JWTs.
 - `functions/tachireel-support-chat/` — Deno support assistant; verifies the
@@ -102,9 +110,18 @@ check the SDK 58 docs at `https://docs.expo.dev/versions/v58.0.0/` or the index 
 - `neon/schema.sql` is the full fresh-setup schema (`create table`,
   `create policy`), not idempotent; only the "Redesign additions" appendix is
   safe to re-apply to an existing database.
+- Public accounts are followed immediately; private accounts create a pending
+  `follows` row. Use `follow_user`, `unfollow_user`, `cancel_follow_request`,
+  `get_follow_state`, `get_my_follow_requests`, `get_my_followers`,
+  `respond_to_follow_request`, `remove_follower`, and `set_my_privacy`. Do not
+  write `follows` or `profiles.profile_visibility` directly from the client.
+  Private posts, Reelyx and media are protected by RLS, not just conditional UI.
 - `neon/admin_schema.sql` is a separate **additive, idempotent** migration;
   apply it after `schema.sql`. Re-applying it after v2 intentionally fails;
-  re-apply `admin_rbac_v2.sql` instead.
+  re-apply `admin_rbac_v2.sql` instead. Then apply the idempotent
+  `neon/features_v3.sql` for comment replies, hashtag search, Reelyx
+  views/shares, notification read receipts and the community overview, followed
+  by `neon/privacy_v4.sql` for secure public/private follows and follow requests.
 - Profiles reference `neon_auth.user(id)`. Signup calls the
   `public.create_profile(...)` RPC (security definer) after Neon Auth creates the
   account; it validates DOB/username and derives `is_minor`, consent, and

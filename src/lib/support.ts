@@ -135,7 +135,7 @@ export async function fetchSupportTickets(client: NeonClient, userId: string): P
     .select(TICKET_SELECT)
     .eq('user_id', userId)
     .order('updated_at', { ascending: false })
-    .returns();
+    .returns<{ id: string; user_id: string; subject: string; category: string; status: string; created_at: string; updated_at: string; messages: { count: number }[] | null }[]>();
   if (error) throw friendlyError(error);
 
   const rows = data ?? [];
@@ -144,8 +144,9 @@ export async function fetchSupportTickets(client: NeonClient, userId: string): P
     const { data: messageRows, error: messageError } = await client
       .from('support_ticket_messages')
       .select('ticket_id, body, created_at, author_role')
-      .in('ticket_id', rows.map((row: { id: string }) => row.id))
-      .order('created_at', { ascending: false });
+      .in('ticket_id', rows.map((row) => row.id))
+      .order('created_at', { ascending: false })
+      .returns<{ ticket_id: string; body: string; created_at: string; author_role: string }[]>();
     if (messageError) throw friendlyError(messageError);
     for (const row of (messageRows ?? []) as { ticket_id: string; body: string; created_at: string; author_role: string }[]) {
       if (!lastMessages.has(row.ticket_id)) {
@@ -227,7 +228,7 @@ export async function fetchSupportTicketDetail(client: NeonClient, ticketId: str
     .select(MESSAGE_SELECT)
     .eq('ticket_id', ticketId)
     .order('created_at', { ascending: true })
-    .returns();
+    .returns<SupportTicketMessage[]>();
   if (messageError) throw friendlyError(messageError);
 
   const { data: attachmentRows, error: attachmentError } = await client
@@ -235,7 +236,7 @@ export async function fetchSupportTicketDetail(client: NeonClient, ticketId: str
     .select('id, ticket_id, file_name, content_type, byte_size, created_at, storage_path')
     .eq('ticket_id', ticketId)
     .order('created_at', { ascending: true })
-    .returns();
+    .returns<SupportAttachment[]>();
   if (attachmentError && !/relation .*support_ticket_attachments/i.test(attachmentError.message)) throw friendlyError(attachmentError);
 
   const attachments = attachmentRows ?? [];
@@ -371,7 +372,7 @@ export async function fetchSupportChatHistory(client: NeonClient, userId: string
     .eq('user_id', userId)
     .order('created_at', { ascending: true })
     .limit(40)
-    .returns();
+    .returns<SupportChatMessage[]>();
   if (error) {
     if (error.code === '42P01' || /support_chat_messages/i.test(error.message)) return [];
     throw friendlyError(error);

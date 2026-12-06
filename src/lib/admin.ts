@@ -472,6 +472,25 @@ export type HelpContent = {
   faqs: Record<string, unknown>[];
 };
 
+export type CommunityOverview = {
+  suspended_accounts: number;
+  pending_follow_requests: number;
+  blocks: number;
+  warnings: number;
+  recent_blocks: {
+    created_at: string;
+    blocker_username: string | null;
+    blocked_username: string | null;
+  }[];
+  recent_warnings: {
+    created_at: string;
+    reason: string;
+    username: string | null;
+    display_name: string | null;
+    issued_by_username: string | null;
+  }[];
+};
+
 export type RangePreset = '7d' | '30d' | '90d' | 'custom';
 
 export const RANGE_PRESETS: { label: string; value: RangePreset }[] = [
@@ -566,6 +585,7 @@ export const adminApi = {
     callRpc<Record<string, unknown>>('admin_mutate_template', { p_key: key, p_action: action, ...payload }),
 
   listAudit: (args: Record<string, unknown>) => callRpc<PagedResult<AdminAudit>>('admin_list_audit', args),
+  communityOverview: () => callRpc<CommunityOverview>('admin_community_overview'),
   getSettings: () => callRpc<Record<string, unknown>>('admin_get_settings'),
   setSetting: (key: string, value: unknown) => callRpc<Record<string, unknown>>('admin_set_setting', { p_key: key, p_value: value }),
   listHelp: () => callRpc<HelpContent>('admin_list_help'),

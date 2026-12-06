@@ -4,7 +4,7 @@ import Feather from '@expo/vector-icons/Feather';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Image } from 'expo-image';
 import { Avatar, Badge, ClayButton, ClayCard, EmptyState, PressableScale } from './ui';
-import type { FeedPost, FollowRequest } from '../lib/posts';
+import type { FeedPost, FollowRequest, FollowState } from '../lib/posts';
 import { useTheme } from '../theme/theme';
 
 export type ProfilePerson = {
@@ -15,9 +15,10 @@ export type ProfilePerson = {
   bio: string;
   is_minor?: boolean;
   account_status?: string;
+  profile_visibility?: 'public' | 'followers' | 'private';
 };
 
-type Tab = 'Posts' | 'Reels' | 'Saved' | 'Tagged';
+type Tab = 'Posts' | 'Reelyx' | 'Saved' | 'Tagged';
 
 export function ProfileView({
   profile,
@@ -26,7 +27,9 @@ export function ProfileView({
   savedPosts = [],
   isOwn,
   isFollowing = false,
+  followState,
   onFollow,
+  onCancelFollowRequest,
   onMessage,
   onEdit,
   onShare,
@@ -43,7 +46,9 @@ export function ProfileView({
   savedPosts?: FeedPost[];
   isOwn: boolean;
   isFollowing?: boolean;
+  followState?: FollowState;
   onFollow?: () => void;
+  onCancelFollowRequest?: () => void;
   onMessage?: () => void;
   onEdit?: () => void;
   onShare?: () => void;
@@ -58,10 +63,18 @@ export function ProfileView({
   const { width } = useWindowDimensions();
   const compact = width < 760;
   const [tab, setTab] = useState<Tab>('Posts');
+  const resolvedFollowState: FollowState = followState ?? (isFollowing ? 'following' : 'none');
+  const isPrivate = profile.profile_visibility === 'private' || profile.profile_visibility === 'followers' || profile.is_minor === true;
+  const locked = isPrivate && !isOwn && resolvedFollowState !== 'following';
+  const followLabel = resolvedFollowState === 'following'
+    ? 'Following'
+    : resolvedFollowState === 'requested'
+      ? 'Requested'
+      : 'Follow';
 
   const videoPosts = posts.filter((post) => post.media_type === 'video');
-  const shown = tab === 'Posts' ? posts : tab === 'Reels' ? videoPosts : tab === 'Saved' ? savedPosts : [];
-  const tabs: Tab[] = isOwn ? ['Posts', 'Reels', 'Saved'] : ['Posts', 'Reels'];
+  const shown = tab === 'Posts' ? posts : tab === 'Reelyx' ? videoPosts : tab === 'Saved' ? savedPosts : [];
+  const tabs: Tab[] = isOwn ? ['Posts', 'Reelyx', 'Saved'] : ['Posts', 'Reelyx'];
 
   return (
     <View style={{ gap: 18 }}>
@@ -73,7 +86,7 @@ export function ProfileView({
           <View style={{ position: 'absolute', width: 44, height: 44, borderRadius: 15, backgroundColor: colors.butter, top: 26, left: '44%', transform: [{ rotate: '10deg' }] }} />
           <View style={{ position: 'absolute', width: 20, height: 20, borderRadius: 7, backgroundColor: colors.accent, bottom: 30, right: '28%' }} />
           <View style={{ position: 'absolute', top: 14, left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between' }}>
-            <Badge label={profile.is_minor ? 'Private account' : 'TachiReel member'} tone={profile.is_minor ? 'butter' : 'sage'} />
+            <Badge label={isPrivate ? 'Private account' : 'Public account'} tone={isPrivate ? 'butter' : 'sage'} />
             <View style={{ flexDirection: 'row', gap: 8 }}>
               {onShare ? (
                 <Pressable onPress={onShare} accessibilityLabel="Share profile" style={{ width: 36, height: 36, borderRadius: 13, backgroundColor: colors.glassSurface, borderWidth: 1, borderColor: colors.glassBorder, alignItems: 'center', justifyContent: 'center' }}>
@@ -105,11 +118,11 @@ export function ProfileView({
               ) : (
                 <>
                   <ClayButton
-                    label={isFollowing ? 'Following' : 'Follow'}
+                    label={followLabel}
                     size="sm"
-                    variant={isFollowing ? 'secondary' : 'primary'}
-                    icon={isFollowing ? 'check' : 'user-plus'}
-                    onPress={onFollow}
+                    variant={resolvedFollowState === 'none' ? 'primary' : 'secondary'}
+                    icon={resolvedFollowState === 'following' ? 'check' : resolvedFollowState === 'requested' ? 'clock' : 'user-plus'}
+                    onPress={resolvedFollowState === 'requested' ? onCancelFollowRequest : onFollow}
                   />
                   <ClayButton label="Message" size="sm" variant="secondary" icon="message-circle" onPress={onMessage} />
                   <ClayButton label="Share" size="sm" variant="soft" icon="share-2" onPress={onShare} />
@@ -135,6 +148,13 @@ export function ProfileView({
               <Feather name="shield" size={13} color={colors.inkSoft} />
               <Text style={[type.small, { color: colors.inkSoft, fontSize: 10, flex: 1 }]}>
                 Teen account. Profile is private, sensitive content is off, and safety controls are always on.
+              </Text>
+            </View>
+          ) : isPrivate && !isOwn ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 16, backgroundColor: colors.backgroundAlt, borderRadius: radii.control, padding: 10 }}>
+              <Feather name="lock" size={13} color={colors.inkSoft} />
+              <Text style={[type.small, { color: colors.inkSoft, fontSize: 10, flex: 1 }]}>
+                This account is private. Follow it to see its posts and Reelyx videos.
               </Text>
             </View>
           ) : null}
@@ -186,7 +206,7 @@ export function ProfileView({
               style={{ paddingHorizontal: 14, paddingVertical: 11, borderBottomWidth: 2, borderBottomColor: active ? colors.accent : 'transparent', flexDirection: 'row', alignItems: 'center', gap: 6 }}
             >
               <Feather
-                name={item === 'Posts' ? 'grid' : item === 'Reels' ? 'film' : 'bookmark'}
+                name={item === 'Posts' ? 'grid' : item === 'Reelyx' ? 'film' : 'bookmark'}
                 size={14}
                 color={active ? colors.accent : colors.muted}
               />
@@ -201,7 +221,7 @@ export function ProfileView({
           <EmptyState
             icon="tag"
             title="Tagging is not live yet."
-            description="Photo tags need a post_tags table and notification support. Posts and Reels are fully live."
+            description="Photo tags need a post_tags table and notification support. Posts and Reelyx are fully live."
           />
         </ClayCard>
       ) : loading ? (
@@ -210,15 +230,28 @@ export function ProfileView({
             <View key={index} style={{ width: compact ? '32%' : '32.4%', aspectRatio: 1, borderRadius: 14, backgroundColor: colors.skeleton, opacity: 0.6 }} />
           ))}
         </View>
+      ) : locked ? (
+        <ClayCard style={{ padding: 8 }}>
+          <EmptyState
+            icon="lock"
+            title="This account is private."
+            description={resolvedFollowState === 'requested' ? 'Your request is waiting for approval.' : 'Send a follow request to see their moments.'}
+            action={
+              resolvedFollowState === 'requested'
+                ? <ClayButton label="Cancel request" size="sm" variant="secondary" icon="x" onPress={onCancelFollowRequest} />
+                : <ClayButton label="Follow" size="sm" icon="user-plus" onPress={onFollow} />
+            }
+          />
+        </ClayCard>
       ) : shown.length === 0 ? (
         <ClayCard style={{ padding: 8 }}>
           <EmptyState
-            icon={tab === 'Saved' ? 'bookmark' : tab === 'Reels' ? 'film' : 'image'}
-            title={tab === 'Saved' ? 'Nothing saved yet.' : tab === 'Reels' ? 'No reels yet.' : 'No moments here yet.'}
+            icon={tab === 'Saved' ? 'bookmark' : tab === 'Reelyx' ? 'film' : 'image'}
+            title={tab === 'Saved' ? 'Nothing saved yet.' : tab === 'Reelyx' ? 'No Reelyx videos yet.' : 'No moments here yet.'}
             description={
               tab === 'Saved'
                 ? 'Tap the bookmark on a post and it will wait for you here.'
-                : tab === 'Reels'
+                : tab === 'Reelyx'
                   ? 'Short videos will appear here when they are shared.'
                   : isOwn
                     ? 'Share your first little moment.'

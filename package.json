@@ -50,6 +50,7 @@
     "web": "node scripts/free-dev-port.mjs && expo start --web",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
     "seed:super-admin": "node scripts/seed-super-admin.mjs",
     "verify:rbac": "node scripts/verify-rbac-local.mjs",
     "media:dev": "npm --prefix workers/media run dev",

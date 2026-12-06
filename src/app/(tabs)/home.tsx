@@ -25,6 +25,7 @@ import {
 } from '../../lib/posts';
 import { useSession } from '../../lib/session';
 import { neon } from '../../lib/neon';
+import { reelyxHref } from '../../lib/routes';
 import { useTheme } from '../../theme/theme';
 
 type Person = { id: string; username: string; display_name: string; avatar_url: string | null; bio?: string | null };
@@ -212,9 +213,12 @@ export default function HomeScreen() {
     }
     if (!neon || !userId) return;
     try {
-      await followUser(neon, userId, person.id);
+      const state = await followUser(neon, person.id);
       setSuggested((current) => current.filter((item) => item.id !== person.id));
-      setNotice({ text: `Following ${person.display_name}.`, tone: 'success' });
+      setNotice({
+        text: state === 'following' ? `Following ${person.display_name}.` : `Follow request sent to ${person.display_name}.`,
+        tone: 'success',
+      });
     } catch (followError) {
       setNotice({ text: followError instanceof Error ? followError.message : 'Could not follow this person.', tone: 'error' });
     }
@@ -296,7 +300,7 @@ export default function HomeScreen() {
           {[
             { label: 'Photo', icon: 'image' as const, type: 'photo' },
             { label: 'Video', icon: 'video' as const, type: 'video' },
-            { label: 'Reel', icon: 'film' as const, type: 'reel' },
+            { label: 'Reelyx', icon: 'film' as const, type: 'reelyx' },
           ].map((item) => (
             <PressableScale key={item.label} onPress={() => router.push({ pathname: '/(tabs)/create', params: { type: item.type } })} style={{ flex: 1, minWidth: 90 }}>
               <View style={{ height: 38, borderRadius: 12, backgroundColor: colors.surfaceRaised, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
@@ -395,7 +399,7 @@ export default function HomeScreen() {
             onToggleSave={() => void onSave(post)}
             onComment={() => router.push({ pathname: '/(tabs)/comments/[postId]', params: { postId: post.id } })}
             onAuthor={post.author ? () => router.push({ pathname: '/(tabs)/user/[username]', params: { username: post.author!.username } }) : undefined}
-            onPlay={() => router.push({ pathname: '/(tabs)/reels', params: { id: post.id } })}
+            onPlay={() => router.push(reelyxHref(post.id))}
             onNotice={(text, tone = 'info') => setNotice({ text, tone })}
           />
         ))

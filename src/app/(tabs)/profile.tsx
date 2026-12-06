@@ -4,6 +4,7 @@ import { ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { SemanticHeading } from '../../components/SemanticHeading';
 import { ClayButton, ClayCard, EmptyState, ErrorState, LoadingState, PageHeader } from '../../components/ui';
+import { ROUTES } from '../../lib/routes';
 import { ProfileView } from '../../components/ProfileView';
 import { DEMO_POSTS, DEMO_PROFILE, isDemoMode } from '../../lib/demo-data';
 import { fetchFeed, fetchSavedPosts, type FeedPost } from '../../lib/posts';
@@ -116,7 +117,12 @@ export default function ProfileScreen() {
         eyebrow="Your space, your pace"
         title="Profile."
         subtitle="A little corner that is entirely yours."
-        actions={<ClayButton label="Settings" variant="ghost" size="sm" icon="settings" onPress={() => router.push('/(tabs)/settings')} />}
+        actions={
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            <ClayButton label="Follow requests" variant="secondary" size="sm" icon="user-check" onPress={() => router.push(ROUTES.followRequests)} />
+            <ClayButton label="Settings" variant="ghost" size="sm" icon="settings" onPress={() => router.push(ROUTES.settings)} />
+          </View>
+        }
       />
 
       {error ? (
@@ -131,15 +137,16 @@ export default function ProfileScreen() {
             bio: profile.bio,
             is_minor: profile.is_minor,
             account_status: profile.account_status,
+            profile_visibility: profile.profile_visibility,
           }}
           stats={stats}
           posts={posts}
           savedPosts={saved}
           isOwn
           loading={loading}
-          onEdit={() => router.push('/(tabs)/edit-profile')}
-          onSettings={() => router.push('/(tabs)/settings')}
-          onCreate={() => router.push('/(tabs)/create')}
+          onEdit={() => router.push(ROUTES.editProfile)}
+          onSettings={() => router.push(ROUTES.settings)}
+          onCreate={() => router.push(ROUTES.create)}
           onOpenPost={(post) => router.push({ pathname: '/(tabs)/post/[postId]', params: { postId: post.id } })}
           onShare={() => void shareLink({ url: profileLink(profile.username), message: 'Come find me on TachiReel' })}
         />

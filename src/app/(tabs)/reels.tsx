@@ -5,7 +5,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { SemanticHeading } from '../../components/SemanticHeading';
 import { useTheme } from '../../theme/theme';
 
-/** Legacy route: the section is now officially named Reelyx. */
+/** Legacy route redirecting to Reelyx. */
 export default function ReelsRedirect() {
   const { colors } = useTheme();
   const params = useLocalSearchParams<{ id?: string }>();
@@ -28,7 +28,7 @@ export function generateMetadata() {
   return privatePageMetadata({
     title: "Reelyx",
     description: "Redirecting to TachiReel Reelyx.",
-    path: "/reels",
+    path: "/reelyx",
   });
 }
 

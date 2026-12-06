@@ -10,6 +10,7 @@ import { DEMO_POSTS, isDemoMode } from '../../../lib/demo-data';
 import { attachMedia, fetchLikedIds, fetchSavedIds, toggleLike, toggleSaved, type FeedPost } from '../../../lib/posts';
 import { useSession } from '../../../lib/session';
 import { neon } from '../../../lib/neon';
+import { profileHref, reelyxHref } from '../../../lib/routes';
 import { useTheme } from '../../../theme/theme';
 
 type Row = {
@@ -184,8 +185,8 @@ export default function PostDetailScreen() {
           onToggleLike={() => void like()}
           onToggleSave={() => void save()}
           onComment={() => router.push({ pathname: '/(tabs)/comments/[postId]', params: { postId: post.id } })}
-          onAuthor={post.author ? () => router.push({ pathname: '/(tabs)/user/[username]', params: { username: post.author!.username } }) : undefined}
-          onPlay={() => router.push({ pathname: '/(tabs)/reels', params: { id: post.id } })}
+          onAuthor={post.author ? () => router.push(profileHref(post.author!.username)) : undefined}
+          onPlay={() => router.push(reelyxHref(post.id))}
           onNotice={(text, tone = 'info') => setNotice(tone === 'error' ? text : null)}
         />
       )}

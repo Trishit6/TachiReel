@@ -34,6 +34,7 @@ const SECTIONS: { title: string; items: AdminNavItem[] }[] = [
       { label: 'Reelyx Management', href: '/admin/reelyx', icon: 'video', permissions: ['reelyx.view'] },
       { label: 'Comments Management', href: '/admin/comments', icon: 'message-circle', permissions: ['comments.view'] },
       { label: 'Reports & Moderation', href: '/admin/reports', icon: 'flag', permissions: ['reports.view'] },
+      { label: 'Community Management', href: '/admin/community', icon: 'globe', permissions: ['users.view'] },
     ],
   },
   {
@@ -49,6 +50,7 @@ const SECTIONS: { title: string; items: AdminNavItem[] }[] = [
     items: [
       { label: 'Administrators', href: '/admin/administrators', icon: 'user-check', permissions: ['admins.view', 'admin.manage'] },
       { label: 'Roles & Permissions', href: '/admin/roles', icon: 'shield', permissions: ['roles.view', 'admin.manage'] },
+      { label: 'Security Center', href: '/admin/security', icon: 'lock', permissions: ['audit.view', 'audit_logs.view', 'admins.view'] },
       { label: 'Platform Settings', href: '/admin/settings', icon: 'settings', permissions: ['settings.view', 'help.manage'] },
       { label: 'Admin Profile', href: '/admin/profile', icon: 'user' },
     ],

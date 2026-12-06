@@ -7,7 +7,6 @@ import { TachiReelMark, TachiReelWordmark } from './Brand';
 import {
   Avatar,
   Badge,
-  Dropdown,
   FadeIn,
   IconButton,
   PressableScale,
@@ -16,6 +15,8 @@ import {
   useToast,
   type IconName,
 } from './ui';
+import { ProfileMenu } from './ProfileMenu';
+import { ROUTES } from '../lib/routes';
 import { getSearchSuggestions, type SearchSuggestion } from '../lib/search';
 import { readPreference, readPreferenceSync, writePreference } from '../lib/storage';
 import { useSession } from '../lib/session';
@@ -24,24 +25,25 @@ import { surfaceTransition, useTheme } from '../theme/theme';
 type NavItem = { label: string; icon: IconName; href: Href };
 
 const NAV: NavItem[] = [
-  { label: 'Home', icon: 'home', href: '/(tabs)/home' },
-  { label: 'Explore', icon: 'compass', href: '/(tabs)/discover' },
-  { label: 'Reelyx', icon: 'film', href: '/(tabs)/reelyx' },
-  { label: 'Create', icon: 'plus-circle', href: '/(tabs)/create' },
-  { label: 'Inbox', icon: 'message-circle', href: '/(tabs)/inbox' },
-  { label: 'Notifications', icon: 'bell', href: '/(tabs)/notifications' },
-  { label: 'Help & Support', icon: 'help-circle', href: '/(tabs)/support' },
-  { label: 'Profile', icon: 'user', href: '/(tabs)/profile' },
-  { label: 'Settings', icon: 'settings', href: '/(tabs)/settings' },
+  { label: 'Home', icon: 'home', href: ROUTES.home },
+  { label: 'Explore', icon: 'compass', href: ROUTES.discover },
+  { label: 'Reelyx', icon: 'film', href: ROUTES.reelyx },
+  { label: 'Create', icon: 'plus-circle', href: ROUTES.create },
+  { label: 'Inbox', icon: 'message-circle', href: ROUTES.inbox },
+  { label: 'Notifications', icon: 'bell', href: ROUTES.notifications },
+  { label: 'Help & Support', icon: 'help-circle', href: ROUTES.support },
+  { label: 'Creator Studio', icon: 'bar-chart-2', href: ROUTES.creatorStudio },
+  { label: 'Profile', icon: 'user', href: ROUTES.profile },
+  { label: 'Settings', icon: 'settings', href: ROUTES.settings },
 ];
 
 const MOBILE_NAV: NavItem[] = [
-  { label: 'Home', icon: 'home', href: '/(tabs)/home' },
-  { label: 'Explore', icon: 'compass', href: '/(tabs)/discover' },
-  { label: 'Create', icon: 'plus', href: '/(tabs)/create' },
-  { label: 'Reelyx', icon: 'film', href: '/(tabs)/reelyx' },
-  { label: 'Inbox', icon: 'message-circle', href: '/(tabs)/inbox' },
-  { label: 'Profile', icon: 'user', href: '/(tabs)/profile' },
+  { label: 'Home', icon: 'home', href: ROUTES.home },
+  { label: 'Explore', icon: 'compass', href: ROUTES.discover },
+  { label: 'Create', icon: 'plus', href: ROUTES.create },
+  { label: 'Reelyx', icon: 'film', href: ROUTES.reelyx },
+  { label: 'Inbox', icon: 'message-circle', href: ROUTES.inbox },
+  { label: 'Profile', icon: 'user', href: ROUTES.profile },
 ];
 
 const SIDEBAR_KEY = 'tachireel.sidebar.collapsed';
@@ -104,7 +106,7 @@ export function AppShell({ children }: PropsWithChildren) {
 
 function Sidebar({ collapsed, onToggleCollapse }: { collapsed: boolean; onToggleCollapse: () => void }) {
   const { colors, radii, type, reduceMotion } = useTheme();
-  const { profile, email, isDemo, signOut } = useSession();
+  const { profile, email, isDemo } = useSession();
   const isActive = useActiveRoute();
   const router = useRouter();
   const name = profile?.display_name ?? 'Your account';
@@ -243,10 +245,9 @@ function Sidebar({ collapsed, onToggleCollapse }: { collapsed: boolean; onToggle
       </View>
 
       <View style={{ gap: 10 }}>
-        <Dropdown
+        <ProfileMenu
           label="Account options"
           align="left"
-          width={collapsed ? 240 : 232}
           trigger={
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: collapsed ? 3 : 7, borderRadius: radii.input, backgroundColor: colors.backgroundAlt, borderWidth: 1, borderColor: colors.line }}>
               <Avatar uri={profile?.avatar_url} name={name} size={collapsed ? 34 : 36} />
@@ -259,41 +260,7 @@ function Sidebar({ collapsed, onToggleCollapse }: { collapsed: boolean; onToggle
               {!collapsed ? <Feather name="chevron-up" size={13} color={colors.muted} /> : null}
             </View>
           }
-          header={
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-              <Avatar uri={profile?.avatar_url} name={name} size={34} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={1} style={[type.smallMedium, { color: colors.ink }]}>{name}</Text>
-                <Text numberOfLines={1} style={[type.small, { color: colors.muted, fontSize: 10 }]}>{email ?? handle}</Text>
-              </View>
-            </View>
-          }
-          items={[
-            { key: 'profile', label: 'View profile', icon: 'user', onPress: () => router.push('/(tabs)/profile') },
-            { key: 'saved', label: 'Saved posts', icon: 'bookmark', onPress: () => router.push('/(tabs)/profile') },
-            { key: 'support', label: 'Help & Support', icon: 'help-circle', onPress: () => router.push('/(tabs)/support') },
-            { key: 'settings', label: 'Settings', icon: 'settings', onPress: () => router.push('/(tabs)/settings') },
-          ]}
         />
-        <Pressable
-          onPress={() => void signOut()}
-          accessibilityLabel="Log out"
-          accessibilityRole="button"
-          style={({ pressed }) => ({
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: collapsed ? 'center' : 'flex-start',
-            gap: 10,
-            paddingVertical: 9,
-            paddingHorizontal: collapsed ? 0 : 10,
-            borderRadius: radii.control,
-            backgroundColor: pressed ? colors.backgroundAlt : 'transparent',
-            opacity: pressed ? 0.85 : 1,
-          })}
-        >
-          <Feather name="log-out" size={16} color={colors.muted} />
-          {!collapsed ? <Text style={[type.smallMedium, { color: colors.muted }]}>Log out</Text> : null}
-        </Pressable>
         {!collapsed ? (
           <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, paddingHorizontal: 10 }]}>A softer corner of the internet.</Text>
         ) : null}
@@ -311,7 +278,7 @@ const SEARCH_ICONS: Record<SearchSuggestion['group'], IconName> = {
 
 function TopNav({ compact }: { compact: boolean }) {
   const { colors, radii, type, resolved, toggleTheme } = useTheme();
-  const { profile, email, signOut } = useSession();
+  const { profile } = useSession();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { show } = useToast();
@@ -369,7 +336,7 @@ function TopNav({ compact }: { compact: boolean }) {
     }
   };
 
-  const onSearchKeys = (event: any) => {
+  const onSearchKeys = (event: { nativeEvent?: { key?: string }; key?: string; preventDefault?: () => void }) => {
     if (event.nativeEvent?.key === 'Escape' || event.key === 'Escape') {
       setSuggestionsOpen(false);
       return;
@@ -515,34 +482,11 @@ function TopNav({ compact }: { compact: boolean }) {
             show(`${resolved === 'dark' ? 'Light' : 'Dark'} appearance`, 'info');
           }}
         />
-        <View>
-          <IconButton icon="bell" label="Notifications" variant="ghost" size={38} onPress={() => router.push('/(tabs)/notifications')} />
-          {profile?.account_status === 'active' ? (
-            <View style={{ position: 'absolute', top: 9, right: 10, width: 5, height: 5, borderRadius: 3, backgroundColor: colors.accent, borderWidth: 1, borderColor: colors.nav }} />
-          ) : null}
-        </View>
-        <Dropdown
+        <IconButton icon="bell" label="Notifications" variant="ghost" size={38} onPress={() => router.push(ROUTES.notifications)} />
+        <ProfileMenu
           label="Account menu"
           align="right"
-          width={236}
           trigger={<Avatar uri={profile?.avatar_url} name={name} size={36} />}
-          header={
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-              <Avatar uri={profile?.avatar_url} name={name} size={36} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={1} style={[type.smallMedium, { color: colors.ink }]}>{name}</Text>
-                <Text numberOfLines={1} style={[type.small, { color: colors.muted, fontSize: 10 }]}>{profile?.username ? `@${profile.username}` : email}</Text>
-              </View>
-            </View>
-          }
-          items={[
-            { key: 'profile', label: 'View profile', icon: 'user', onPress: () => router.push('/(tabs)/profile') },
-            { key: 'saved', label: 'Saved posts', icon: 'bookmark', onPress: () => router.push('/(tabs)/profile') },
-            { key: 'support', label: 'Help & Support', icon: 'help-circle', onPress: () => router.push('/(tabs)/support') },
-            { key: 'settings', label: 'Settings', icon: 'settings', onPress: () => router.push('/(tabs)/settings') },
-            { key: 'appearance', label: resolved === 'dark' ? 'Light appearance' : 'Dark appearance', icon: resolved === 'dark' ? 'sun' : 'moon', onPress: toggleTheme },
-            { key: 'logout', label: 'Log out', icon: 'log-out', tone: 'muted', onPress: () => void signOut() },
-          ]}
         />
       </View>
       {compact && mobileSearchOpen ? (

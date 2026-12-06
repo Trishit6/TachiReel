@@ -1,16 +1,26 @@
 import { privatePageMetadata } from '../../../lib/seo';
 import { useCallback, useEffect, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SemanticHeading } from '../../../components/SemanticHeading';
-import { ClayButton, ClayCard, ErrorState, LoadingState } from '../../../components/ui';
+import { ClayButton, ClayCard, ClayInput, Dialog, ErrorState, LoadingState } from '../../../components/ui';
 import { ProfileView, type ProfilePerson } from '../../../components/ProfileView';
 import { DEMO_CONVERSATIONS, DEMO_PEOPLE, DEMO_POSTS, DEMO_PROFILE, isDemoMode } from '../../../lib/demo-data';
-import { fetchFeed, fetchFollowingIds, followUser, unfollowUser, type FeedPost } from '../../../lib/posts';
+import { cancelFollowRequest, fetchFeed, fetchFollowState, followUser, unfollowUser, type FeedPost, type FollowState } from '../../../lib/posts';
 import { startConversation } from '../../../lib/messages';
+import {
+  blockUser,
+  fetchBlockState,
+  reportUser,
+  unblockUser,
+  REPORT_CATEGORIES,
+  type BlockState,
+  type ReportCategory,
+} from '../../../lib/moderation';
 import { profileLink, shareLink } from '../../../lib/share';
 import { useSession } from '../../../lib/session';
 import { neon } from '../../../lib/neon';
+import { postHref, ROUTES } from '../../../lib/routes';
 import { useTheme } from '../../../theme/theme';
 
 export default function UserProfileScreen() {
@@ -20,17 +30,25 @@ export default function UserProfileScreen() {
   const [profile, setProfile] = useState<ProfilePerson | null>(null);
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [stats, setStats] = useState({ posts: 0, followers: 0, following: 0 });
-  const [following, setFollowing] = useState(false);
+  const [followState, setFollowState] = useState<FollowState>('none');
+  const [blockState, setBlockState] = useState<BlockState>('none');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [blockOpen, setBlockOpen] = useState(false);
+  const [blocking, setBlocking] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState('');
+  const [reportCategory, setReportCategory] = useState<ReportCategory>('harassment');
+  const [reporting, setReporting] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
 
   const handle = username ?? '';
 
   const load = useCallback(async () => {
     if (isDemoMode) {
       if (handle === DEMO_PROFILE.username) {
-        router.replace('/(tabs)/profile');
+        router.replace(ROUTES.profile);
         return;
       }
       const person = DEMO_PEOPLE.find((item) => item.username === handle);
@@ -42,6 +60,7 @@ export default function UserProfileScreen() {
         avatar_url: person.avatar_url,
         bio: person.bio ?? '',
         is_minor: false,
+        profile_visibility: 'public',
       });
       setPosts(DEMO_POSTS.filter((post) => post.author.id === person.id).map((post) => ({
         id: post.id,
@@ -58,6 +77,7 @@ export default function UserProfileScreen() {
         poster_url: post.poster_url,
       })));
       setStats({ posts: 24, followers: 1240 + person.display_name.length * 37, following: 186 });
+      setBlockState('none');
       setError(null);
       return;
     }
@@ -68,7 +88,7 @@ export default function UserProfileScreen() {
 
     const { data: row, error: profileError } = await client
       .from('profiles')
-      .select('id, username, display_name, avatar_url, bio, is_minor, account_status')
+      .select('id, username, display_name, avatar_url, bio, is_minor, account_status, profile_visibility')
       .eq('username', handle)
       .maybeSingle();
     if (profileError) throw profileError;
@@ -80,16 +100,18 @@ export default function UserProfileScreen() {
       return;
     }
 
-    const [feed, followerCount, followingCount, myFollowing] = await Promise.all([
+    const [feed, followerCount, followingCount, state, blocked] = await Promise.all([
       fetchFeed(client, { userId, mode: 'For you', authorId: person.id, limit: 60 }),
       client.from('follows').select('follower_id', { count: 'exact', head: true }).eq('followed_id', person.id).eq('status', 'accepted'),
       client.from('follows').select('followed_id', { count: 'exact', head: true }).eq('follower_id', person.id).eq('status', 'accepted'),
-      fetchFollowingIds(client, userId),
+      fetchFollowState(client, person.id),
+      fetchBlockState(client, person.id),
     ]);
     setProfile(person);
-    setPosts(feed);
+    setPosts(blocked === 'none' ? feed : []);
     setStats({ posts: feed.length, followers: followerCount.count ?? 0, following: followingCount.count ?? 0 });
-    setFollowing(myFollowing.includes(person.id));
+    setFollowState(state);
+    setBlockState(blocked);
     setError(null);
   }, [handle, userId]);
 
@@ -111,22 +133,101 @@ export default function UserProfileScreen() {
 
   const toggleFollow = async () => {
     if (!profile) return;
-    const next = !following;
-    setFollowing(next);
-    if (isDemoMode) return;
+    if (isDemoMode) {
+      setFollowState((current) => (current === 'following' ? 'none' : 'following'));
+      return;
+    }
     if (!neon || !userId) return;
     try {
-      if (next) await followUser(neon, userId, profile.id);
-      else await unfollowUser(neon, userId, profile.id);
-      setStats((current) => ({ ...current, followers: Math.max(0, current.followers + (next ? 1 : -1)) }));
+      if (followState === 'following') {
+        await unfollowUser(neon, profile.id);
+        setFollowState('none');
+        setStats((current) => ({ ...current, followers: Math.max(0, current.followers - 1) }));
+        setNotice(null);
+        return;
+      }
+      if (followState === 'requested') {
+        await cancelFollowRequest(neon, profile.id);
+        setFollowState('none');
+        setNotice('Follow request cancelled.');
+        return;
+      }
+      const result = await followUser(neon, profile.id);
+      setFollowState(result === 'following' ? 'following' : 'requested');
+      if (result === 'following') {
+        setStats((current) => ({ ...current, followers: current.followers + 1 }));
+        setNotice(null);
+      } else {
+        setNotice('Follow request sent. You will see their posts once they accept.');
+      }
     } catch (followError) {
-      setFollowing(!next);
       setNotice(followError instanceof Error ? followError.message : 'Could not update that follow.');
     }
   };
 
-  const message = async () => {
+  const changeBlock = async () => {
     if (!profile) return;
+    if (isDemoMode) {
+      setBlockOpen(false);
+      setNotice('Preview mode: blocking needs a connected Neon project.');
+      return;
+    }
+    if (!neon) return;
+    setBlocking(true);
+    try {
+      if (blockState === 'blocked') {
+        await unblockUser(neon, profile.id);
+        setBlockState('none');
+        setNotice(`You unblocked @${profile.username}.`);
+        setBlockOpen(false);
+        setLoading(true);
+        setError(null);
+        await load();
+      } else {
+        await blockUser(neon, profile.id);
+        setBlockState('blocked');
+        setPosts([]);
+        setFollowState('none');
+        setBlockOpen(false);
+        setNotice(`You blocked @${profile.username}. They cannot find your profile or message you.`);
+      }
+    } catch (blockError) {
+      setNotice(blockError instanceof Error ? blockError.message : 'Could not update this block.');
+      setBlockOpen(false);
+    } finally {
+      setBlocking(false);
+      setLoading(false);
+    }
+  };
+
+  const submitReport = async () => {
+    if (!profile) return;
+    if (isDemoMode) {
+      setReportOpen(false);
+      setNotice('Preview mode: reports need a connected Neon project.');
+      return;
+    }
+    if (!neon) return;
+    if (reportReason.trim().length < 3) {
+      setReportError('Tell us briefly what happened.');
+      return;
+    }
+    setReporting(true);
+    setReportError(null);
+    try {
+      await reportUser(neon, profile.id, reportCategory, reportReason.trim());
+      setReportOpen(false);
+      setReportReason('');
+      setNotice('Report sent. Our moderation team will review it.');
+    } catch (reportFailure) {
+      setReportError(reportFailure instanceof Error ? reportFailure.message : 'Could not send this report.');
+    } finally {
+      setReporting(false);
+    }
+  };
+
+  const message = async () => {
+    if (!profile || blockState !== 'none') return;
     if (isDemoMode) {
       const existing = DEMO_CONVERSATIONS.find((conversation) => conversation.peer.id === profile.id);
       router.push(
@@ -161,7 +262,7 @@ export default function UserProfileScreen() {
         <ClayCard style={{ width: '100%', maxWidth: 520, padding: 10 }}>
           <ErrorState message={error ?? 'This profile is unavailable.'} onRetry={() => { setLoading(true); setError(null); void load().finally(() => setLoading(false)); }} />
           <View style={{ alignItems: 'center', paddingBottom: 12 }}>
-            <ClayButton label="Back to Explore" variant="secondary" size="sm" onPress={() => router.push('/(tabs)/discover')} />
+            <ClayButton label="Back to Explore" variant="secondary" size="sm" onPress={() => router.push(ROUTES.discover)} />
           </View>
         </ClayCard>
       </View>
@@ -175,24 +276,114 @@ export default function UserProfileScreen() {
       showsVerticalScrollIndicator={false}
     >
       <SemanticHeading visuallyHidden>{profile.display_name}</SemanticHeading>
-      <View style={{ width: '100%' }}>
-        <ProfileView
-          profile={profile}
-          stats={stats}
-          posts={posts}
-          isOwn={false}
-          isFollowing={following}
-          onFollow={() => void toggleFollow()}
-          onMessage={() => void message()}
-          onShare={() => void shareLink({ url: profileLink(profile.username), message: `Come find @${profile.username} on TachiReel` })}
-          onOpenPost={(post) => router.push({ pathname: '/(tabs)/post/[postId]', params: { postId: post.id } })}
-        />
-        {notice ? (
-          <View style={{ marginTop: 14 }}>
-            <ClayButton label={notice} variant="danger" size="sm" onPress={() => setNotice(null)} />
+      {blockState === 'blocked' ? (
+        <View style={{ width: '100%', maxWidth: 620, alignSelf: 'center' }}>
+          <ClayCard style={{ padding: 24, gap: 10, alignItems: 'center' }}>
+            <Text style={{ color: colors.ink, fontSize: 18, fontWeight: '700' }}>You blocked @{profile.username}</Text>
+            <Text style={{ color: colors.muted, textAlign: 'center' }}>
+              Their profile, posts, Reelyx videos and messages are hidden while the block is in place.
+            </Text>
+            <ClayButton label="Unblock account" size="sm" variant="secondary" loading={blocking} onPress={() => setBlockOpen(true)} />
+          </ClayCard>
+        </View>
+      ) : blockState === 'blocked_by' ? (
+        <View style={{ width: '100%', maxWidth: 620, alignSelf: 'center' }}>
+          <ClayCard style={{ padding: 24, gap: 8, alignItems: 'center' }}>
+            <Text style={{ color: colors.ink, fontSize: 18, fontWeight: '700' }}>This profile is unavailable</Text>
+            <Text style={{ color: colors.muted, textAlign: 'center' }}>You cannot view this account or interact with it.</Text>
+            <ClayButton label="Back to Explore" size="sm" variant="secondary" onPress={() => router.push(ROUTES.discover)} />
+          </ClayCard>
+        </View>
+      ) : (
+        <View style={{ width: '100%' }}>
+          <ProfileView
+            profile={profile}
+            stats={stats}
+            posts={posts}
+            isOwn={false}
+            followState={followState}
+            onFollow={() => void toggleFollow()}
+            onCancelFollowRequest={() => void toggleFollow()}
+            onMessage={() => void message()}
+            onShare={() => void shareLink({ url: profileLink(profile.username), message: `Come find @${profile.username} on TachiReel` })}
+            onOpenPost={(post) => router.push(postHref(post.id))}
+          />
+          <ClayCard style={{ marginTop: 14, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <Text style={{ flex: 1, minWidth: 180, color: colors.muted, fontSize: 12 }}>
+              Safety controls for @{profile.username}
+            </Text>
+            <ClayButton label="Block" size="sm" variant="secondary" icon="slash" onPress={() => setBlockOpen(true)} />
+            <ClayButton label="Report" size="sm" variant="ghost" icon="flag" onPress={() => setReportOpen(true)} />
+          </ClayCard>
+          {notice ? (
+            <View style={{ marginTop: 14 }}>
+              <ClayButton label={notice} variant="danger" size="sm" onPress={() => setNotice(null)} />
+            </View>
+          ) : null}
+        </View>
+      )}
+
+      <Dialog
+        visible={blockOpen}
+        title={blockState === 'blocked' ? `Unblock @${profile.username}?` : `Block @${profile.username}?`}
+        message={
+          blockState === 'blocked'
+            ? 'They will be able to find your profile and follow you again, according to your privacy setting.'
+            : 'This removes any follow between you and stops new messages. Their content is hidden from your feeds and search.'
+        }
+        confirmLabel={blockState === 'blocked' ? 'Unblock' : 'Block'}
+        cancelLabel="Cancel"
+        destructive={blockState !== 'blocked'}
+        loading={blocking}
+        onConfirm={() => void changeBlock()}
+        onCancel={() => setBlockOpen(false)}
+      />
+
+      <Dialog
+        visible={reportOpen}
+        title={`Report @${profile.username}`}
+        message="Reports are private. Our moderation team reviews them in the admin workspace."
+        confirmLabel="Send report"
+        cancelLabel="Cancel"
+        loading={reporting}
+        onConfirm={() => void submitReport()}
+        onCancel={() => { setReportOpen(false); setReportError(null); }}
+      >
+        <View style={{ gap: 8 }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {REPORT_CATEGORIES.map((category) => {
+              const active = reportCategory === category.value;
+              return (
+                <Pressable
+                  key={category.value}
+                  onPress={() => setReportCategory(category.value)}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: active }}
+                  style={{
+                    paddingHorizontal: 10,
+                    paddingVertical: 7,
+                    borderRadius: 999,
+                    borderWidth: 1,
+                    borderColor: active ? colors.accent : colors.line,
+                    backgroundColor: active ? colors.accentSoft : colors.surface,
+                  }}
+                >
+                  <Text style={{ color: active ? colors.accent : colors.inkSoft, fontSize: 11 }}>{category.label}</Text>
+                </Pressable>
+              );
+            })}
           </View>
-        ) : null}
-      </View>
+          <ClayInput
+            label="What happened?"
+            value={reportReason}
+            onChangeText={setReportReason}
+            placeholder="Add a short description for the moderators"
+            multiline
+            maxLength={1000}
+            error={reportError}
+          />
+        </View>
+      </Dialog>
     </ScrollView>
   );
 }

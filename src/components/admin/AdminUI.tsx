@@ -1,5 +1,5 @@
 import { type ReactNode } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View, type ViewStyle } from 'react-native';
 import Svg, { Line as SvgLine, Path, Text as SvgText } from 'react-native-svg';
 import Feather from '@expo/vector-icons/Feather';
 import { Badge, ClayButton, ClayCard, ClayInput, Dialog, EmptyState, LoadingState, Notice, PageHeader, ScreenScroll, type IconName } from '../ui';
@@ -28,9 +28,10 @@ export function AdminPage({
   );
 }
 
-export function AdminCard({ children, style }: { children: ReactNode; style?: any }) {
+export function AdminCard({ children, style }: { children: ReactNode; style?: ViewStyle | ViewStyle[] }) {
+  const extra = style ? (Array.isArray(style) ? style : [style]) : [];
   return (
-    <ClayCard style={[{ padding: 18, gap: 14 }, style]} elevated="soft">
+    <ClayCard style={[{ padding: 18, gap: 14 }, ...extra]} elevated="soft">
       {children}
     </ClayCard>
   );

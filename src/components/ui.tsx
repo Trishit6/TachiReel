@@ -12,6 +12,7 @@ import {
   View,
   useWindowDimensions,
   type AccessibilityState,
+  type PressableStateCallbackType,
   type StyleProp,
   type TextInputProps,
   type TextStyle,
@@ -162,8 +163,8 @@ export function PressableScale({
   hitSlop?: number;
   onHoverIn?: () => void;
   onHoverOut?: () => void;
-  onFocus?: (event?: any) => void;
-  onBlur?: (event?: any) => void;
+  onFocus?: (event?: { currentTarget?: unknown; target?: unknown } | null) => void;
+  onBlur?: (event?: { currentTarget?: unknown; target?: unknown } | null) => void;
   focusRingMode?: 'default' | 'keyboard';
 }) {
   const { colors, radii, reduceMotion, motion } = useTheme();
@@ -185,17 +186,17 @@ export function PressableScale({
 
   useEffect(() => () => scale.stopAnimation(), [scale]);
 
-  const syncKeyboardFocus = (event?: any) => {
+  const syncKeyboardFocus = (event?: { currentTarget?: unknown; target?: unknown } | null) => {
     if (focusRingMode !== 'keyboard' || Platform.OS !== 'web') return;
     setKeyboardFocus(isKeyboardFocus(event));
   };
 
-  const handleFocus = (event: any) => {
+  const handleFocus = (event: { currentTarget?: unknown; target?: unknown }) => {
     syncKeyboardFocus(event);
     onFocus?.(event);
   };
 
-  const handleBlur = (event: any) => {
+  const handleBlur = (event: { currentTarget?: unknown; target?: unknown }) => {
     setKeyboardFocus(false);
     onBlur?.(event);
   };
@@ -208,7 +209,7 @@ export function PressableScale({
       disabled={disabled}
       onPress={onPress}
       onLongPress={onLongPress}
-      onPressIn={(event: any) => {
+      onPressIn={(event) => {
         syncKeyboardFocus(event);
         animate(0.97);
       }}
@@ -218,7 +219,7 @@ export function PressableScale({
       onHoverIn={() => onHoverIn?.()}
       onHoverOut={() => onHoverOut?.()}
       hitSlop={hitSlop}
-      style={(state: any) => [
+      style={(state: PressableStateCallbackType & { hovered?: boolean; focused?: boolean }) => [
         style,
         Platform.OS === 'web' && !disabled ? { cursor: 'pointer' as const } : undefined,
         Platform.OS === 'web' && !disabled && focusRingMode === 'keyboard' && keyboardFocus
@@ -311,7 +312,7 @@ export function ClayButton({
             alignItems: 'center',
             justifyContent: 'center',
             gap: 8,
-          },
+          } as ViewStyle,
           (variant === 'primary' || variant === 'destructive') && !inactive ? shadows.soft : undefined,
           surfaceTransition(),
         ].filter(Boolean)}
@@ -522,7 +523,7 @@ export function SearchField({
   onSubmit?: () => void;
   onFocus?: () => void;
   onBlur?: () => void;
-  onKeyDown?: (event: any) => void;
+  onKeyDown?: (event: { nativeEvent?: { key?: string }; key?: string; preventDefault?: () => void }) => void;
   style?: StyleProp<ViewStyle>;
   compact?: boolean;
 }) {
@@ -1519,23 +1520,31 @@ export function Tooltip({
   const { colors, radii, type, shadows } = useTheme();
   const [shown, setShown] = useState(false);
   const offset = side === 'right' ? { left: '100%' as const, marginLeft: 8, top: '50%' as const, marginTop: -13 } : side === 'bottom' ? { top: '100%' as const, marginTop: 8, left: '50%' as const } : { bottom: '100%' as const, marginBottom: 8, left: '50%' as const };
+  type TooltipChildProps = {
+    onHoverIn?: () => void;
+    onHoverOut?: () => void;
+    onFocus?: () => void;
+    onBlur?: () => void;
+  };
+  const childElement = children as ReactElement<TooltipChildProps>;
+  const childProps = childElement.props;
   const child = isValidElement(children)
-    ? cloneElement(children as ReactElement<any>, {
+    ? cloneElement(childElement, {
         onHoverIn: () => {
           setShown(true);
-          (children.props as any).onHoverIn?.();
+          childProps.onHoverIn?.();
         },
         onHoverOut: () => {
           setShown(false);
-          (children.props as any).onHoverOut?.();
+          childProps.onHoverOut?.();
         },
         onFocus: () => {
           setShown(true);
-          (children.props as any).onFocus?.();
+          childProps.onFocus?.();
         },
         onBlur: () => {
           setShown(false);
-          (children.props as any).onBlur?.();
+          childProps.onBlur?.();
         },
       })
     : children;

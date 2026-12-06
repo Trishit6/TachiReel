@@ -49,8 +49,16 @@ Without Neon, TachiReel runs in Preview mode. Demo login is
 1. Enable the **Data API** for the branch and turn on **Neon Auth** (Managed
    Better Auth).
 2. Apply the migrations in order: `neon/schema.sql` → `neon/admin_schema.sql` →
-   `neon/admin_rbac_v2.sql`. Only the "Redesign additions" appendix in
-   `schema.sql` is safe to re-apply; the rest is fresh-setup only.
+   `neon/admin_rbac_v2.sql` → `neon/features_v3.sql` → `neon/privacy_v4.sql` →
+   `neon/privacy_v5.sql` →
+   `neon/perf_v6.sql`.
+   Only the "Redesign additions" appendix in `schema.sql` is safe to re-apply;
+   the rest is fresh-setup only. `features_v3.sql` adds comment replies, hashtag
+   search, Reelyx view/share counters, notification read receipts and the
+   community overview. `privacy_v4.sql` adds secure public/private follows,
+   follow requests, follower removal, private-post RLS protection, and follow
+   notifications. `privacy_v5.sql` adds server-enforced blocking, user reports,
+   and self-service account deletion with bootstrap/last-Super-Admin guards.
 3. Sign up the official `admin@admin.com` account, then run
    `npm run seed:super-admin` with a server-only `DATABASE_URL` to grant its
    Super Admin role. There is no client-side "make admin" path.

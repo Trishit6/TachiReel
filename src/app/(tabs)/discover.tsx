@@ -255,28 +255,36 @@ export default function DiscoverScreen() {
 
   const onFollow = async (person: Person) => {
     const wasFollowing = following.has(person.id);
-    setFollowing((current) => {
-      const next = new Set(current);
-      if (wasFollowing) next.delete(person.id);
-      else next.add(person.id);
-      return next;
-    });
     if (isDemoMode) {
+      setFollowing((current) => {
+        const next = new Set(current);
+        if (wasFollowing) next.delete(person.id);
+        else next.add(person.id);
+        return next;
+      });
       setNotice(wasFollowing ? `Unfollowed ${person.display_name}.` : `Following ${person.display_name}.`);
       return;
     }
     if (!neon || !userId) return;
     try {
-      if (wasFollowing) await unfollowUser(neon, userId, person.id);
-      else await followUser(neon, userId, person.id);
-      setNotice(wasFollowing ? `Unfollowed ${person.display_name}.` : `Following ${person.display_name}.`);
+      if (wasFollowing) {
+        await unfollowUser(neon, person.id);
+        setFollowing((current) => {
+          const next = new Set(current);
+          next.delete(person.id);
+          return next;
+        });
+        setNotice(`Unfollowed ${person.display_name}.`);
+      } else {
+        const state = await followUser(neon, person.id);
+        if (state === 'following') {
+          setFollowing((current) => new Set(current).add(person.id));
+          setNotice(`Following ${person.display_name}.`);
+        } else {
+          setNotice(`Follow request sent to ${person.display_name}.`);
+        }
+      }
     } catch (followError) {
-      setFollowing((current) => {
-        const next = new Set(current);
-        if (wasFollowing) next.add(person.id);
-        else next.delete(person.id);
-        return next;
-      });
       setNotice(followError instanceof Error ? followError.message : 'Could not update that follow.');
     }
   };

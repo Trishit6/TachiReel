@@ -21,7 +21,7 @@ const BREADCRUMB_LABELS: Record<string, string> = {
 };
 
 const NO_STRUCTURED_DATA_PREFIXES = ['/admin', '/auth', '/guardian', '/reset-password', '/chat', '/inbox'];
-const NOT_FOUND_PATHS = ['/404', '/+not-found'];
+const NOT_FOUND_PATHS = ['/404', '/not-found'];
 
 const WEB_FONTS = [
   { family: 'PlusJakartaSans_400Regular', file: 'PlusJakartaSans-400Regular.woff2' },

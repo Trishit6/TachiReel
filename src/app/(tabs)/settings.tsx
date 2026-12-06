@@ -8,7 +8,10 @@ import { isDemoMode } from '../../lib/demo-data';
 import { useSession } from '../../lib/session';
 import { readPreference, writePreference } from '../../lib/storage';
 import { changePassword, revokeAllSessions } from '../../lib/auth';
+import { deleteMyAccount, fetchBlockedUsers, unblockUser, type BlockedUser } from '../../lib/moderation';
 import { neon } from '../../lib/neon';
+import { ROUTES } from '../../lib/routes';
+import { loadPlaybackPrefs, savePlaybackPrefs, DEFAULT_PLAYBACK_PREFS, type PlaybackPrefs } from '../../lib/playback';
 import { useTheme, type ThemeMode } from '../../theme/theme';
 
 type Visibility = 'public' | 'followers' | 'private';
@@ -41,6 +44,14 @@ export default function SettingsScreen() {
   const [notice, setNotice] = useState<{ tone: 'success' | 'error' | 'info'; text: string } | null>(null);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [globalOpen, setGlobalOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState('');
+  const [blockedUsers, setBlockedUsers] = useState<BlockedUser[]>([]);
+  const [blockedLoading, setBlockedLoading] = useState(true);
+  const [unblockingId, setUnblockingId] = useState<string | null>(null);
+
+  const [playback, setPlayback] = useState<PlaybackPrefs>(DEFAULT_PLAYBACK_PREFS);
+  const [playbackLoading, setPlaybackLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
@@ -58,7 +69,33 @@ export default function SettingsScreen() {
     };
   }, []);
 
-  const savePrivacy = async (key: string, patch: { profile_visibility?: Visibility; sensitive_content_opt_in?: boolean }) => {
+  useEffect(() => {
+    if (!neon || !userId || isDemoMode) return;
+    let active = true;
+    void fetchBlockedUsers(neon)
+      .then((users) => {
+        if (active) setBlockedUsers(users);
+      })
+      .catch(() => {
+        if (active) setBlockedUsers([]);
+      })
+      .finally(() => {
+        if (active) setBlockedLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [userId]);
+
+  useEffect(() => {
+    let active = true;
+    void loadPlaybackPrefs(isDemoMode ? null : neon, isDemoMode ? null : userId)
+      .then((prefs) => { if (active) setPlayback(prefs); })
+      .finally(() => { if (active) setPlaybackLoading(false); });
+    return () => { active = false; };
+  }, [userId]);
+
+  const savePrivacy = async (key: string, patch: { sensitive_content_opt_in?: boolean }) => {
     setSaving(key);
     setNotice(null);
     if (isDemoMode) {
@@ -83,13 +120,35 @@ export default function SettingsScreen() {
     }
   };
 
-  const changeVisibility = (value: Visibility) => {
-    if (profile?.is_minor && value === 'public') {
-      setNotice({ tone: 'error', text: 'Teen accounts cannot be public. Choose followers or private.' });
+  const changeVisibility = async (isPrivate: boolean) => {
+    if (profile?.is_minor && !isPrivate) {
+      setNotice({ tone: 'error', text: 'Teen accounts cannot be public. Private account stays on.' });
       return;
     }
-    setVisibility(value);
-    void savePrivacy('visibility', { profile_visibility: value });
+    setSaving('visibility');
+    setNotice(null);
+    if (isDemoMode) {
+      setVisibility(isPrivate ? 'private' : 'public');
+      setNotice({ tone: 'info', text: 'Preview mode: privacy changes are validated but need a connected Neon project to save.' });
+      setSaving(null);
+      return;
+    }
+    if (!neon || !userId) {
+      setNotice({ tone: 'error', text: 'Log in to change privacy settings.' });
+      setSaving(null);
+      return;
+    }
+    try {
+      const { error } = await neon.rpc('set_my_privacy', { p_private: isPrivate });
+      if (error) throw error;
+      setVisibility(isPrivate ? 'private' : 'public');
+      await refresh();
+      setNotice({ tone: 'success', text: isPrivate ? 'Your account is now private. New followers need your approval.' : 'Your account is now public. People can follow you immediately.' });
+    } catch (privacyError) {
+      setNotice({ tone: 'error', text: privacyError instanceof Error ? privacyError.message : 'Could not update privacy settings.' });
+    } finally {
+      setSaving(null);
+    }
   };
 
   const toggleSensitive = () => {
@@ -146,6 +205,45 @@ export default function SettingsScreen() {
     await signOut();
   };
 
+  const removeBlock = async (user: BlockedUser) => {
+    if (!neon) return;
+    setUnblockingId(user.id);
+    setNotice(null);
+    try {
+      await unblockUser(neon, user.id);
+      setBlockedUsers((current) => current.filter((item) => item.id !== user.id));
+      setNotice({ tone: 'success', text: `@${user.username} is unblocked.` });
+    } catch (error) {
+      setNotice({ tone: 'error', text: error instanceof Error ? error.message : 'Could not unblock that account.' });
+    } finally {
+      setUnblockingId(null);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (deleteConfirm.trim().toUpperCase() !== 'DELETE') {
+      setNotice({ tone: 'error', text: 'Type DELETE to confirm account deletion.' });
+      return;
+    }
+    if (isDemoMode) {
+      setDeleteOpen(false);
+      setNotice({ tone: 'info', text: 'Preview mode: account deletion needs a connected Neon project.' });
+      return;
+    }
+    if (!neon) return;
+    setSaving('delete');
+    try {
+      await deleteMyAccount(neon);
+      setDeleteOpen(false);
+      await signOut();
+    } catch (error) {
+      setNotice({ tone: 'error', text: error instanceof Error ? error.message : 'Could not delete your account.' });
+      setDeleteOpen(false);
+    } finally {
+      setSaving(null);
+    }
+  };
+
   const modeOptions: { value: ThemeMode; label: string; icon: keyof typeof Feather.glyphMap }[] = [
     { value: 'light', label: 'Light', icon: 'sun' },
     { value: 'dark', label: 'Dark', icon: 'moon' },
@@ -189,19 +287,18 @@ export default function SettingsScreen() {
           </SettingsCard>
 
           <SettingsCard icon="shield" title="Privacy" subtitle="Who sees your moments, and what you see.">
-            <Text style={[type.tiny, { color: colors.muted, marginBottom: 8 }]}>Profile visibility</Text>
+            <Text style={[type.tiny, { color: colors.muted, marginBottom: 8 }]}>Account privacy</Text>
             <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
               {([
-                { value: 'public', label: 'Everyone', icon: 'globe' as const },
-                { value: 'followers', label: 'Followers', icon: 'users' as const },
-                { value: 'private', label: 'Only me', icon: 'lock' as const },
-              ] as const).map((option) => {
-                const active = visibility === option.value;
+                { value: 'public' as const, label: 'Public account', icon: 'globe' as const },
+                { value: 'private' as const, label: 'Private account', icon: 'lock' as const },
+              ]).map((option) => {
+                const active = option.value === 'public' ? visibility === 'public' : visibility !== 'public';
                 const disabled = Boolean(profile?.is_minor && option.value === 'public');
                 return (
                   <Pressable
                     key={option.value}
-                    onPress={() => changeVisibility(option.value)}
+                    onPress={() => void changeVisibility(option.value === 'private')}
                     disabled={disabled || saving === 'visibility'}
                     accessibilityRole="radio"
                     accessibilityState={{ checked: active, disabled }}
@@ -225,8 +322,15 @@ export default function SettingsScreen() {
               })}
             </View>
             <Text style={[type.small, { color: colors.muted, fontSize: 10, marginTop: 8 }]}>
-              {visibility === 'public' ? 'Anyone on TachiReel can find your profile and public posts.' : visibility === 'followers' ? 'Only people who follow you can see your moments.' : 'Your profile and posts are visible only to you.'}
+              {visibility === 'public'
+                ? 'Anyone can follow you immediately and see your public posts and Reelyx videos.'
+                : visibility === 'followers'
+                  ? 'Your account currently uses followers-only visibility. Choosing Private account keeps the same protection, with follow requests for new followers.'
+                  : 'New followers must send a request that you approve. Until then, your posts, Reelyx videos and media stay locked.'}
             </Text>
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+              <ClayButton label="Review follow requests" size="sm" variant="secondary" icon="user-check" onPress={() => router.push(ROUTES.followRequests)} />
+            </View>
             <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 14 }} />
             <ToggleRow
               icon="eye"
@@ -236,6 +340,33 @@ export default function SettingsScreen() {
               onToggle={toggleSensitive}
               disabled={Boolean(profile?.is_minor) || saving === 'sensitive'}
             />
+            <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 14 }} />
+            <Text style={[type.tiny, { color: colors.muted, marginBottom: 8 }]}>Blocked accounts</Text>
+            {isDemoMode ? (
+              <Text style={[type.small, { color: colors.muted, fontSize: 10 }]}>Preview mode: blocked accounts need a connected Neon project.</Text>
+            ) : blockedLoading ? (
+              <Text style={[type.small, { color: colors.muted, fontSize: 10 }]}>Loading blocked accounts…</Text>
+            ) : blockedUsers.length === 0 ? (
+              <Text style={[type.small, { color: colors.muted, fontSize: 10 }]}>You have not blocked anyone.</Text>
+            ) : (
+              <View style={{ gap: 6 }}>
+                {blockedUsers.map((blocked) => (
+                  <View key={blocked.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text numberOfLines={1} style={[type.smallMedium, { color: colors.ink }]}>{blocked.display_name}</Text>
+                      <Text numberOfLines={1} style={[type.small, { color: colors.muted, fontSize: 10 }]}>@{blocked.username}</Text>
+                    </View>
+                    <ClayButton
+                      label="Unblock"
+                      size="sm"
+                      variant="secondary"
+                      loading={unblockingId === blocked.id}
+                      onPress={() => void removeBlock(blocked)}
+                    />
+                  </View>
+                ))}
+              </View>
+            )}
           </SettingsCard>
 
           <SettingsCard icon="lock" title="Security" subtitle="Passwords and active sessions.">
@@ -314,6 +445,70 @@ export default function SettingsScreen() {
             </Text>
           </SettingsCard>
 
+          <SettingsCard icon="volume-2" title="Sound & Playback" subtitle="Control how Reelyx videos play for you.">
+            <ToggleRow
+              icon="volume-x"
+              title="Start muted"
+              description="New videos begin muted. You can unmute any time."
+              value={playback.muted}
+              disabled={playbackLoading}
+              onToggle={() => {
+                const next = { ...playback, muted: !playback.muted };
+                setPlayback(next);
+                void savePlaybackPrefs(isDemoMode ? null : neon, isDemoMode ? null : userId, next).catch(() => undefined);
+              }}
+            />
+            <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 14 }} />
+            <ToggleRow
+              icon="play-circle"
+              title="Autoplay videos"
+              description="Automatically play the active Reelyx video."
+              value={playback.autoplay}
+              disabled={playbackLoading}
+              onToggle={() => {
+                const next = { ...playback, autoplay: !playback.autoplay };
+                setPlayback(next);
+                void savePlaybackPrefs(isDemoMode ? null : neon, isDemoMode ? null : userId, next).catch(() => undefined);
+              }}
+            />
+            <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 14 }} />
+            <ToggleRow
+              icon="wifi"
+              title="Data saver"
+              description="Use posters and load video more conservatively on slower connections."
+              value={playback.dataSaver}
+              disabled={playbackLoading}
+              onToggle={() => {
+                const next = { ...playback, dataSaver: !playback.dataSaver };
+                setPlayback(next);
+                void savePlaybackPrefs(isDemoMode ? null : neon, isDemoMode ? null : userId, next).catch(() => undefined);
+              }}
+            />
+            <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 14 }} />
+            <Text style={[type.tiny, { color: colors.muted, marginBottom: 8 }]}>Default volume</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <Pressable onPress={() => { const next = { ...playback, muted: !playback.muted }; setPlayback(next); void savePlaybackPrefs(isDemoMode ? null : neon, isDemoMode ? null : userId, next).catch(() => undefined); }} accessibilityRole="button" accessibilityLabel={playback.muted ? 'Unmute' : 'Mute'}>
+                <Feather name={playback.muted ? 'volume-x' : playback.volume < 0.5 ? 'volume-1' : 'volume-2'} size={16} color={colors.inkSoft} />
+              </Pressable>
+              <View style={{ flex: 1, height: 6, borderRadius: 6, backgroundColor: colors.line, overflow: 'hidden' }}>
+                <View style={{ width: `${Math.round(playback.volume * 100)}%`, height: '100%', backgroundColor: colors.accent }} />
+              </View>
+              <Text style={[type.smallMedium, { color: colors.ink, minWidth: 42, textAlign: 'right' }]}>{Math.round(playback.volume * 100)}%</Text>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+              {[0, 0.25, 0.5, 0.75, 1].map((v) => (
+                <PressableScale key={v} onPress={() => { const next = { ...playback, volume: v, muted: v === 0 ? true : playback.muted && v > 0 ? false : playback.muted }; setPlayback(next); void savePlaybackPrefs(isDemoMode ? null : neon, isDemoMode ? null : userId, next).catch(() => undefined); }} accessibilityLabel={`Set volume ${Math.round(v*100)} percent`}>
+                  <View style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 10, borderWidth: 1, borderColor: Math.abs(playback.volume - v) < 0.01 ? colors.accent : colors.line, backgroundColor: Math.abs(playback.volume - v) < 0.01 ? colors.accentSoft : colors.surface }}>
+                    <Text style={[type.tiny, { color: Math.abs(playback.volume - v) < 0.01 ? colors.accent : colors.muted }]}>{Math.round(v * 100)}%</Text>
+                  </View>
+                </PressableScale>
+              ))}
+            </View>
+            <Text style={[type.small, { color: colors.muted, fontSize: 10, marginTop: 10 }]}>
+              Browser policy may require Reelyx to start muted. Your choice is saved and applied when you unmute.
+            </Text>
+          </SettingsCard>
+
           <SettingsCard icon="bell" title="Notifications" subtitle="What you want to hear about.">
             <ToggleRow icon="heart" title="Likes" description="When someone likes your post." value={prefs.likes} onToggle={() => savePrefs({ ...prefs, likes: !prefs.likes })} />
             <ToggleRow icon="message-circle" title="Comments" description="Replies on your moments." value={prefs.comments} onToggle={() => savePrefs({ ...prefs, comments: !prefs.comments })} />
@@ -354,10 +549,11 @@ export default function SettingsScreen() {
 
           <SettingsCard icon="alert-triangle" title="Your data" subtitle="A clear view of what you control.">
             <Text style={[type.small, { color: colors.muted }]}>
-              Your posts, comments, likes, follows, and messages are stored in your Neon project. You can edit or delete your own posts and comments at any time. Account deletion needs a server-side cleanup function and is not enabled in this build.
+              Your posts, comments, likes, follows, and messages are stored in your Neon project. You can edit or delete your own posts and comments at any time. Deleting your account permanently removes your profile, posts, media records, messages, follows, and reports, and ends your access.
             </Text>
-            <View style={{ marginTop: 12 }}>
+            <View style={{ marginTop: 12, flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
               <ClayButton label="Log out" variant="secondary" size="sm" icon="log-out" onPress={() => setLogoutOpen(true)} />
+              <ClayButton label="Delete account" variant="danger" size="sm" icon="trash-2" onPress={() => { setDeleteConfirm(''); setDeleteOpen(true); }} />
             </View>
           </SettingsCard>
         </View>
@@ -387,6 +583,26 @@ export default function SettingsScreen() {
         onCancel={() => setGlobalOpen(false)}
         destructive
       />
+      <Dialog
+        visible={deleteOpen}
+        title="Delete your account?"
+        message="This cannot be undone. Your profile and content are removed, and any remaining sessions stop working. Type DELETE below to confirm."
+        confirmLabel="Delete account"
+        cancelLabel="Keep my account"
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => { setDeleteOpen(false); setDeleteConfirm(''); }}
+        destructive
+        loading={saving === 'delete'}
+      >
+        <ClayInput
+          label="Confirmation"
+          value={deleteConfirm}
+          onChangeText={setDeleteConfirm}
+          placeholder="Type DELETE"
+          autoCapitalize="characters"
+          autoCorrect={false}
+        />
+      </Dialog>
     </ScrollView>
   );
 }

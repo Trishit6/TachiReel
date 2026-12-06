@@ -9,13 +9,15 @@ import { formatRelativeTime } from '../../lib/format';
 import { signPaths } from '../../lib/posts';
 import { useSession } from '../../lib/session';
 import { readPreference, writePreference } from '../../lib/storage';
-import { neon } from '../../lib/neon';
+import { neon, type NeonClient } from '../../lib/neon';
+import { ROUTES } from '../../lib/routes';
 import { useTheme } from '../../theme/theme';
 
 type Category = 'All' | 'Likes' | 'Comments' | 'Followers' | 'Announcements' | 'Mentions';
+type NotificationType = 'like' | 'comment' | 'follow' | 'follow_request' | 'follow_accepted' | 'follow_rejected' | 'announcement';
 type Notification = {
   id: string;
-  type: 'like' | 'comment' | 'follow' | 'announcement';
+  type: NotificationType;
   actorName: string;
   actorUsername: string | null;
   actorAvatar: string | null;
@@ -30,7 +32,7 @@ type Notification = {
 
 type Row = {
   notification_id: string;
-  notification_type: 'like' | 'comment' | 'follow' | 'announcement';
+  notification_type: NotificationType;
   notification_title: string | null;
   notification_body: string | null;
   actor_id: string | null;
@@ -41,9 +43,30 @@ type Row = {
   post_caption: string | null;
   post_media_key: string | null;
   created_at: string;
+  is_read?: boolean;
+  total_count?: number | string;
 };
 
 const CATEGORIES: Category[] = ['All', 'Likes', 'Comments', 'Followers', 'Announcements', 'Mentions'];
+const PAGE_SIZE = 50;
+
+async function mapRows(client: NeonClient, rows: Row[]): Promise<Notification[]> {
+  const media = await signPaths(client, rows.map((row) => row.post_media_key));
+  return rows.map((row, index) => ({
+    id: row.notification_id ?? `${row.notification_type}-${row.actor_id ?? 'system'}-${row.post_id ?? 'follow'}-${index}`,
+    type: row.notification_type,
+    actorName: row.actor_display_name ?? 'TachiReel',
+    actorUsername: row.actor_username,
+    actorAvatar: row.actor_avatar_url,
+    title: row.notification_title,
+    body: row.notification_body,
+    postId: row.post_id,
+    postCaption: row.post_caption,
+    postMediaUrl: row.post_media_key ? media[row.post_media_key] : undefined,
+    createdAt: row.created_at,
+    read: Boolean(row.is_read),
+  }));
+}
 
 export default function NotificationsScreen() {
   const { colors, type, radii } = useTheme();
@@ -53,6 +76,8 @@ export default function NotificationsScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastRead, setLastRead] = useState<string | null>(null);
+  const [totalCount, setTotalCount] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const readKey = `tachireel.notifications.read.${userId ?? 'demo'}`;
 
@@ -78,31 +103,16 @@ export default function NotificationsScreen() {
     if (!client) throw new Error('Connect your Neon project to see notifications.');
     if (!userId) throw new Error('Log in to see notifications.');
 
-    const { data, error: rpcError } = await client.rpc('get_my_notifications');
+    const { data, error: rpcError } = await client.rpc('get_my_notifications', { p_limit: PAGE_SIZE, p_offset: 0 });
     if (rpcError) {
       if (rpcError.code === '42883' || /get_my_notifications/i.test(rpcError.message)) {
-        throw new Error('Notifications need the latest neon/schema.sql (get_my_notifications RPC).');
+        throw new Error('Notifications need the latest Neon migrations (get_my_notifications RPC).');
       }
       throw rpcError;
     }
     const rows = (data ?? []) as Row[];
-    const media = await signPaths(client, rows.map((row) => row.post_media_key));
-    setItems(rows.map((row, index) => ({
-      id: row.notification_type === 'announcement'
-        ? `announcement-${row.notification_id}`
-        : `${row.notification_type}-${row.actor_id}-${row.post_id ?? 'follow'}-${index}`,
-      type: row.notification_type,
-      actorName: row.actor_display_name ?? 'TachiReel',
-      actorUsername: row.actor_username,
-      actorAvatar: row.actor_avatar_url,
-      title: row.notification_title,
-      body: row.notification_body,
-      postId: row.post_id,
-      postCaption: row.post_caption,
-      postMediaUrl: row.post_media_key ? media[row.post_media_key] : undefined,
-      createdAt: row.created_at,
-      read: false,
-    })));
+    setItems(await mapRows(client, rows));
+    setTotalCount(Number(rows[0]?.total_count ?? rows.length));
     setError(null);
   }, [userId]);
 
@@ -124,10 +134,50 @@ export default function NotificationsScreen() {
     };
   }, [load, readKey]);
 
+  const loadMore = async () => {
+    if (!neon || loadingMore || items.length >= totalCount) return;
+    setLoadingMore(true);
+    try {
+      const { data, error: pageError } = await neon.rpc('get_my_notifications', {
+        p_limit: PAGE_SIZE,
+        p_offset: items.length,
+      });
+      if (pageError) throw pageError;
+      const rows = (data ?? []) as Row[];
+      const next = await mapRows(neon, rows);
+      setItems((current) => {
+        const seen = new Set(current.map((item) => item.id));
+        return [...current, ...next.filter((item) => !seen.has(item.id))];
+      });
+      if (rows[0]?.total_count != null) setTotalCount(Number(rows[0].total_count));
+    } catch (pageError) {
+      setError(pageError instanceof Error ? pageError.message : 'Could not load older notifications.');
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
   const isUnread = (item: Notification) => {
     if (isDemoMode) return !item.read;
+    if (item.read) return false;
+    // Older databases do not return is_read; the local timestamp remains a
+    // graceful fallback until features_v3.sql is applied.
     if (!lastRead) return true;
     return new Date(item.createdAt).getTime() > new Date(lastRead).getTime();
+  };
+
+  const markOne = (item: Notification) => {
+    if (item.read) return;
+    setItems((current) => current.map((currentItem) => currentItem.id === item.id ? { ...currentItem, read: true } : currentItem));
+    if (!isDemoMode && neon) {
+      void (async () => {
+        try {
+          await neon.rpc('mark_notifications_read', { p_keys: [item.id] });
+        } catch {
+          // Older databases fall back to the local timestamp below.
+        }
+      })();
+    }
   };
 
   const markAll = () => {
@@ -135,17 +185,26 @@ export default function NotificationsScreen() {
     setLastRead(now);
     setItems((current) => current.map((item) => ({ ...item, read: true })));
     void writePreference(readKey, now);
+    if (!isDemoMode && neon) {
+      void (async () => {
+        try {
+          await neon.rpc('mark_notifications_read', { p_keys: items.map((item) => item.id) });
+        } catch {
+          // Older databases fall back to the local timestamp below.
+        }
+      })();
+    }
   };
 
   const filtered = useMemo(() => {
-    const map: Record<Exclude<Category, 'All' | 'Mentions'>, Notification['type']> = {
+    const map: Record<Exclude<Category, 'All' | 'Mentions' | 'Followers'>, Notification['type']> = {
       Likes: 'like',
       Comments: 'comment',
-      Followers: 'follow',
       Announcements: 'announcement',
     };
     if (category === 'All') return items;
     if (category === 'Mentions') return [];
+    if (category === 'Followers') return items.filter((item) => item.type.startsWith('follow'));
     return items.filter((item) => item.type === map[category]);
   }, [category, items]);
 
@@ -194,16 +253,41 @@ export default function NotificationsScreen() {
           {filtered.map((item) => {
             const unread = isUnread(item);
             const announcement = item.type === 'announcement';
-            const icon = announcement ? 'bell' : item.type === 'like' ? 'heart' : item.type === 'comment' ? 'message-circle' : 'user-plus';
+            const icon = announcement
+              ? 'bell'
+              : item.type === 'like'
+                ? 'heart'
+                : item.type === 'comment'
+                  ? 'message-circle'
+                  : item.type === 'follow_request'
+                    ? 'user-plus'
+                    : item.type === 'follow_accepted'
+                      ? 'user-check'
+                      : item.type === 'follow_rejected'
+                        ? 'user-x'
+                        : 'user-plus';
             const tone = announcement ? '#C8341D' : item.type === 'like' ? colors.peach : item.type === 'comment' ? colors.accent : colors.success;
             const toneBg = announcement ? colors.dangerSoft : item.type === 'like' ? colors.peachSoft : item.type === 'comment' ? colors.accentSoft : colors.mintSoft;
-            const text = item.type === 'like' ? 'liked your moment.' : item.type === 'comment' ? 'commented on your moment.' : 'started following you.';
+            const text =
+              item.type === 'like'
+                ? 'liked your moment.'
+                : item.type === 'comment'
+                  ? 'commented on your moment.'
+                  : item.type === 'follow_request'
+                    ? 'requested to follow you.'
+                    : item.type === 'follow_accepted'
+                      ? 'accepted your follow request.'
+                      : item.type === 'follow_rejected'
+                        ? 'declined your follow request.'
+                        : 'started following you.';
             return (
               <Pressable
                 key={item.id}
                 onPress={() => {
+                  markOne(item);
                   if (announcement) return;
-                  if (item.type === 'follow' && item.actorUsername) router.push({ pathname: '/(tabs)/user/[username]', params: { username: item.actorUsername } });
+                  if (item.type === 'follow_request') router.push(ROUTES.followRequests);
+                  else if (item.type.startsWith('follow') && item.actorUsername) router.push({ pathname: '/(tabs)/user/[username]', params: { username: item.actorUsername } });
                   else if (item.postId) router.push({ pathname: '/(tabs)/post/[postId]', params: { postId: item.postId } });
                 }}
                 accessibilityLabel={announcement ? item.title ?? 'Announcement' : `${item.actorName} ${text}`}
@@ -260,6 +344,17 @@ export default function NotificationsScreen() {
               </Pressable>
             );
           })}
+          {items.length < totalCount ? (
+            <View style={{ alignItems: 'center', marginTop: 6 }}>
+              <ClayButton
+                label={loadingMore ? 'Loading…' : `Load older notifications (${items.length}/${totalCount})`}
+                size="sm"
+                variant="secondary"
+                loading={loadingMore}
+                onPress={() => void loadMore()}
+              />
+            </View>
+          ) : null}
         </View>
       )}
 

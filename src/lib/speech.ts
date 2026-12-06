@@ -1,5 +1,18 @@
 import { Platform } from 'react-native';
 
+type SpeechResultLike = {
+  isFinal?: boolean;
+  0?: { transcript?: string };
+};
+
+type SpeechRecognitionResultEventLike = {
+  results?: ArrayLike<SpeechResultLike>;
+};
+
+type SpeechRecognitionErrorEventLike = {
+  error?: string;
+};
+
 type SpeechRecognitionLike = {
   lang: string;
   continuous: boolean;
@@ -8,8 +21,8 @@ type SpeechRecognitionLike = {
   start: () => void;
   stop: () => void;
   abort: () => void;
-  onresult: ((event: any) => void) | null;
-  onerror: ((event: any) => void) | null;
+  onresult: ((event: SpeechRecognitionResultEventLike) => void) | null;
+  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
   onend: (() => void) | null;
 };
 
@@ -65,7 +78,7 @@ export function createSpeechRecognition(options: {
   recognition.interimResults = true;
   recognition.maxAlternatives = 1;
 
-  recognition.onresult = (event: any) => {
+  recognition.onresult = (event: SpeechRecognitionResultEventLike) => {
     let finalText = '';
     let interimText = '';
     const results = event?.results;
@@ -80,7 +93,7 @@ export function createSpeechRecognition(options: {
     if (text) options.onTranscript(text, Boolean(finalText));
   };
 
-  recognition.onerror = (event: any) => {
+  recognition.onerror = (event: SpeechRecognitionErrorEventLike) => {
     const code = String(event?.error ?? '');
     const messages: Record<string, string> = {
       'not-allowed': 'Microphone access was blocked. Allow it in your browser settings, or type instead.',

@@ -246,13 +246,31 @@ try {
   await run('neon/schema.sql', readFileSync(join(root, 'neon/schema.sql'), 'utf8'));
   await run('neon/admin_schema.sql', readFileSync(join(root, 'neon/admin_schema.sql'), 'utf8'));
   await run('neon/admin_rbac_v2.sql', readFileSync(join(root, 'neon/admin_rbac_v2.sql'), 'utf8'));
+  await run('neon/features_v3.sql', readFileSync(join(root, 'neon/features_v3.sql'), 'utf8'));
+  await run('neon/privacy_v4.sql', readFileSync(join(root, 'neon/privacy_v4.sql'), 'utf8'));
+  await run('neon/privacy_v5.sql', readFileSync(join(root, 'neon/privacy_v5.sql'), 'utf8'));
 
-  // Idempotency: the RBAC migration must be safe to re-apply.
+  // Idempotency: the RBAC and feature migrations must be safe to re-apply.
   await run('neon/admin_rbac_v2.sql (re-apply)', readFileSync(join(root, 'neon/admin_rbac_v2.sql'), 'utf8'));
+  await run('neon/features_v3.sql (re-apply)', readFileSync(join(root, 'neon/features_v3.sql'), 'utf8'));
+  await run('neon/privacy_v4.sql (re-apply)', readFileSync(join(root, 'neon/privacy_v4.sql'), 'utf8'));
+  await run('neon/privacy_v5.sql (re-apply)', readFileSync(join(root, 'neon/privacy_v5.sql'), 'utf8'));
 
   await run(
     'neon/tests/rbac_local.sql',
     substituteVariables(readFileSync(join(root, 'neon/tests/rbac_local.sql'), 'utf8')),
+  );
+  await run(
+    'neon/tests/features_local.sql',
+    substituteVariables(readFileSync(join(root, 'neon/tests/features_local.sql'), 'utf8')),
+  );
+  await run(
+    'neon/tests/privacy_local.sql',
+    substituteVariables(readFileSync(join(root, 'neon/tests/privacy_local.sql'), 'utf8')),
+  );
+  await run(
+    'neon/tests/privacy_v5_local.sql',
+    substituteVariables(readFileSync(join(root, 'neon/tests/privacy_v5_local.sql'), 'utf8')),
   );
 
   const passes = notices.filter((message) => message.includes('PASS:')).length;
@@ -260,7 +278,7 @@ try {
   if (failures.length > 0 || passes < 18) {
     throw new Error(`RBAC assertions failed (${passes} passed, ${failures.length} failed).`);
   }
-  console.log(`\nAll ${passes} local RBAC assertions passed.`);
+  console.log(`\nAll ${passes} local database assertions passed.`);
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   if (logFile && existsSync(logFile)) console.error(`\nPostgreSQL log:\n${readFileSync(logFile, 'utf8')}`);

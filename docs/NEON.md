@@ -41,6 +41,23 @@ Apply in order from the Neon SQL editor or `psql`:
 3. `neon/admin_rbac_v2.sql` — additive RBAC v2. Re-apply this one to repair an
    existing install; re-applying `admin_schema.sql` after v2 intentionally fails
    (anti-downgrade).
+4. `neon/features_v3.sql` — additive, idempotent feature migration. It adds
+   threaded comment replies, hashtag extraction and PostgreSQL search RPCs,
+   Reelyx view/share counters, durable notification read receipts, and the
+   admin community overview. Apply it after v2 and re-apply it freely.
+5. `neon/privacy_v4.sql` — additive, idempotent privacy/follow migration. It
+   makes public follows immediate and private follows pending, adds follow
+   request cancellation and follower removal, records request decisions for
+   notifications, and closes the RLS gap that exposed public-visibility posts on
+   private accounts. Apply it after v3 and re-apply it freely.
+6. `neon/privacy_v5.sql` — additive, idempotent blocking/privacy migration. It
+   adds block and report RPCs, removes follow edges on block, filters blocked
+   profiles/posts/comments in RLS, and adds guarded self-service account
+   deletion. Apply it after v4 and re-apply it freely.
+7. `neon/perf_v6.sql` — additive, idempotent performance/settings migration. It
+   adds `user_settings` (playback preferences, RLS owner-only) and query-pattern
+   indexes for feeds, interactions, comments, messaging, and follows. Apply it
+   after v5 and re-apply it freely.
 
 Changes from the old Supabase schema:
 
@@ -119,10 +136,12 @@ npm run typecheck
 npm run verify:rbac   # requires local PostgreSQL binaries (PG_BIN to override)
 ```
 
-`verify:rbac` creates a temporary PostgreSQL cluster, applies the three Neon
-migrations with local `neon_auth`/`auth` stubs, and runs
-`neon/tests/rbac_local.sql`. It never touches a live Neon project. It does not
-exercise the Data API, Neon Auth, R2, or the support function.
+`verify:rbac` creates a temporary PostgreSQL cluster, applies the five Neon
+migrations with local `neon_auth`/`auth` stubs, re-applies the idempotent
+migrations, and runs `neon/tests/rbac_local.sql`,
+`neon/tests/features_local.sql`, and `neon/tests/privacy_local.sql`. It never
+touches a live Neon project. It does not exercise the Data API, Neon Auth, R2, or
+the support function.
 
 ## 7. Production checklist
 

@@ -196,7 +196,7 @@ export const DEMO_POSTS: DemoPost[] = [
     saved: false,
   },
   {
-    id: 'demo-reel-forest-floor',
+    id: 'demo-reelyx-forest-floor',
     caption: 'The forest floor after rain. No filter, just good light. #slowliving #nature',
     media_type: 'video',
     media_url: 'https://videos.pexels.com/video-files/8745437/8745437-hd_1080_1920_25fps.mp4',
@@ -210,7 +210,7 @@ export const DEMO_POSTS: DemoPost[] = [
     saved: false,
   },
   {
-    id: 'demo-reel-tall-trees',
+    id: 'demo-reelyx-tall-trees',
     caption: 'Tall trees, small worries. A reminder to look up more often. #travel #forest',
     media_type: 'video',
     media_url: 'https://videos.pexels.com/video-files/9642003/9642003-hd_1080_1920_25fps.mp4',
@@ -224,7 +224,7 @@ export const DEMO_POSTS: DemoPost[] = [
     saved: false,
   },
   {
-    id: 'demo-reel-waterfall',
+    id: 'demo-reelyx-waterfall',
     caption: 'Waterfall hour. I could sit here all afternoon. #nature #wellness',
     media_type: 'video',
     media_url: 'https://videos.pexels.com/video-files/10382686/10382686-hd_1080_1920_30fps.mp4',
@@ -238,7 +238,7 @@ export const DEMO_POSTS: DemoPost[] = [
     saved: true,
   },
   {
-    id: 'demo-reel-orange-cat',
+    id: 'demo-reelyx-orange-cat',
     caption: 'The street cat who owns the whole neighbourhood. #cats #citydays',
     media_type: 'video',
     media_url: 'https://videos.pexels.com/video-files/15386749/15386749-hd_1080_1920_60fps.mp4',
@@ -252,7 +252,7 @@ export const DEMO_POSTS: DemoPost[] = [
     saved: false,
   },
   {
-    id: 'demo-reel-evergreen',
+    id: 'demo-reelyx-evergreen',
     caption: 'Evergreen canopy and a very quiet mind. #nature #slowliving',
     media_type: 'video',
     media_url: 'https://videos.pexels.com/video-files/19032275/19032275-hd_1080_1920_24fps.mp4',
@@ -266,7 +266,7 @@ export const DEMO_POSTS: DemoPost[] = [
     saved: false,
   },
   {
-    id: 'demo-reel-sunbeams',
+    id: 'demo-reelyx-sunbeams',
     caption: 'Sunbeams through the pines, recorded on a morning walk. #morning #nature',
     media_type: 'video',
     media_url: 'https://videos.pexels.com/video-files/33743427/14326118_1080_1920_30fps.mp4',
@@ -280,7 +280,7 @@ export const DEMO_POSTS: DemoPost[] = [
     saved: false,
   },
   {
-    id: 'demo-reel-forest-path',
+    id: 'demo-reelyx-forest-path',
     caption: 'A path with no rush attached. #travel #walking',
     media_type: 'video',
     media_url: 'https://videos.pexels.com/video-files/36891229/15627548_1080_1920_30fps.mp4',
@@ -294,7 +294,7 @@ export const DEMO_POSTS: DemoPost[] = [
     saved: false,
   },
   {
-    id: 'demo-reel-sunlit-trees',
+    id: 'demo-reelyx-sunlit-trees',
     caption: 'Golden hour in the woods. Sound on for the birds. #nature #film',
     media_type: 'video',
     media_url: 'https://videos.pexels.com/video-files/35457953/15022321_1080_1920_30fps.mp4',
@@ -308,7 +308,7 @@ export const DEMO_POSTS: DemoPost[] = [
     saved: false,
   },
   {
-    id: 'demo-reel-canopy',
+    id: 'demo-reelyx-canopy',
     caption: 'Looking up from the forest floor. The canopy is its own ceiling. #nature',
     media_type: 'video',
     media_url: 'https://videos.pexels.com/video-files/35296761/14954832_1080_1920_60fps.mp4',
@@ -323,7 +323,7 @@ export const DEMO_POSTS: DemoPost[] = [
   },
 ];
 
-export type DemoReelComment = {
+export type DemoReelyxComment = {
   id: string;
   video_id: string;
   author: DemoPerson;
@@ -331,7 +331,7 @@ export type DemoReelComment = {
   created_at: string;
 };
 
-const reelComment = (videoId: string, index: number, authorId: string, body: string, minutes: number): DemoReelComment => ({
+const reelyxComment = (videoId: string, index: number, authorId: string, body: string, minutes: number): DemoReelyxComment => ({
   id: `${videoId}-comment-${index}`,
   video_id: videoId,
   author: person(authorId),
@@ -339,18 +339,18 @@ const reelComment = (videoId: string, index: number, authorId: string, body: str
   created_at: minutesAgo(minutes),
 });
 
-export const DEMO_REEL_COMMENTS: Record<string, DemoReelComment[]> = Object.fromEntries(
+export const DEMO_REELYX_COMMENTS: Record<string, DemoReelyxComment[]> = Object.fromEntries(
   DEMO_POSTS.filter((post) => post.media_type === 'video').map((post, videoIndex) => [
     post.id,
     [
-      reelComment(post.id, 1, DEMO_PEOPLE[(videoIndex + 1) % DEMO_PEOPLE.length].id, 'This is exactly the kind of quiet I needed today. 🤍', 18 + videoIndex),
-      reelComment(post.id, 2, DEMO_PEOPLE[(videoIndex + 2) % DEMO_PEOPLE.length].id, 'The light in this one is unreal.', 9 + videoIndex),
-      reelComment(post.id, 3, DEMO_PEOPLE[(videoIndex + 3) % DEMO_PEOPLE.length].id, 'Saving this for later. Thank you for sharing it.', 4 + videoIndex),
+      reelyxComment(post.id, 1, DEMO_PEOPLE[(videoIndex + 1) % DEMO_PEOPLE.length].id, 'This is exactly the kind of quiet I needed today. 🤍', 18 + videoIndex),
+      reelyxComment(post.id, 2, DEMO_PEOPLE[(videoIndex + 2) % DEMO_PEOPLE.length].id, 'The light in this one is unreal.', 9 + videoIndex),
+      reelyxComment(post.id, 3, DEMO_PEOPLE[(videoIndex + 3) % DEMO_PEOPLE.length].id, 'Saving this for later. Thank you for sharing it.', 4 + videoIndex),
     ],
   ]),
 );
 
-export type DemoReel = {
+export type DemoReelyx = {
   id: string;
   author: DemoPerson;
   caption: string;
@@ -363,7 +363,7 @@ export type DemoReel = {
   saved: boolean;
 };
 
-export const DEMO_REELS: DemoReel[] = DEMO_POSTS.filter((post) => post.media_type === 'video').map((post) => ({
+export const DEMO_REELYX: DemoReelyx[] = DEMO_POSTS.filter((post) => post.media_type === 'video').map((post) => ({
   id: post.id,
   author: post.author,
   caption: post.caption,
@@ -371,7 +371,7 @@ export const DEMO_REELS: DemoReel[] = DEMO_POSTS.filter((post) => post.media_typ
   video: post.media_url,
   poster: post.poster_url ?? post.media_url,
   like_count: post.like_count,
-  comment_count: DEMO_REEL_COMMENTS[post.id]?.length ?? post.comment_count,
+  comment_count: DEMO_REELYX_COMMENTS[post.id]?.length ?? post.comment_count,
   liked: post.liked,
   saved: post.saved,
 }));

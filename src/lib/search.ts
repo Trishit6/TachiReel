@@ -111,7 +111,7 @@ type PostRow = {
   author: { username: string }[] | null;
 };
 
-async function liveSuggestions(query: string): Promise<SearchSuggestion[]> {
+async function legacyLiveSuggestions(query: string): Promise<SearchSuggestion[]> {
   const client = neon;
   if (!client) return [];
   const q = query.trim().replace(/[%_,]/g, ' ').slice(0, 60).trim();
@@ -153,6 +153,83 @@ async function liveSuggestions(query: string): Promise<SearchSuggestion[]> {
       group: 'Posts',
       label: row.caption.length > 66 ? `${row.caption.slice(0, 63)}…` : row.caption || row.topic || 'A moment',
       detail: row.topic ? `${row.topic} · @${row.author?.[0]?.username ?? 'member'}` : `@${row.author?.[0]?.username ?? 'member'}`,
+      image: row.thumbnail_key ? media[row.thumbnail_key] : media[row.media_key],
+      postId: row.id,
+    });
+  }
+
+  const tags = new Map<string, string>();
+  const foundPlaces = new Set<string>();
+  for (const row of rows) {
+    for (const tag of [...hashtags(row.caption), ...(row.topic ? [`#${row.topic}`] : [])]) {
+      if (matches(q, tag)) tags.set(tag.toLowerCase(), tag);
+    }
+    for (const place of places(row.caption)) {
+      if (matches(q, place)) foundPlaces.add(place);
+    }
+  }
+  for (const tag of tags.values()) results.push({ id: `tag-${tag}`, group: 'Hashtags', label: tag, detail: 'Explore posts', query: tag });
+  for (const place of foundPlaces) results.push({ id: `place-${place}`, group: 'Places', label: place, detail: 'Search captions', query: place });
+
+  return results;
+}
+
+type SearchPersonRpc = {
+  id: string;
+  username: string;
+  display_name: string;
+  avatar_url: string | null;
+};
+
+type SearchPostRpc = {
+  id: string;
+  caption: string;
+  topic: string | null;
+  media_key: string;
+  thumbnail_key: string | null;
+  author_username: string | null;
+};
+
+/**
+ * Live suggestions use the PostgreSQL search RPCs added in features_v3.sql so
+ * hashtags are matched through indexed post_hashtags rather than a client-side
+ * scan. Older databases fall back to the previous direct queries.
+ */
+async function liveSuggestions(query: string): Promise<SearchSuggestion[]> {
+  const client = neon;
+  if (!client) return [];
+  const q = query.trim().replace(/[%_,]/g, ' ').slice(0, 60).trim();
+  if (!q) return [];
+
+  const [peopleResult, postsResult] = await Promise.all([
+    client.rpc('search_people', { p_query: q, p_limit: 4, p_offset: 0 }),
+    client.rpc('search_posts', { p_query: q, p_limit: 5, p_offset: 0 }),
+  ]);
+
+  if (peopleResult.error || postsResult.error) {
+    return legacyLiveSuggestions(q);
+  }
+
+  const results: SearchSuggestion[] = [];
+  for (const row of (peopleResult.data ?? []) as SearchPersonRpc[]) {
+    results.push({
+      id: `person-${row.id}`,
+      group: 'People',
+      label: row.display_name,
+      detail: `@${row.username}`,
+      image: row.avatar_url ?? undefined,
+      username: row.username,
+    });
+  }
+
+  const rows = (postsResult.data ?? []) as SearchPostRpc[];
+  const media = await signPaths(client, rows.flatMap((row) => [row.media_key, row.thumbnail_key]));
+  for (const row of rows) {
+    results.push({
+      id: `post-${row.id}`,
+      group: 'Posts',
+      label: row.caption.length > 66 ? `${row.caption.slice(0, 63)}…` : row.caption || row.topic || 'A moment',
+      detail: row.topic ? `${row.topic} · @${row.author_username ?? 'member'}` : `@${row.author_username ?? 'member'}`,
       image: row.thumbnail_key ? media[row.thumbnail_key] : media[row.media_key],
       postId: row.id,
     });

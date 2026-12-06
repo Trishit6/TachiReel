@@ -1,5 +1,6 @@
 import { Platform, Share } from 'react-native';
 import { SITE_ORIGIN, webUrl } from './site';
+import { publicReelyxId } from './routes';
 
 export function appBaseUrl(): string {
   // One configured origin for canonical URLs, share links and discovery files.
@@ -8,6 +9,10 @@ export function appBaseUrl(): string {
 
 export function postLink(postId: string): string {
   return webUrl(`/post/${encodeURIComponent(postId)}`);
+}
+
+export function reelyxLink(videoId: string): string {
+  return webUrl(`/reelyx?id=${encodeURIComponent(publicReelyxId(videoId))}`);
 }
 
 export function profileLink(username: string): string {
@@ -35,7 +40,7 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-export async function shareLink(options: { url: string; message: string }): Promise<'shared' | 'copied' | 'dismissed'> {
+export async function shareLink(options: { url: string; message: string }): Promise<'shared' | 'copied' | 'dismissed' | 'error'> {
   if (Platform.OS === 'web') {
     try {
       if (typeof navigator !== 'undefined' && navigator.share) {
@@ -45,7 +50,7 @@ export async function shareLink(options: { url: string; message: string }): Prom
     } catch {
       return 'dismissed';
     }
-    return (await copyText(options.url)) ? 'copied' : 'dismissed';
+    return (await copyText(options.url)) ? 'copied' : 'error';
   }
   try {
     await Share.share({ message: `${options.message}\n${options.url}` });

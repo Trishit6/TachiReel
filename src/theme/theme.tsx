@@ -18,7 +18,7 @@ import {
 } from 'react';
 import { Easing, Platform, useColorScheme, type ViewStyle } from 'react-native';
 import { readPreferenceSync } from '../lib/storage';
-import { dark, light, handwritten } from './colors';
+import { dark, light, handwritten, type ColorPalette } from './colors';
 
 // ============================
 // TYPOGRAPHY SYSTEM
@@ -208,10 +208,10 @@ type ThemeValue = {
   theme: ThemeMode;
   mode: ThemeMode;
   resolved: 'light' | 'dark';
-  colors: any;
+  colors: ColorPalette;
   type: typeof typography;
-  shadows: any;
-  radii: any;
+  shadows: typeof shadows;
+  radii: typeof radii;
   spacing: typeof spacing;
   motion: typeof motion;
   reduceMotion: boolean;
@@ -276,7 +276,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const resolved: 'light' | 'dark' =
     mode === 'system' ? (colorScheme === 'dark' || (colorScheme == null && systemPrefersDark()) ? 'dark' : 'light') : mode;
 
-  const colors: any = resolved === 'dark' ? dark : light;
+  const colors: ColorPalette = resolved === 'dark' ? dark : light;
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;

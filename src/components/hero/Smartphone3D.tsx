@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react';
 import { Animated, Platform, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Image } from 'expo-image';
@@ -41,7 +42,7 @@ export function Smartphone3D({ width, scene, ambient, pointer, idle, contentFade
   const screenRadius = frameRadius - inset;
   const s = width / 216;
 
-  let tilt: any;
+  let tilt: NonNullable<ComponentProps<typeof Animated.View>['style']>;
   if (flat) {
     tilt = {
       transform: [{ perspective: 1400 }, { rotateX: '2deg' }, { rotateY: '-9deg' }, { rotateZ: '-1deg' }],
