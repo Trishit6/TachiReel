@@ -1,3 +1,5 @@
+// Must stay first: the auth client reads `crypto.randomUUID()` at import time.
+import './web-crypto-polyfill';
 import { createClient } from '@neon/neon-js/supabase';
 import { Platform } from 'react-native';
 import { authStorage } from './storage';

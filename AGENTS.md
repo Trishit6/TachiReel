@@ -10,41 +10,63 @@ entrypoint is `expo-router/entry`; all routes live in `src/app/` (root layout:
 code there.
 
 The backend is **Neon** (Data API + Neon Auth) with **Cloudflare R2** for media.
-There is no Supabase code, SQL, or configuration left.
+No Supabase runtime dependency remains; the only trace is the one-off
+`scripts/migrate-supabase-to-neon.ts` migration.
 
 ## Commands
 
-Package manager is npm (`package-lock.json`; no bun.lock).
+Package manager is npm (`package-lock.json`; no bun.lock). Run `npm install`
+first on a fresh clone.
 
 ```bash
-npm start                        # Expo dev server
+npm start                        # Expo dev server (frees stale Metro port 8081 first)
 npm run web                      # dev server, browser
 npm run ios                      # iOS simulator
 npm run android                  # Android emulator
 npm run lint                     # expo lint
-npm run typecheck                # tsc --noEmit
+npm run typecheck                # tsc --noEmit (covers app + server/)
+npm test                         # node:test unit tests in tests/
 npm run verify:rbac              # throwaway local PostgreSQL RBAC + feature assertions
+npm run verify:demo              # throwaway local PostgreSQL demo seed/RLS/cleanup assertions
 npm run seed:super-admin         # server-side admin@admin.com role bootstrap
+npm run seed:demo                # seed the labelled demo dataset (DATABASE_URL)
+npm run seed:demo:status         # registry counts for the demo dataset
+npm run seed:demo:verify         # demo dataset integrity checks
+npm run media:demo:upload        # generate/upload demo media through the R2 Worker
+npm run apk:sign                 # re-sign a built APK with the release key
+npm run build:android            # env-check + release build + sign one command
+npm run check:env                # validate the four public URLs before a release build
+npm run deletions:run            # process due account deletion requests (DATABASE_URL)
 npm run media:dev                # R2 signer Worker locally
 npm run media:deploy             # deploy the R2 signer Worker
 npx expo install <package>       # add deps; never npm install directly
 npx expo-doctor                  # dependency/config health check
 npx expo export --platform web   # static web export into dist/
+npx eas-cli build -p android --profile production-apk   # APK (see docs/ANDROID.md)
 ```
 
-Run both `npm run lint` and `npm run typecheck` before declaring work done. There
-is no test runner configured: `jest` is in `package.json` but has no config or
-tests. Do not look for `npm test`.
+Run `npm run lint`, `npm run typecheck`, and `npm test` before declaring work
+done. `npm test` is `node --experimental-strip-types --test tests/*.test.ts`
+(`tests/env.test.ts`, `playback.test.ts`, `routes.test.ts`); the tests import
+pure `.ts` modules with explicit extensions and need no bundler. `jest` is in
+`package.json` but unused — do not add a jest config. `tests/` is excluded from
+`tsconfig.json`, so `typecheck` does not cover it.
 
-`tsconfig.json` excludes `functions/`, `workers/`, and `neon/`. The Deno support
-function is checked against Deno APIs (`Deno.serve`, `Deno.env`,
+`start`/`web`/`ios`/`android` run `scripts/free-dev-port.mjs` first; it stops
+only a stale Expo/Metro process from this repo on port 8081 (override with
+`EXPO_DEV_PORT`). Restart with `npx expo start --clear` if Metro cannot resolve
+a newly installed module.
+
+`tsconfig.json` excludes `tests/`, `functions/`, `workers/`, and `neon/`. The
+Deno support function is checked against Deno APIs (`Deno.serve`, `Deno.env`,
 `https://esm.sh/...`), not Node. The R2 Worker is a Cloudflare Worker
-(`export default { fetch }`). SQL in `neon/` is not typechecked.
+(`export default { fetch }`). SQL in `neon/` and `drizzle/` is not typechecked.
 
 Expo SDK APIs change between releases. Before using an Expo/React Native API,
 check the SDK 58 docs at `https://docs.expo.dev/versions/v58.0.0/` or the index at
-`https://docs.expo.dev/llms.txt`; don't answer from memory. EAS is not configured
-(no `eas.json`).
+`https://docs.expo.dev/llms.txt`; don't answer from memory. EAS build profiles
+live in `eas.json` (see `docs/ANDROID.md`); the toolchain is not a local
+dependency — use `npx eas-cli`.
 
 ## Architecture
 
@@ -66,13 +88,18 @@ check the SDK 58 docs at `https://docs.expo.dev/versions/v58.0.0/` or the index 
   `@font-face` rules in `src/app/+html.tsx`; native loads TTFs via `useFonts` in
   the root layout. Do not add runtime `useFonts` on web (duplicate `@font-face`
   rules trigger Chrome font fallback).
-- `src/lib/` — Neon/data helpers (`neon`, `media`, `posts`, `reelyx`,
-  `messages`, `support`, `support-content`, `admin`, `upload`, `session.tsx`,
-  `demo-data`, `demo-session`, `search`, `share`, `site`/`seo`, `speech`,
-  `format`, `storage`).
+- `src/lib/` — data/logic helpers: `neon`, `env` (`getPublicEnv` validates the
+  `EXPO_PUBLIC_*` URLs), `media`, `posts`, `reelyx`, `messages`, `admin`,
+  `creator`, `moderation`, `lifecycle`, `support`, `support-content`, `upload`,
+  `search`, `share`, `site`/`seo`, `speech`, `format`, `storage`, `auth`,
+  `session.tsx`, `routes` (`ROUTES`/`reelyxHref`/`profileHref`), `likes` +
+  `like-store` + `use-like-action`, `playback` + `playback-prefs`, `like-sound`
+  (`expo-audio`), `a11y`, `demo-data`, `demo-session`.
 - Responsive web is a first-class target: sidebar at >=820px, mobile bottom nav
   below, and Reelyx becomes immersive on mobile. Verify both narrow and desktop
-  layouts for UI changes.
+  layouts for UI changes. All browser-global code (`window`, `document`,
+  `navigator`, `URL`, `Blob`) in shared files is guarded by
+  `Platform.OS === 'web'`/`typeof` checks — keep that pattern for Android.
 - Web output is `static` (`app.json`). Routes export `generateMetadata`; dynamic
   routes also export `generateStaticParams` (list real params for static pages,
   return `[]` for client-only routes). `src/lib/site.ts` is the single source for
@@ -81,16 +108,37 @@ check the SDK 58 docs at `https://docs.expo.dev/versions/v58.0.0/` or the index 
   the local origin.
 - Typed routes are enabled (`experiments.typedRoutes`); `.expo/types` is generated
   by `expo start`.
-- `neon/` — `schema.sql` (fresh setup), `admin_schema.sql` (additive),
-  `admin_rbac_v2.sql` (additive RBAC v2), `features_v3.sql` (additive features),
-  `privacy_v4.sql` (additive privacy/follow requests), `privacy_v5.sql` (blocking,
-  reports, self-service account deletion), `tests/rbac_local.sql`,
-  `tests/features_local.sql`, `tests/privacy_local.sql`,
-  `tests/privacy_v5_local.sql`.
+- `neon/` — migrations for the shipped client backend, in apply order:
+  `schema.sql` (fresh setup only), `admin_schema.sql` (additive),
+  `admin_rbac_v2.sql`, `features_v3.sql`, `privacy_v4.sql`, `privacy_v5.sql`,
+  `perf_v6.sql` (playback settings + indexes), `creator_v7.sql` (drafts,
+  scheduling, collections, playlists, pins), `follows_v8.sql` (privacy-aware
+  follower lists), `lifecycle_v9.sql` (deactivated/banned/suspended, deletion
+  requests, admin notes, notices, audit export), `oversight_v10.sql`
+  (follow-request queue, media-audit permission), `demo_v11.sql` (optional demo
+  dataset registry for `scripts/seed-demo.mjs`). `neon/tests/*_local.sql` back
+  `npm run verify:rbac`, which applies only through `v5` then `v9`/`v10`, not
+  `v6`/`v7`/`v8`. `scripts/verify-demo-local.mjs` applies every migration
+  including `demo_v11.sql`.
+- `server/` — a separate Hono API (Drizzle ORM, self-hosted Better Auth, zod,
+  Postgres `background_jobs`, SSE at `/api/stream`). **The Expo client does not
+  call it** — there is no `EXPO_PUBLIC_API_URL` consumer in `src/`; the app still
+  uses the Neon Data API. Treat `server/` and `drizzle/0000_init.sql` as a new
+  backend in progress, not the shipped path.
+- `drizzle/` + `drizzle.config.ts` — Drizzle schema/migration tooling for
+  `server/db/schema.ts` (typechecked); `neon/` remains the app's SQL.
 - `workers/media/` — Cloudflare Worker that presigns R2 uploads/downloads and
   deletes, verifying Neon Auth JWTs.
 - `functions/tachireel-support-chat/` — Deno support assistant; verifies the
   caller's Neon Auth JWT, owns chat storage, and needs server-only secrets.
+- `scripts/` — Node migration/ops scripts (`seed-super-admin.mjs`,
+  `process-due-deletions.mjs`, `verify-rbac-local.mjs`, `verify-demo-local.mjs`,
+  `seed-demo.mjs`, `upload-demo-media.mjs`, `sign-apk.mjs`,
+  `build-android-apk.mjs`, `check-public-env.mjs`, `free-dev-port.mjs`) plus
+  `tsx` scripts (`bootstrap-super-admin.ts`, `migrate-supabase-to-neon.ts`,
+  `verify-neon-schema.ts`). `nginx/tachireel.conf` is a reference reverse proxy.
+- Android/APK builds use CNG + EAS profiles in `eas.json`; identity is
+  `android.package` `com.tachireel.app` in `app.json`. See `docs/ANDROID.md`.
 
 ## Backend and auth
 
@@ -140,10 +188,14 @@ check the SDK 58 docs at `https://docs.expo.dev/versions/v58.0.0/` or the index 
   `SUPPORT_AI_API_KEY` (optional `SUPPORT_AI_MODEL`); never use `EXPO_PUBLIC_*`
   for them. Missing config shows setup guidance plus article/FAQ fallback, never
   simulated AI replies.
-- Env: `.env.example` defines `EXPO_PUBLIC_NEON_URL`,
+- Env: `.env.example` defines the client vars `EXPO_PUBLIC_NEON_URL`,
   `EXPO_PUBLIC_MEDIA_SIGN_URL`, `EXPO_PUBLIC_SUPPORT_CHAT_URL`,
-  `EXPO_PUBLIC_APP_URL`, the unused
-  `EXPO_PUBLIC_MUX_PLAYBACK_DOMAIN`, and the server-only support secrets.
+  `EXPO_PUBLIC_APP_URL`, the unused `EXPO_PUBLIC_MUX_PLAYBACK_DOMAIN`, and
+  `EXPO_PUBLIC_API_URL` (for the not-yet-wired `server/`; no consumer in `src/`).
+  Server-only: `DATABASE_URL`, `DIRECT_URL`, `APP_URL`, `BETTER_AUTH_SECRET`,
+  `BETTER_AUTH_URL`, `SMTP_*`, `S3_*`, `SUPPORT_AI_*`, `SUPER_ADMIN_*`, `PORT`,
+  `ALLOWED_ORIGINS`, `JOB_POLL_MS`, `SSE_HEARTBEAT_MS`. Never put secrets in
+  `EXPO_PUBLIC_*`; Expo embeds them in web bundles and native binaries.
 
 ## Gotchas
 
@@ -193,6 +245,9 @@ check the SDK 58 docs at `https://docs.expo.dev/versions/v58.0.0/` or the index 
 ## Reference
 
 - `README.md` and `docs/NEON.md` cover setup/deploy commands.
+- `docs/ANDROID.md` covers Android/APK/AAB builds, required env, and install.
+- `docs/DEMO-DATA.md` covers the demo dataset (seed/verify/cleanup/media);
+  `docs/FRIENDS-TESTING.md` is the tester-facing install and checklist guide.
 - `workers/media/README.md` covers R2 presigning.
 - `functions/tachireel-support-chat/README.md` covers the support assistant.
 - `knowledge.md` has the full route-by-route and schema notes; this file

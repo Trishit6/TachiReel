@@ -19,7 +19,8 @@ import { useSession } from '../../lib/session';
 import { readPreference, writePreference } from '../../lib/storage';
 import { neon } from '../../lib/neon';
 import { deleteMedia } from '../../lib/media';
-import { uploadAsset, validateAsset } from '../../lib/upload';
+import { isUploadCancelled, uploadAsset, validateAsset } from '../../lib/upload';
+import { DEFAULT_MEDIA_QUALITY, MEDIA_QUALITY_OPTIONS, prepareAssetForUpload, type MediaQuality } from '../../lib/media-quality';
 import { useTheme } from '../../theme/theme';
 
 const CAPTION_LIMIT = 2200;
@@ -27,7 +28,7 @@ const TOPICS = ['Travel', 'Food', 'Style', 'Art', 'Technology', 'Lifestyle', 'We
 const HASHTAGS = ['#slowmornings', '#littlecorners', '#weekendwalks', '#softliving'];
 type Visibility = 'public' | 'followers' | 'private';
 type PostType = 'photo' | 'video';
-type Stage = 'uploading' | 'saving' | null;
+type Stage = 'preparing' | 'uploading' | 'saving' | null;
 type Feedback = { tone: 'success' | 'error' | 'info'; text: string } | null;
 
 export default function CreateScreen() {
@@ -45,10 +46,13 @@ export default function CreateScreen() {
   const [visibility, setVisibility] = useState<Visibility>('private');
   const effectiveVisibility: Visibility = profile?.is_minor && visibility === 'public' ? 'private' : visibility;
   const [stage, setStage] = useState<Stage>(null);
+  const [progress, setProgress] = useState(0);
+  const [quality, setQuality] = useState<MediaQuality>(DEFAULT_MEDIA_QUALITY);
   const [feedback, setFeedback] = useState<Feedback>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const dropRef = useRef<ViewInstance | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
 
   // React Native Web exposes the underlying DOM node, so drag-and-drop can be attached
   // without shipping a web-only component tree.
@@ -92,15 +96,7 @@ export default function CreateScreen() {
     };
   }, []);
 
-  const chooseMedia = async (kind: PostType = postType) => {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: kind === 'video' ? ['videos'] : ['images'],
-      allowsEditing: true,
-      quality: 0.9,
-      videoMaxDuration: 180,
-    });
-    if (result.canceled || !result.assets[0]) return;
-    const asset = result.assets[0];
+  const acceptAsset = (asset: ImagePicker.ImagePickerAsset, kind: PostType) => {
     const problem = validateAsset(asset);
     if (problem) {
       setFeedback({ tone: 'error', text: problem });
@@ -109,6 +105,40 @@ export default function CreateScreen() {
     setMedia(asset);
     setPostType(kind);
     setFeedback(null);
+  };
+
+  const chooseMedia = async (kind: PostType = postType) => {
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: kind === 'video' ? ['videos'] : ['images'],
+      allowsEditing: true,
+      quality: 0.9,
+      videoMaxDuration: 180,
+    });
+    if (result.canceled || !result.assets[0]) return;
+    acceptAsset(result.assets[0], kind);
+  };
+
+  /** Capture with the system camera; permission is requested only on demand. */
+  const captureMedia = async (kind: PostType = postType) => {
+    if (Platform.OS === 'web') {
+      setFeedback({ tone: 'info', text: 'Use your browser’s file picker to add media on the web.' });
+      return;
+    }
+    const permission = await ImagePicker.requestCameraPermissionsAsync();
+    if (!permission.granted) {
+      setFeedback({
+        tone: 'info',
+        text: 'Camera access is off. Choose a photo from your library instead, or allow camera access in system settings.',
+      });
+      return;
+    }
+    const result = await ImagePicker.launchCameraAsync({
+      mediaTypes: kind === 'video' ? ['videos'] : ['images'],
+      quality: 0.9,
+      videoMaxDuration: 180,
+    });
+    if (result.canceled || !result.assets[0]) return;
+    acceptAsset(result.assets[0], kind);
   };
 
   const publish = async () => {
@@ -128,10 +158,22 @@ export default function CreateScreen() {
     }
 
     setFeedback(null);
-    setStage('uploading');
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    setProgress(0);
+    setStage(media.type === 'image' && quality !== 'original' ? 'preparing' : 'uploading');
     let uploadedPath: string | null = null;
     try {
-      const uploaded = await uploadAsset(neon, userId, media);
+      const prepared = media.type === 'video' ? media : await prepareAssetForUpload(media, quality);
+      if (controller.signal.aborted) {
+        setFeedback({ tone: 'info', text: 'Upload cancelled. Your media is still here when you are ready.' });
+        return;
+      }
+      setStage('uploading');
+      const uploaded = await uploadAsset(neon, userId, prepared, 'post-media', {
+        onProgress: setProgress,
+        signal: controller.signal,
+      });
       uploadedPath = uploaded.path;
       setStage('saving');
       const payload = {
@@ -156,10 +198,20 @@ export default function CreateScreen() {
       setFeedback({ tone: 'success', text: 'Your moment is in! It will appear once the safety review is complete.' });
     } catch (error) {
       if (uploadedPath) await deleteMedia('post-media', [uploadedPath]).catch(() => undefined);
-      setFeedback({ tone: 'error', text: error instanceof Error ? error.message : 'Could not share this post. Please try again.' });
+      if (isUploadCancelled(error)) {
+        setFeedback({ tone: 'info', text: 'Upload cancelled. Your media is still here when you are ready.' });
+      } else {
+        setFeedback({ tone: 'error', text: error instanceof Error ? error.message : 'Could not share this post. Please try again.' });
+      }
     } finally {
+      uploadAbortRef.current = null;
       setStage(null);
+      setProgress(0);
     }
+  };
+
+  const cancelUpload = () => {
+    uploadAbortRef.current?.abort();
   };
 
   const saveDraft = async () => {
@@ -188,7 +240,13 @@ export default function CreateScreen() {
     }
   };
 
-  const publishLabel = stage === 'uploading' ? 'Uploading media…' : stage === 'saving' ? 'Sharing your moment…' : 'Publish post';
+  const publishLabel = stage === 'preparing'
+    ? 'Preparing media…'
+    : stage === 'uploading'
+      ? `Uploading ${Math.round(progress * 100)}%…`
+      : stage === 'saving'
+        ? 'Sharing your moment…'
+        : 'Publish post';
   const canPublish = Boolean(media) && Boolean(caption.trim()) && !stage;
 
   const mediaPanel = (
@@ -246,10 +304,13 @@ export default function CreateScreen() {
                   {dragOver ? 'Drop it right here.' : 'Your next favourite moment.'}
                 </Text>
                 <Text style={[type.small, { color: colors.muted, textAlign: 'center', marginTop: 6, maxWidth: 300 }]}>
-                  {Platform.OS === 'web' ? 'Drag a photo or video here, or choose one from your device.' : 'Choose a photo or video from your library.'}
+                  {Platform.OS === 'web' ? 'Drag a photo or video here, or choose one from your device.' : 'Choose a photo or video from your library, or capture one with your camera.'}
                 </Text>
-                <View style={{ flexDirection: 'row', gap: 8, marginTop: 18 }}>
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 18, flexWrap: 'wrap', justifyContent: 'center' }}>
                   <ClayButton label="Choose media" icon="upload" size="sm" onPress={() => void chooseMedia()} />
+                  {Platform.OS !== 'web' ? (
+                    <ClayButton label={postType === 'video' ? 'Record video' : 'Take photo'} icon="camera" size="sm" variant="secondary" onPress={() => void captureMedia()} />
+                  ) : null}
                 </View>
                 <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, marginTop: 12 }]}>JPG, PNG, WEBP, MP4 or MOV · up to 50 MB</Text>
               </View>
@@ -258,9 +319,27 @@ export default function CreateScreen() {
         </View>
 
         {stage ? (
-          <View style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: colors.accentSoft, borderRadius: 12, padding: 11 }}>
-            <ActivityIndicator size="small" color={colors.accent} />
-            <Text style={[type.small, { color: colors.accent, flex: 1 }]}>{stage === 'uploading' ? 'Uploading your media…' : 'Saving your post…'}</Text>
+          <View style={{ marginTop: 12, gap: 9, backgroundColor: colors.accentSoft, borderRadius: 12, padding: 11 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
+              <ActivityIndicator size="small" color={colors.accent} />
+              <Text style={[type.small, { color: colors.accent, flex: 1 }]}>
+                {stage === 'preparing'
+                  ? 'Resizing your media…'
+                  : stage === 'uploading'
+                    ? `Uploading your media… ${Math.round(progress * 100)}%`
+                    : 'Saving your post…'}
+              </Text>
+              {stage !== 'saving' ? (
+                <Pressable onPress={cancelUpload} accessibilityRole="button" accessibilityLabel="Cancel upload" hitSlop={8}>
+                  <Text style={[type.smallMedium, { color: colors.accent }]}>Cancel</Text>
+                </Pressable>
+              ) : null}
+            </View>
+            {stage === 'uploading' ? (
+              <View style={{ height: 4, borderRadius: 2, backgroundColor: colors.line, overflow: 'hidden' }}>
+                <View style={{ height: 4, width: `${Math.max(2, Math.round(progress * 100))}%`, backgroundColor: colors.accent }} />
+              </View>
+            ) : null}
           </View>
         ) : null}
         {feedback ? <View style={{ marginTop: 12 }}><Notice text={feedback.text} tone={feedback.tone === 'info' ? 'info' : feedback.tone} /></View> : null}
@@ -307,6 +386,38 @@ export default function CreateScreen() {
             <Text style={[type.buttonSmall, { color: colors.inkSoft }]}>{media ? 'Replace with another' : `Choose a ${postType}`}</Text>
           </View>
         </PressableScale>
+        {Platform.OS !== 'web' ? (
+          <PressableScale onPress={() => void captureMedia(postType)} style={{ marginTop: 8 }}>
+            <View style={{ height: 44, borderRadius: 14, backgroundColor: colors.backgroundAlt, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7 }}>
+              <Feather name="camera" size={15} color={colors.accent} />
+              <Text style={[type.buttonSmall, { color: colors.inkSoft }]}>{postType === 'video' ? 'Record a video' : 'Take a photo'}</Text>
+            </View>
+          </PressableScale>
+        ) : null}
+
+        <Text style={[type.small, { color: colors.muted, marginTop: 16, marginBottom: 8 }]}>Upload quality</Text>
+        {postType === 'photo' ? (
+          <>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
+              {MEDIA_QUALITY_OPTIONS.map((option) => (
+                <Chip
+                  key={option.value}
+                  label={option.label}
+                  active={quality === option.value}
+                  onPress={() => setQuality(option.value)}
+                />
+              ))}
+            </View>
+            <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, marginTop: 8 }]}>
+              {MEDIA_QUALITY_OPTIONS.find((option) => option.value === quality)?.detail}
+            </Text>
+          </>
+        ) : (
+          <Notice
+            tone="info"
+            text="Videos upload at the resolution your camera or library recorded — this build does not re-encode video on the device."
+          />
+        )}
       </ClayCard>
 
       <ClayCard style={{ padding: 20 }} elevated="soft">

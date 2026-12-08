@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  AppState,
+  BackHandler,
   Easing,
   PanResponder,
   Platform,
@@ -12,7 +14,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import type { NeonClient } from '../../lib/neon';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -104,6 +106,44 @@ export default function ReelyxScreen() {
   const [unfollowTarget, setUnfollowTarget] = useState<ReelyxAuthor | null>(null);
   const [followBusy, setFollowBusy] = useState(false);
   const [hovered, setHovered] = useState(false);
+  const [screenFocused, setScreenFocused] = useState(true);
+  const [appActive, setAppActive] = useState(() => AppState.currentState !== 'background' && AppState.currentState !== 'inactive');
+
+  // Pause the active clip when the route is covered (e.g. comments pushed a
+  // modal) or when the app is backgrounded. Only the visible ReelStage should
+  // ever own audio.
+  useFocusEffect(
+    useCallback(() => {
+      setScreenFocused(true);
+      return () => setScreenFocused(false);
+    }, []),
+  );
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      setAppActive(state === 'active');
+    });
+    return () => subscription.remove();
+  }, []);
+
+  // Android hardware back: close overlays first, then return to Home instead of
+  // letting the tab container pop and close the app unexpectedly.
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !screenFocused) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (commentsOpen) {
+        setCommentsOpen(false);
+        return true;
+      }
+      if (unfollowTarget) {
+        setUnfollowTarget(null);
+        return true;
+      }
+      router.replace(ROUTES.home);
+      return true;
+    });
+    return () => subscription.remove();
+  }, [commentsOpen, screenFocused, unfollowTarget]);
 
   const lastNavRef = useRef(0);
   const loadingMoreRef = useRef(false);
@@ -117,6 +157,7 @@ export default function ReelyxScreen() {
   const activeVideo = videos[currentIndex] ?? null;
   const isFirst = currentIndex <= 0;
   const isLast = videos.length === 0 || currentIndex >= videos.length - 1;
+  const shouldPlay = !paused && !commentsOpen && screenFocused && appActive;
 
   useEffect(() => {
     videosRef.current = videos;
@@ -731,7 +772,7 @@ export default function ReelyxScreen() {
               <ReelStage
                 key={activeVideo.id}
                 reelyx={activeVideo}
-                paused={paused || commentsOpen}
+                paused={!shouldPlay}
                 playback={playback}
                 onTogglePause={() => setPaused((value) => !value)}
                 onToggleMute={() => persistPlayback({ ...playbackRef.current, muted: !playbackRef.current.muted })}
@@ -773,7 +814,7 @@ export default function ReelyxScreen() {
               <ReelStage
                 key={activeVideo.id}
                 reelyx={activeVideo}
-                paused={paused || commentsOpen}
+                paused={!shouldPlay}
                 playback={playback}
                 onTogglePause={() => setPaused((value) => !value)}
                 onToggleMute={() => persistPlayback({ ...playbackRef.current, muted: !playbackRef.current.muted })}

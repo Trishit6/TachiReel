@@ -22,6 +22,25 @@ const MIME_EXTENSIONS: Record<string, string> = {
 
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
+/** Thrown when a caller aborts an in-flight upload. */
+export class UploadCancelledError extends Error {
+  constructor() {
+    super('Upload cancelled.');
+    this.name = 'UploadCancelledError';
+  }
+}
+
+export function isUploadCancelled(error: unknown): error is UploadCancelledError {
+  return error instanceof UploadCancelledError || (error instanceof Error && error.name === 'UploadCancelledError');
+}
+
+export type UploadOptions = {
+  /** Called with a 0..1 fraction as the request body is sent. */
+  onProgress?: (fraction: number) => void;
+  /** Abort the upload (e.g. the user taps Cancel). */
+  signal?: AbortSignal;
+};
+
 export type MediaUsageBucket = { bucket: MediaBucket; objects: number; bytes: number };
 export type MediaUsageOrphan = { bucket: string; path: string; size: number; last_modified: string };
 export type MediaUsage = {
@@ -168,20 +187,86 @@ export async function deleteMedia(bucket: MediaBucket, paths: string[]): Promise
   await callSigner('/delete', { bucket, paths: unique });
 }
 
+/**
+ * PUT a presigned object with progress + cancellation.
+ *
+ * `fetch` cannot report request-body progress on React Native, so the actual
+ * transfer uses XMLHttpRequest (available in both Hermes and browsers) and
+ * falls back to fetch where XHR is unavailable.
+ */
+function putObject(
+  url: string,
+  body: Blob | ArrayBuffer,
+  contentType: string,
+  options: UploadOptions = {},
+): Promise<void> {
+  if (options.signal?.aborted) return Promise.reject(new UploadCancelledError());
+
+  if (typeof XMLHttpRequest === 'undefined') {
+    return fetch(url, {
+      method: 'PUT',
+      headers: { 'content-type': contentType },
+      body: body as BodyInit,
+      signal: options.signal,
+    }).then((response) => {
+      if (!response.ok) throw new Error(`Upload failed (${response.status}).`);
+      options.onProgress?.(1);
+    });
+  }
+
+  return new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const signal = options.signal;
+
+    const cleanup = () => {
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => xhr.abort();
+
+    xhr.open('PUT', url);
+    xhr.setRequestHeader('content-type', contentType);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        options.onProgress?.(Math.min(1, event.loaded / event.total));
+      }
+    };
+    xhr.onload = () => {
+      cleanup();
+      if (xhr.status >= 200 && xhr.status < 300) {
+        options.onProgress?.(1);
+        resolve();
+      } else {
+        reject(new Error(`Upload failed (${xhr.status}).`));
+      }
+    };
+    xhr.onerror = () => {
+      cleanup();
+      reject(new Error('Network error while uploading. Please try again.'));
+    };
+    xhr.ontimeout = () => {
+      cleanup();
+      reject(new Error('The upload timed out. Please try again.'));
+    };
+    xhr.onabort = () => {
+      cleanup();
+      reject(new UploadCancelledError());
+    };
+
+    signal?.addEventListener('abort', onAbort, { once: true });
+    xhr.send(body as XMLHttpRequestBodyInit);
+  });
+}
+
 export async function uploadFile(
   userId: string,
   bucket: MediaBucket,
   path: string,
   body: Blob | ArrayBuffer,
   contentType: string,
+  options: UploadOptions = {},
 ): Promise<{ path: string; contentType: string }> {
   const { url } = await createUploadUrl(bucket, path, contentType);
-  const response = await fetch(url, {
-    method: 'PUT',
-    headers: { 'content-type': contentType },
-    body: body as BodyInit,
-  });
-  if (!response.ok) throw new Error(`Upload failed (${response.status}).`);
+  await putObject(url, body, contentType, options);
   return { path, contentType };
 }
 
@@ -190,17 +275,14 @@ export async function uploadAsset(
   userId: string,
   asset: ImagePickerAsset,
   bucket: MediaBucket = 'post-media',
+  options: UploadOptions = {},
 ): Promise<{ path: string; contentType: string }> {
   const contentType = asset.mimeType ?? (asset.type === 'video' ? 'video/mp4' : 'image/jpeg');
   const path = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${fileExtension(asset)}`;
   const { url } = await createUploadUrl(bucket, path, contentType);
   const body = await readAssetBody(asset);
-  const response = await fetch(url, {
-    method: 'PUT',
-    headers: { 'content-type': contentType },
-    body: body as BodyInit,
-  });
-  if (!response.ok) throw new Error(`Upload failed (${response.status}).`);
+  if (options.signal?.aborted) throw new UploadCancelledError();
+  await putObject(url, body, contentType, options);
   return { path, contentType };
 }
 

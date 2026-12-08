@@ -1,3 +1,5 @@
+// Must stay first: auth modules touch `crypto` while they are being imported.
+import '../lib/web-crypto-polyfill';
 import { useMemo } from 'react';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';

@@ -71,7 +71,18 @@ Apply in order from the Neon SQL editor or `psql`:
     per-user `user_notices`, and authorized audit export. The scheduled
     `process_due_account_deletions(integer)` processor must be called with the
     service role (never the app); admins can also approve/execute requests from
-    `/admin/deletion-requests`. Apply it last and re-apply it freely.
+    `/admin/deletion-requests`. Apply it after v8 and re-apply it freely.
+11. `neon/oversight_v10.sql` — additive follow-request queue and media-audit
+    permission. Apply it after v9 and re-apply it freely.
+12. `neon/demo_v11.sql` — **optional** demo registry for
+    `scripts/seed-demo.mjs`. It does not add app tables: it records which rows
+    belong to a seeded demo dataset so cleanup can remove only those. RLS is on
+    with no policies and the client roles are revoked. Apply it after v10 if you
+    want the friends-testing dataset; see [DEMO-DATA.md](./DEMO-DATA.md).
+
+The Data API's **Grant public schema access** toggle is what gives the
+`authenticated`/`anonymous` roles table privileges. If you re-enable it after
+`demo_v11.sql`, re-apply `demo_v11.sql` so the registry revokes stay in place.
 
 Changes from the old Supabase schema:
 

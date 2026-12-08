@@ -39,7 +39,25 @@ create index if not exists posts_media_review_created_idx
 -- Reelyx/feed interactions.
 create index if not exists post_likes_post_user_idx on public.post_likes(post_id, user_id);
 create index if not exists saved_posts_user_post_idx on public.saved_posts(user_id, post_id);
-create index if not exists post_views_post_viewed_idx on public.post_views(post_id, viewed_at desc);
+
+-- post_views gained a `viewed_at` timestamp in some deployments and a
+-- `viewed_on` date in features_v3. Index whichever column this database has so
+-- the migration is safe on fresh and upgraded schemas alike.
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+     where table_schema = 'public' and table_name = 'post_views' and column_name = 'viewed_at'
+  ) then
+    execute 'create index if not exists post_views_post_viewed_idx on public.post_views(post_id, viewed_at desc)';
+  elsif exists (
+    select 1 from information_schema.columns
+     where table_schema = 'public' and table_name = 'post_views' and column_name = 'viewed_on'
+  ) then
+    execute 'create index if not exists post_views_post_viewed_idx on public.post_views(post_id, viewed_on desc)';
+  end if;
+end
+$$;
 
 -- Comments thread loading.
 create index if not exists comments_post_created_asc_idx on public.comments(post_id, created_at asc);

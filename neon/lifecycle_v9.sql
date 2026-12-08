@@ -633,6 +633,14 @@ begin
     return coalesce(new, old);
   end if;
 
+  -- Account deletion removes the profile first and cascades to posts/comments/
+  -- follows/likes. Skip activity rows whose owner is already gone: the insert
+  -- would otherwise violate user_activity_events.user_id -> profiles(id) and
+  -- abort the deletion.
+  if v_user is not null and not exists (select 1 from public.profiles where id = v_user) then
+    return coalesce(new, old);
+  end if;
+
   if v_user is not null then
     insert into public.user_activity_events (user_id, actor_id, event, metadata)
     values (v_user, v_actor, v_event, coalesce(v_meta, '{}'::jsonb));

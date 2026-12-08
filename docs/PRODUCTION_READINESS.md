@@ -5,7 +5,8 @@ This document describes what was verified in-repo, what is configured by code, a
 ## Deployment model (inspect before deploying)
 
 - **Web frontend**: Expo Router static web export (`npx expo export --platform web`, output `dist/`). Can be hosted on static hosting/CDN that supports SPA-style fallback for client routes as needed.
-- **Mobile app**: Expo/React Native app (`expo start` / EAS or native builds). EAS is **not configured** (`eas.json` absent).
+- **Mobile app**: Expo/React Native app. EAS profiles live in `eas.json`;
+  local and EAS Android builds are documented in `ANDROID.md`.
 - **Database/Auth**: Neon PostgreSQL + Neon Data API + Neon Auth. The app uses `@neon/neon-js` (Supabase-compatible adapter) against `EXPO_PUBLIC_NEON_URL`.
 - **Media storage**: private Cloudflare R2 bucket behind `workers/media` (presign/upload/download/delete). R2 is required for real uploads; Neon is not file storage.
 - **Support assistant**: Deno function `functions/tachireel-support-chat` (separate deployment). Requires server-only secrets.
@@ -51,6 +52,7 @@ Apply in order on an existing database (all additive/idempotent except base sche
 9. `neon/follows_v8.sql`
 10. `neon/lifecycle_v9.sql` (account lifecycle, restrictions, deletion requests)
 11. `neon/oversight_v10.sql` (follow-request oversight, media audit permission check)
+12. `neon/demo_v11.sql` (optional demo dataset registry; only needed for `scripts/seed-demo.mjs`)
 
 Rules:
 - Never reset/drop production data.
@@ -88,6 +90,8 @@ Rules:
 - [ ] `npm run typecheck`
 - [ ] `npm run test`
 - [ ] `npm run verify:rbac` (local throwaway Postgres)
+- [ ] `npm run verify:demo` (local demo seed/RLS/cleanup, if shipping the demo dataset)
+- [ ] `npm run check:env` with the four production URLs
 - [ ] `npx expo export --platform web`
 - [ ] Apply DB migrations in order on staging/production branch (after backup)
 - [ ] Confirm `admin@admin.com` exists and has server-side `super_admin` role
