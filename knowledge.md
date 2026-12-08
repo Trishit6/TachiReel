@@ -10,10 +10,24 @@ center, creator tools, and a staff admin workspace. The entrypoint is
 static export with SEO metadata and a responsive shell (sidebar at >=820px,
 mobile bottom nav below).
 
-The backend is **Neon** (Data API + Neon Auth), with **Cloudflare R2** for private
-media. There is no Supabase dependency, SQL, or configuration.
-
 `App.tsx` and `index.ts` are unused template leftovers — do not add code there.
+
+### Two backends, one wired to the app
+
+- **Shipped client path:** the app in `src/lib/` talks to the **Neon Data API +
+  Neon Auth** through `@neon/neon-js/supabase` (`src/lib/neon.ts`, base URL
+  `EXPO_PUBLIC_NEON_URL`), with **Cloudflare R2** presigned by `workers/media/`.
+  SQL for this path is the `neon/*.sql` migration set. `docs/NEON.md` and
+  `docs/PRODUCTION_READINESS.md` describe it.
+- **New self-hosted backend (in progress):** `server/` is a Hono API with
+  Drizzle ORM, self-hosted Better Auth, zod validation, SSE (`/api/stream`) and
+  Postgres-backed `background_jobs`. Its schema is `server/db/schema.ts` +
+  `drizzle/0000_init.sql` (47 tables, 18 enums). **The Expo client does not call
+  it yet** — there is no `EXPO_PUBLIC_API_URL` consumer in `src/`. Treat it as
+  partial work: `docs/NEON_MIGRATION.md` is a tooling-and-procedure guide, not a
+  record of a completed migration.
+
+`tsconfig.json` includes `server/`, so `npm run typecheck` covers the new API.
 
 ## Commands
 
@@ -27,45 +41,44 @@ npm run web                      # dev server, browser
 npm run ios                      # iOS simulator
 npm run android                  # Android emulator
 npm run lint                     # expo lint
-npm run typecheck                # tsc --noEmit
+npm run typecheck                # tsc --noEmit (app + server/)
 npm test                         # node:test unit tests in tests/
 npm run verify:rbac              # throwaway local PostgreSQL RBAC + feature assertions
-npm run seed:super-admin         # grant the existing admin@admin.com role
+npm run seed:super-admin         # grant the existing admin@admin.com role (DATABASE_URL)
 npm run deletions:run            # complete due deletion requests (DATABASE_URL)
-npm run media:dev                # R2 signer Worker locally
+npm run media:dev                # R2 signer Worker locally (wrangler)
 npm run media:deploy             # deploy the R2 signer Worker
-npx expo install <package>      # add deps with SDK-compatible versions
+npx expo install <package>      # add app deps with SDK-compatible versions
 npx expo-doctor                  # dependency/config health check
 npx expo export --platform web  # static web export into dist/
 ```
 
-- `start`/`web`/`ios`/`android` first run `scripts/free-dev-port.mjs`, which stops
-  only a stale Metro `expo start` process from this repo holding port 8081 (verified
-  via its command line); an unrelated service on 8081 is reported, not killed. If a
-  dev server looks stale, restart with `npx expo start --clear`.
+- `start`/`web`/`ios`/`android` first run `scripts/free-dev-port.mjs`, which
+  stops only a stale Metro `expo start` process from this repo holding port 8081
+  (verified via its command line); an unrelated service on 8081 is reported, not
+  killed. Set `EXPO_DEV_PORT` to change the port. Restart with
+  `npx expo start --clear` after cache/module-resolution errors.
 - Run both `npm run lint` and `npm run typecheck` before declaring work done.
 - `npm test` runs `node --experimental-strip-types --test tests/*.test.ts`
   (`tests/env.test.ts`, `playback.test.ts`, `routes.test.ts`). These import pure
   `.ts` modules from `src/lib/` with explicit extensions and need no bundler.
   `tests/` is excluded from `tsconfig.json`, so `typecheck` does not cover them.
   `jest` is in `package.json` but unused — do not add jest config.
-- `npm run verify:rbac` creates a temporary PostgreSQL cluster (`PG_BIN` overrides
-  the auto-detected binary directory), stubs local `auth.uid()` and
-  `neon_auth.user`, applies `schema.sql` -> `admin_schema.sql` ->
+- `npm run verify:rbac` creates a temporary PostgreSQL cluster (`PG_BIN`
+  overrides the auto-detected binary directory), stubs local `auth.uid()` and
+  `neon_auth.user`, applies `neon/schema.sql` -> `admin_schema.sql` ->
   `admin_rbac_v2.sql` -> `features_v3.sql` -> `privacy_v4.sql` ->
   `privacy_v5.sql` -> `lifecycle_v9.sql` -> `oversight_v10.sql`, re-applies the
-  idempotent migrations, then runs `neon/tests/rbac_local.sql`,
-  `features_local.sql`, `privacy_local.sql`, `privacy_v5_local.sql`,
-  `lifecycle_local.sql`, and `oversight_v10_local.sql`. It
-  does **not** apply `perf_v6.sql`, `creator_v7.sql`, or `follows_v8.sql`, and
-  never touches a live Neon project, Data API, Neon Auth, R2, or the support
-  function. The suite reports 96 PASS notices and fails on any `FAIL:` or
-  statement error.
-- `npm run seed:super-admin` needs a server-only `DATABASE_URL`. It requires
-  `admin@admin.com` to have signed up and opened the app once, grants only that
-  existing account's `super_admin` role, creates no users, and is idempotent.
-- `src/lib/database.types.ts` is not in this checkout. `src/lib/admin.ts` holds
-  hand-maintained payload types; do not treat it as generated.
+  idempotent migrations, then runs `neon/tests/*_local.sql`. It does **not**
+  apply `perf_v6.sql`, `creator_v7.sql`, or `follows_v8.sql`, and never touches a
+  live Neon project, Data API, Neon Auth, R2, or the support function. On Windows
+  the embedded-binary fallback (`@embedded-postgres/linux-x64`) is Linux-only, so
+  set `PG_BIN` to a directory containing `initdb`, `pg_ctl`, and `psql`.
+- `npm run seed:super-admin` needs a server-only `DATABASE_URL` and the fixed
+  `admin@admin.com` account to exist (sign up first). It grants only that
+  account's `super_admin` role, creates no users, and is idempotent.
+- `npm run deletions:run` also needs server-only `DATABASE_URL`; it calls
+  `public.process_due_account_deletions()` and supports `--limit` / `--dry-run`.
 - `tsconfig.json` excludes `tests/`, `functions/`, `workers/`, and `neon/`. The
   Deno support function is reviewed against Deno APIs (`Deno.serve`, `Deno.env`,
   `https://esm.sh/...`), not Node. The Worker uses Cloudflare's
@@ -99,11 +112,11 @@ npx expo export --platform web  # static web export into dist/
   - `admin/` — staff workspace routes (`dashboard`, `users`, `posts`,
     `comments`, `reelyx`, `reports`, `tickets`, `roles`, `administrators`,
     `community`, `security`, `audit`, `analytics`, `notifications`, `settings`,
-    `profile`, `login`, `index`)
+    `profile`, `deletion-requests`, `follow-requests`, `media`, `login`, `index`)
   - `+html.tsx` / `+not-found.tsx` — reserved Expo Router web filenames; keep
-    the `+` prefix. `+html.tsx` is the document shell: preloaded WOFF2 `@font-face`
-    rules, theme-before-paint script, JSON-LD structured data, not-found metadata;
-    `+not-found.tsx` is the in-app fallback
+    the `+` prefix. `+html.tsx` is the document shell: preloaded WOFF2
+    `@font-face` rules, theme-before-paint script, JSON-LD structured data,
+    not-found metadata
 - `src/components/` — `AppShell`, `Brand`, `ClayCard`, `ClayIllustration`,
   `PostCard`, `ProfileView`, `ProfileMenu`, `FollowListScreen`, `ChatWindow`,
   `GlobalLikeButton`, `ReelyxCommentsSheet`, `SemanticHeading`, `ui.tsx`
@@ -122,36 +135,39 @@ npx expo export --platform web  # static web export into dist/
   `messages`, `admin`, `creator`, `moderation`, `support`, `support-content`,
   `upload`, `search`, `share`, `site`, `seo`, `speech`, `format`, `storage`,
   `a11y`, `routes` (canonical `ROUTES`/`reelyxHref`/`profileHref`), `likes` +
-  `like-store` + `use-like-action` (shared like state), `playback` +
-  `playback-prefs`, `lifecycle` (self-service deactivation/deletion and
-  account notices), `demo-data`, `demo-session`, `session.tsx`, and `auth.ts`
-- `neon/` — migrations in apply order: `schema.sql` (fresh setup only),
-  `admin_schema.sql`, `admin_rbac_v2.sql`, `features_v3.sql`,
-  `privacy_v4.sql`, `privacy_v5.sql`, `perf_v6.sql` (user playback settings +
-  indexes), `creator_v7.sql` (drafts/scheduling, collections, playlists, pins),
-  `follows_v8.sql` (profile-scoped follower/following list RPCs respecting
-  privacy, blocks, consent), `lifecycle_v9.sql` (deactivated/banned states,
-  temporary suspension, RLS-enforced post/comment/message restrictions,
-  deletion requests with grace period, admin notes, activity events, user
-  notices, audit export), `oversight_v10.sql` (read-only follow-request queue and
-  the server-side media-audit permission check). Tests in
+  `like-store` + `use-like-action`, `playback` + `playback-prefs`, `lifecycle`,
+  `like-sound` (`expo-audio`), `demo-data`, `demo-session`, `session.tsx`, and
+  `auth.ts`
+- `neon/` — migrations for the shipped client backend in apply order:
+  `schema.sql` (fresh setup only), `admin_schema.sql`, `admin_rbac_v2.sql`,
+  `features_v3.sql`, `privacy_v4.sql`, `privacy_v5.sql`, `perf_v6.sql` (user
+  playback settings + indexes), `creator_v7.sql` (drafts/scheduling,
+  collections, playlists, pins), `follows_v8.sql` (profile-scoped follower lists
+  respecting privacy/blocks/consent), `lifecycle_v9.sql` (deactivated/banned
+  states, suspension, deletion requests, admin notes, notices, audit export),
+  `oversight_v10.sql` (follow-request queue, media-audit permission). Tests in
   `neon/tests/*_local.sql`.
+- `server/` — new Hono API (not yet consumed by the app): `app.ts` route wiring
+  and CORS, `index.ts` HTTP server + graceful shutdown, `auth.ts` Better Auth,
+  `rbac.ts` permission matrix, `middleware.ts` (body limit, rate limit, logging,
+  errors), `http.ts` envelopes, `routes/` (`auth`, `social`, `support`,
+  `reports`, `admin`, `media`, `stream`), `services/` (`env`, `events`, `jobs`,
+  `mail`, `storage`), `worker.ts` background-job runner, `db/` Drizzle schema and
+  pooled `pg` client. Migrations: `drizzle/0000_init.sql` via `drizzle.config.ts`.
 - `workers/media/` — Cloudflare Worker that presigns R2 uploads/downloads and
   deletes; verifies Neon Auth JWTs
 - `functions/tachireel-support-chat/` — Deno support assistant; verifies the
   caller JWT, owns chat storage, talks to Neon directly with server-only secrets
-- `docs/NEON.md` — full backend setup; `docs/PRODUCTION_READINESS.md` —
-  deployment model, env matrix, backup and release checklist.
-- `nginx/tachireel.conf` — reference reverse proxy for the Expo dev server on 8081
-  (WebSocket upgrades, 50 MB body limit); not installed into `/etc/nginx`.
+- `nginx/tachireel.conf` — reference reverse proxy for the Expo dev server on
+  8081 (WebSocket upgrades, 50 MB body limit); not installed into `/etc/nginx`.
 
 ## Design system
 
-- **Warm Editorial x Modern Social.** Light: `#F5F1E9` background, white surfaces,
-  sage accent `#657457`. Dark: olive-charcoal `#20221F`/`#30332E` with lighter
-  sage `#A5B294`. Secondary accent is terracotta `#9A5A43` (light) / `#D2947D`
-  (dark). `colors.ts` also keeps legacy aliases (`sage`, `mint`, `peach`,
-  `butter`, `ink`, `muted`) used by older screens.
+- **Warm Editorial x Modern Social.** Light: `#F5F1E9` background, white
+  surfaces, sage accent `#657457`. Dark: olive-charcoal `#20221F`/`#30332E` with
+  lighter sage `#A5B294`. Secondary accent is terracotta `#9A5A43` (light) /
+  `#D2947D` (dark). `colors.ts` also keeps legacy aliases (`sage`, `mint`,
+  `peach`, `butter`, `ink`, `muted`) used by older screens.
 - Body type is **Plus Jakarta Sans**; display type is **Bricolage Grotesque 800**
   (the display face is only bundled at 800).
 - Web fonts are preloaded WOFF2 `@font-face` rules in `src/app/+html.tsx` from
@@ -164,7 +180,7 @@ npx expo export --platform web  # static web export into dist/
   mismatch; `+html.tsx` sets `tachireel-dark`/`tachireel-light` before first paint.
 - Icons are `@expo/vector-icons` (Feather / Ionicons).
 
-## Backend and auth
+## Backend and auth (shipped client path)
 
 - Neon is optional at runtime. `src/lib/env.ts` (`getPublicEnv`) reads and
   validates the `EXPO_PUBLIC_*` URLs (throws on malformed values, falls back to
@@ -179,9 +195,9 @@ npx expo export --platform web  # static web export into dist/
 - `updateUser({ password })` is **not** supported. Use `src/lib/auth.ts`:
   `changePassword(current, next)` and `resetPassword(token, next)` on
   `/reset-password`. Better Auth reset emails carry a `token` query param.
-- Better Auth keeps its session in cookies. Browsers handle them; React Native has
-  no cookie jar, so `neon.ts` replays cookies through a custom fetch persisted in
-  SecureStore (`tachireel.neon.cookies`).
+- Better Auth keeps its session in cookies. Browsers handle them; React Native
+  has no cookie jar, so `neon.ts` replays cookies through a custom fetch
+  persisted in SecureStore (`tachireel.neon.cookies`).
 - Without Neon the app runs in explicitly labelled **Preview mode** using
   `src/lib/demo-data.ts`. Demo login is `admin@admin.com` / `password`; the demo
   session is in-memory (reload returns to login) and only activates when Neon is
@@ -189,24 +205,28 @@ npx expo export --platform web  # static web export into dist/
 - Local preferences use SecureStore on native and `localStorage` on web via
   `src/lib/storage.ts`. Never import `expo-secure-store` directly in
   screens/components (breaks web).
-- Env (`.env.example`): `EXPO_PUBLIC_NEON_URL`, `EXPO_PUBLIC_MEDIA_SIGN_URL`,
-  `EXPO_PUBLIC_SUPPORT_CHAT_URL`, `EXPO_PUBLIC_APP_URL`,
-  `EXPO_PUBLIC_MUX_PLAYBACK_DOMAIN` (unused), plus server-only `DATABASE_URL`,
-  `NEON_AUTH_JWKS_URL`, `SUPPORT_AI_API_KEY`, `SUPPORT_AI_MODEL`.
-- Migration order: `schema.sql` -> `admin_schema.sql` -> `admin_rbac_v2.sql` ->
-  `features_v3.sql` -> `privacy_v4.sql` -> `privacy_v5.sql` -> `perf_v6.sql` ->
-  `creator_v7.sql` -> `follows_v8.sql` -> `lifecycle_v9.sql` ->
-  `oversight_v10.sql`. Only the "Redesign additions" appendix in
-  `schema.sql` is safe to re-apply. Re-applying `admin_schema.sql` after v2
-  deliberately fails (anti-downgrade) — re-apply `admin_rbac_v2.sql` onward.
+- Env (`.env.example`): client `EXPO_PUBLIC_NEON_URL`,
+  `EXPO_PUBLIC_MEDIA_SIGN_URL`, `EXPO_PUBLIC_SUPPORT_CHAT_URL`,
+  `EXPO_PUBLIC_APP_URL`, `EXPO_PUBLIC_MUX_PLAYBACK_DOMAIN` (unused), plus new-API
+  `EXPO_PUBLIC_API_URL`; server-only `DATABASE_URL`, `DIRECT_URL`, `APP_URL`,
+  `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, SMTP, `S3_*`, `SUPPORT_AI_API_KEY`,
+  `SUPPORT_AI_MODEL`, `SUPER_ADMIN_*`, `PORT`, `ALLOWED_ORIGINS`,
+  `JOB_POLL_MS`, `SSE_HEARTBEAT_MS`.
+- Migration order for `neon/`: `schema.sql` -> `admin_schema.sql` ->
+  `admin_rbac_v2.sql` -> `features_v3.sql` -> `privacy_v4.sql` ->
+  `privacy_v5.sql` -> `perf_v6.sql` -> `creator_v7.sql` -> `follows_v8.sql` ->
+  `lifecycle_v9.sql` -> `oversight_v10.sql`. Only the "Redesign additions"
+  appendix in `schema.sql` is safe to re-apply. Re-applying `admin_schema.sql`
+  after v2 deliberately fails (anti-downgrade) — re-apply `admin_rbac_v2.sql`
+  onward.
 - Profiles reference `neon_auth.user(id)`, and signup calls the security-definer
   `public.create_profile(...)` RPC. It derives `is_minor` from the DOB, rejects
   missing/invalid DOB, and sets consent, status, and visibility server-side.
   There is no `auth.users` trigger.
 - Follows and privacy go through RPCs (`follow_user`, `unfollow_user`,
   `cancel_follow_request`, `get_follow_state`, `respond_to_follow_request`,
-  `remove_follower`, `set_my_privacy`; v8 adds profile follower/following lists).
-  Do not write `follows` or `profiles.profile_visibility` directly.
+  `remove_follower`, `set_my_privacy`). Do not write `follows` or
+  `profiles.profile_visibility` directly.
 - Admin roles/permissions are enforced server-side. The UI matrix in
   `src/lib/admin.ts` must stay in sync with `private.admin_permissions_for_role()`;
   every admin RPC rechecks permissions in Postgres. Bootstrap the first
@@ -221,8 +241,33 @@ npx expo export --platform web  # static web export into dist/
   `NEON_AUTH_JWKS_URL`, presigns 15-minute uploads and 60s–7d downloads, and
   owns deletes. It stores no database access; RLS still decides row visibility.
 
+### New API (`server/`)
+
+- Auth is self-hosted Better Auth (`server/auth.ts`) with its own
+  `users`/`accounts`/`sessions` tables; authorization is DB-backed RBAC
+  (`server/rbac.ts` + admin tables), rechecked on every admin route.
+- `server/db/client.ts` uses `pg.Pool` from `DATABASE_URL`; DDL should use the
+  unpooled `DIRECT_URL`. `drizzle.config.ts` currently reads only `DATABASE_URL`
+  and there is **no** `db:migrate` script yet — `docs/NEON_MIGRATION.md` records
+  this gap rather than a working migration command.
+- `scripts/verify-neon-schema.ts` checks the Drizzle schema against a database;
+  `scripts/bootstrap-super-admin.ts` seeds the first `super_admin` (requires
+  `SUPER_ADMIN_PASSWORD` once); `scripts/migrate-supabase-to-neon.ts` is a
+  dry-run-by-default data importer.
+- SSE fan-out is in-process (single instance); background jobs are claimed from
+  `background_jobs` with `FOR UPDATE SKIP LOCKED`.
+
 ## Gotchas
 
+- **Typed routes go stale.** `.expo/types/router.d.ts` is generated by
+  `expo start`. `tsc --noEmit` fails with "not assignable to type `/...`" for
+  routes that exist in `src/app/` but are missing from that file; start Metro (or
+  delete `.expo/types`) to regenerate before debugging those errors.
+- **Don't let one workstream's `package.json` overwrite the other's.** The app
+  needs `@neon/neon-js`, `expo-audio`, `@neondatabase/serverless`, and the
+  `test`/`deletions:run`/`media:*` scripts; the new API needs
+  `hono`/`@hono/node-server`/`drizzle-orm`/`drizzle-kit`/`better-auth`/`pg`/
+  `zod`/`tsx`/`@aws-sdk/*`. Merge both sets; do not replace.
 - **Posts are invisible until reviewed.** New posts default to
   `sensitive_review_status = 'pending'`, but RLS only exposes `'safe'` posts. A
   new post will not appear in feeds until a moderation/service-role step flips it.
@@ -255,7 +300,8 @@ npx expo export --platform web  # static web export into dist/
   fetched posts (`seedLikeStates`) rather than keeping per-screen like state.
 - **Playback prefs** (`playback-prefs.ts`) clamp volume to 0..1 and default to
   muted; the v6 `user_settings.playback_prefs` JSONB mirrors the same shape.
-  Keep the two in sync when adding fields.
+  `src/lib/like-sound.ts` uses `expo-audio` (also declared as an `app.json`
+  plugin), so it is a required dependency, not optional polish.
 - **Web style arrays:** when composing style arrays for
   `PressableScale`/`ClayCard`, flatten with `.filter(Boolean)`. Hermes Web throws
   `TypeError: Failed to set an indexed property [0] on 'CSSStyleDeclaration'`
@@ -278,13 +324,17 @@ npx expo export --platform web  # static web export into dist/
 
 ## Reference
 
-- `README.md` — stack/setup overview.
+- `README.md` — stack/setup overview for the shipped Neon client path.
 - `docs/NEON.md` — env vars, Data API/Auth setup, migration order, RLS, R2
   storage, support function secrets, super-admin bootstrap.
 - `docs/PRODUCTION_READINESS.md` — deployment model, required env vars, backup,
   release checklist.
+- `docs/NEON_MIGRATION.md` — operator procedure for moving to the new Hono +
+  Drizzle + Better Auth backend (tooling/docs only; no migration performed).
+- `docs/architecture/neon-migration.md` — earlier mapping of the old Supabase
+  surface to the Neon target.
 - `workers/media/README.md` — R2 presigning Worker.
 - `functions/tachireel-support-chat/README.md` — support assistant deploy details.
-- `AGENTS.md` — agent-facing conventions. It condenses this file but is currently
-  behind on tests (`npm test` exists), `src/lib/env.ts`/`routes.ts`/likes, and
-  migrations v6–v8; trust code and this file over it.
+- `AGENTS.md` — agent-facing conventions. It describes the Neon client path and
+  does not yet cover `server/`, the new scripts, or typegen; trust the code and
+  this file over it when they diverge.

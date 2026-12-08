@@ -1,9 +1,24 @@
+import { Platform } from 'react-native';
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import { readPlaybackPrefsSync } from './playback';
 
 let player: AudioPlayer | null = null;
 let unavailable = false;
 let modeConfigured = false;
+
+/**
+ * iOS browsers (all of them use WebKit) ignore programmatic volume and warn
+ * about it, because Apple reserves volume for the hardware buttons. Desktop
+ * browsers still honour the saved volume, so only skip the assignment there.
+ */
+function canSetVolumeProgrammatically(): boolean {
+  if (Platform.OS !== 'web') return true;
+  if (typeof navigator === 'undefined') return false;
+  const userAgent = navigator.userAgent;
+  const isIOS = /iPad|iPhone|iPod/.test(userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return !isIOS;
+}
 
 function getPlayer(): AudioPlayer | null {
   if (unavailable) return null;
@@ -33,7 +48,9 @@ export function playLikeSound(): void {
   const audio = getPlayer();
   if (!audio) return;
   try {
-    audio.volume = Math.max(0, Math.min(1, prefs.volume)) * 0.75;
+    if (canSetVolumeProgrammatically()) {
+      audio.volume = Math.max(0, Math.min(1, prefs.volume)) * 0.75;
+    }
     audio.seekTo(0);
     audio.play();
   } catch {
