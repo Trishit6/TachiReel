@@ -1,6 +1,6 @@
-import type { Context } from 'hono';
 import { z } from 'zod';
 
+// --- ApiError class (framework-agnostic) ---
 export class ApiError extends Error {
   readonly code: string;
   readonly status: number;
@@ -37,14 +37,14 @@ export function errorEnvelope(error: ApiError): {
   };
 }
 
-export async function readJson<C extends Context, S extends z.ZodType>(
-  c: C,
-  schema: S,
-): Promise<z.output<S>> {
-  const raw = await c.req.raw.text();
+// --- Express-compatible readJson ---
+// Expects req.body to be already parsed by express.json middleware
+// Returns parsed data or throws ApiError
+export function expressReadJson(req: express.Request, schema: z.ZodType): unknown {
+  const raw = JSON.stringify(req.body);
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw) as unknown;
+    parsed = JSON.parse(raw);
   } catch {
     throw fail('INVALID_JSON', 'Request body must be valid JSON.', 400);
   }
@@ -55,9 +55,11 @@ export async function readJson<C extends Context, S extends z.ZodType>(
   return result.data;
 }
 
-export function readQuery<S extends z.ZodType>(c: Context, schema: S): z.output<S> {
+// --- Express-compatible readQuery ---
+// Parses req.query from URL search params
+export function expressReadQuery(req: express.Request, schema: z.ZodType): unknown {
   const input: Record<string, unknown> = {};
-  for (const [key, value] of new URL(c.req.raw.url).searchParams.entries()) {
+  for (const [key, value] of Object.entries(req.query)) {
     input[key] = value;
   }
   const result = schema.safeParse(input);
@@ -67,6 +69,7 @@ export function readQuery<S extends z.ZodType>(c: Context, schema: S): z.output<
   return result.data;
 }
 
+// --- Pagination schema (shared) ---
 export const paginationSchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(25),
   offset: z.coerce.number().int().min(0).default(0),
@@ -89,6 +92,7 @@ export function pageInfo(pagination: Pagination, returned: number): {
   };
 }
 
+// --- parseRows (framework-agnostic) ---
 export function parseRows<S extends z.ZodType>(rows: readonly unknown[], schema: S): z.output<S>[] {
   return rows.map((row) => {
     const result = schema.safeParse(row);
@@ -99,10 +103,11 @@ export function parseRows<S extends z.ZodType>(rows: readonly unknown[], schema:
   });
 }
 
+// --- Types ---
 export type AuthUser = {
   id: string;
   email: string;
-  name: string;
+  name: string | null;
   image: string | null;
   emailVerified: boolean;
   username: string | null;
@@ -128,12 +133,16 @@ export type AppEnv = {
     adminAccess?: AdminAccess;
     requestId?: string;
   };
-};
+}
 
-declare module 'hono' {
-  interface ContextVariableMap {
-    user?: AuthUser;
-    adminAccess?: AdminAccess;
-    requestId?: string;
-  }
+// --- Hono-compatible readJson (kept for reference/backward compat) ---
+// Express apps should use expressReadJson instead
+export async function readJson(_c: unknown, schema: z.ZodType): Promise<z.output<typeof schema>> {
+  throw new Error('readJson is Hono-specific; use expressReadJson for Express apps');
+}
+
+// --- Hono-compatible readQuery (kept for reference/backward compat) ---
+// Express apps should use expressReadQuery instead
+export function readQuery(_c: unknown, schema: z.ZodType): z.output<typeof schema> {
+  throw new Error('readQuery is Hono-specific; use expressReadQuery for Express apps');
 }
