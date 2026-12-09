@@ -8,7 +8,7 @@ This document describes what was verified in-repo, what is configured by code, a
 - **Mobile app**: Expo/React Native app. EAS profiles live in `eas.json`;
   local and EAS Android builds are documented in `ANDROID.md`.
 - **Database/Auth**: Neon PostgreSQL + Neon Data API + Neon Auth. The app uses `@neon/neon-js` (Supabase-compatible adapter) against `EXPO_PUBLIC_NEON_URL`.
-- **Media storage**: private Cloudflare R2 bucket behind `workers/media` (presign/upload/download/delete). R2 is required for real uploads; Neon is not file storage.
+- **Media storage**: private Neon Object Storage buckets (`avatars`, `post-media`, `support-attachments`) behind `workers/media` (presign/upload/download/delete).
 - **Support assistant**: Deno function `functions/tachireel-support-chat` (separate deployment). Requires server-only secrets.
 
 Do **not** assume frontend and backend deploy to the same platform.
@@ -17,7 +17,7 @@ Do **not** assume frontend and backend deploy to the same platform.
 
 ### App (public, safe to expose to client bundle)
 - `EXPO_PUBLIC_NEON_URL` - Neon Data API/Auth base URL.
-- `EXPO_PUBLIC_MEDIA_SIGN_URL` - deployed R2 signer Worker URL.
+- `EXPO_PUBLIC_MEDIA_SIGN_URL` - deployed media signer Worker URL.
 - `EXPO_PUBLIC_SUPPORT_CHAT_URL` - deployed support assistant URL.
 - `EXPO_PUBLIC_APP_URL` - public app origin (share/guardian/SEO links).
 
@@ -29,7 +29,7 @@ Optional/unused:
 - `NEON_AUTH_JWKS_URL` - Neon Auth JWKS URL (media worker/support function JWT verification).
 - `SUPPORT_AI_API_KEY` - support assistant provider key.
 - `SUPPORT_AI_MODEL` - optional (default `gpt-4o-mini`).
-- R2 worker secrets: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `NEON_AUTH_JWKS_URL`, optional `APP_ORIGIN`.
+- Media Worker secrets: `S3_ENDPOINT`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `NEON_AUTH_JWKS_URL`, optional `DATABASE_URL`, optional `APP_ORIGIN`.
 
 ## Startup/config behavior
 
@@ -98,7 +98,7 @@ Rules:
 - [ ] Verify sign-in/sign-out/password reset on staging
 - [ ] Verify private account/follow request visibility
 - [ ] Verify Reelyx playback/mute/volume persistence
-- [ ] Verify uploads/downloads with configured R2 worker
+- [ ] Verify uploads/downloads with the configured media Worker
 - [ ] Verify support assistant/tickets with configured function + secrets
 - [ ] Schedule `npm run deletions:run` (or the provided GitHub Action) with a server-only `DATABASE_URL`
 - [ ] Redeploy `workers/media` with `DATABASE_URL` and verify `/admin/media`

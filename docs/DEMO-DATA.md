@@ -37,7 +37,7 @@ removes only demo-owned rows.
    psql "$DIRECT_URL" -f neon/demo_v11.sql
    ```
 
-3. The R2 signing Worker is deployed and `EXPO_PUBLIC_MEDIA_SIGN_URL` points at
+3. The media signing Worker is deployed and `EXPO_PUBLIC_MEDIA_SIGN_URL` points at
    it.
 4. You have an operator account in Neon Auth (your own account, with a real
    password). Do **not** use a demo account for uploads — demo accounts cannot
@@ -88,7 +88,7 @@ npm run media:demo:upload
 ```
 
 The script signs in as the operator, calls `POST /sign-upload` for each object,
-uploads to R2, then verifies a `POST /sign-download` URL with a `HEAD` request.
+uploads to object storage, then verifies a `POST /sign-download` URL with a `HEAD` request.
 Objects land under `<operator-user-id>/demo/...`, which is the Worker's required
 per-user prefix.
 
@@ -159,8 +159,8 @@ Cleanup removes demo engagement, follows, reports, tickets, notices,
 notifications, audit rows, collections/playlists and admin roles, then deletes
 the demo auth users. Real accounts, posts and media rows are never selected.
 
-Uploaded R2 objects are **not** deleted automatically. After cleanup, remove
-`<operator-user-id>/demo/` from the R2 bucket with your normal storage tooling.
+Uploaded objects are **not** deleted automatically. After cleanup, remove
+`<operator-user-id>/demo/` from the bucket with your normal storage tooling.
 
 ## Local verification (no hosted backend required)
 

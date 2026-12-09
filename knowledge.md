@@ -16,64 +16,91 @@ mobile bottom nav below).
 
 - **Shipped client path:** the app in `src/lib/` talks to the **Neon Data API +
   Neon Auth** through `@neon/neon-js/supabase` (`src/lib/neon.ts`, base URL
-  `EXPO_PUBLIC_NEON_URL`), with **Cloudflare R2** presigned by `workers/media/`.
-  SQL for this path is the `neon/*.sql` migration set. `docs/NEON.md` and
-  `docs/PRODUCTION_READINESS.md` describe it.
+  `EXPO_PUBLIC_NEON_URL`), with **Neon Object Storage** presigned by `workers/media/`.
+  SQL for this path is the `neon/*.sql` migration set, applied with
+  `npm run db:migrate`. `docs/NEON.md` and `docs/PRODUCTION_READINESS.md`
+  describe it.
 - **New self-hosted backend (in progress):** `server/` is a Hono API with
   Drizzle ORM, self-hosted Better Auth, zod validation, SSE (`/api/stream`) and
   Postgres-backed `background_jobs`. Its schema is `server/db/schema.ts` +
-  `drizzle/0000_init.sql` (47 tables, 18 enums). **The Expo client does not call
-  it yet** — there is no `EXPO_PUBLIC_API_URL` consumer in `src/`. Treat it as
-  partial work: `docs/NEON_MIGRATION.md` is a tooling-and-procedure guide, not a
-  record of a completed migration.
+  `drizzle/0000_init.sql`. **The Expo client does not call it yet** — there is no
+  `EXPO_PUBLIC_API_URL` consumer in `src/`. Treat it as partial work:
+  `docs/NEON_MIGRATION.md` is a tooling-and-procedure guide, not a record of a
+  completed migration. `db:migrate` applies the `neon/` set, not `drizzle/`.
 
 `tsconfig.json` includes `server/`, so `npm run typecheck` covers the new API.
 
 ## Commands
 
-Package manager is npm (`package-lock.json`). A fresh clone has no
-`node_modules`, so run `npm install` first.
+Package manager is npm (`package-lock.json`; no bun.lock). A fresh clone has no
+`node_modules`, so run `npm install` first. Android/APK builds use CNG + EAS
+profiles in `eas.json`; the EAS toolchain is not a local dependency — use
+`npx eas-cli`.
 
 ```bash
-npm install                      # install deps
-npm start                        # Expo dev server (frees port 8081 first)
-npm run web                      # dev server, browser
-npm run ios                      # iOS simulator
-npm run android                  # Android emulator
-npm run lint                     # expo lint
-npm run typecheck                # tsc --noEmit (app + server/)
-npm test                         # node:test unit tests in tests/
-npm run verify:rbac              # throwaway local PostgreSQL RBAC + feature assertions
-npm run seed:super-admin         # grant the existing admin@admin.com role (DATABASE_URL)
-npm run deletions:run            # complete due deletion requests (DATABASE_URL)
-npm run media:dev                # R2 signer Worker locally (wrangler)
-npm run media:deploy             # deploy the R2 signer Worker
-npx expo install <package>      # add app deps with SDK-compatible versions
-npx expo-doctor                  # dependency/config health check
-npx expo export --platform web  # static web export into dist/
+npm install                        # install deps
+npm start                          # Expo dev server (frees port 8081 first)
+npm run web                        # dev server, browser
+npm run ios                        # iOS simulator
+npm run android                    # Android emulator
+npm run lint                       # expo lint
+npm run typecheck                  # tsc --noEmit (app + server/)
+npm test                           # node:test unit tests in tests/
+npm run db:migrate                 # apply pending neon/ migrations (DIRECT_URL)
+npm run db:migrate:status          # show applied / pending migrations
+npm run verify:rbac                # throwaway local PostgreSQL RBAC + feature assertions
+npm run verify:demo                # throwaway local PostgreSQL demo seed/RLS/cleanup assertions
+npm run seed:super-admin           # server-side admin@admin.com role bootstrap
+npm run seed:demo                  # seed the labelled demo dataset (DATABASE_URL)
+npm run seed:demo:status           # registry counts for the demo dataset
+npm run seed:demo:verify           # demo dataset integrity checks
+npm run seed:demo:cleanup          # dry-run cleanup of the demo dataset
+npm run media:demo:upload          # generate/upload demo media through the media Worker
+npm run media:dev                  # media signer Worker locally (wrangler)
+npm run media:deploy               # deploy the media signer Worker
+npm run media:verify-jwt           # local Worker JWT verification against the branch JWKS
+npm run support:verify-jwt         # local support-function JWT verification (also probes deployed)
+npm run deletions:run              # complete due deletion requests (DATABASE_URL)
+npm run check:env                  # validate the public URLs before a release build
+npm run build:android              # env-check + release build + sign one command
+npm run build:android:preview      # same build without a backend (Preview mode)
+npm run apk:sign                   # re-sign a built APK with the release key
+npx expo install <package>         # add app deps with SDK-compatible versions
+npx expo-doctor                    # dependency/config health check
+npx expo export --platform web     # static web export into dist/
+npx expo start --clear             # restart Metro after module/cache errors
+npx eas-cli build -p android --profile production-apk   # APK (see docs/ANDROID.md)
 ```
 
 - `start`/`web`/`ios`/`android` first run `scripts/free-dev-port.mjs`, which
   stops only a stale Metro `expo start` process from this repo holding port 8081
   (verified via its command line); an unrelated service on 8081 is reported, not
-  killed. Set `EXPO_DEV_PORT` to change the port. Restart with
-  `npx expo start --clear` after cache/module-resolution errors.
-- Run both `npm run lint` and `npm run typecheck` before declaring work done.
+  killed. Set `EXPO_DEV_PORT` to change the port.
+- Run `npm run lint`, `npm run typecheck`, and `npm test` before declaring work
+  done.
 - `npm test` runs `node --experimental-strip-types --test tests/*.test.ts`
-  (`tests/env.test.ts`, `playback.test.ts`, `routes.test.ts`). These import pure
-  `.ts` modules from `src/lib/` with explicit extensions and need no bundler.
-  `tests/` is excluded from `tsconfig.json`, so `typecheck` does not cover them.
-  `jest` is in `package.json` but unused — do not add jest config.
+  (`tests/env.test.ts`, `playback.test.ts`, `routes.test.ts`,
+  `web-crypto.test.ts`). These import pure `.ts` modules from `src/lib/` with
+  explicit extensions and need no bundler. `tests/` is excluded from
+  `tsconfig.json`, so `typecheck` does not cover them. `jest` is in
+  `package.json` but unused — do not add jest config.
+- `npm run db:migrate` applies `neon/` in fixed order, once each, tracked in
+  `private.neon_migrations` with checksums. It needs the **unpooled**
+  `DIRECT_URL` (shell or `.env`; it refuses a `-pooler.` host) and only allows
+  `schema.sql` when `public.profiles` does not exist yet. Supports `--status`,
+  `--dry-run`, `--force` (after a recorded file changed).
 - `npm run verify:rbac` creates a temporary PostgreSQL cluster (`PG_BIN`
   overrides the auto-detected binary directory), stubs local `auth.uid()` and
   `neon_auth.user`, applies `neon/schema.sql` -> `admin_schema.sql` ->
   `admin_rbac_v2.sql` -> `features_v3.sql` -> `privacy_v4.sql` ->
   `privacy_v5.sql` -> `lifecycle_v9.sql` -> `oversight_v10.sql`, re-applies the
   idempotent migrations, then runs `neon/tests/*_local.sql`. It does **not**
-  apply `perf_v6.sql`, `creator_v7.sql`, or `follows_v8.sql`, and never touches a
-  live Neon project, Data API, Neon Auth, R2, or the support function. On Windows
-  the embedded-binary fallback (`@embedded-postgres/linux-x64`) is Linux-only, so
-  set `PG_BIN` to a directory containing `initdb`, `pg_ctl`, and `psql`.
+  apply `perf_v6.sql`, `creator_v7.sql`, `follows_v8.sql`, or `demo_v11.sql`.
+  `npm run verify:demo` applies every migration including `demo_v11.sql` and
+  checks the demo seed/RLS/cleanup. Neither touches a live Neon project, Data
+  API, Neon Auth, object storage, or the support function. On Windows the embedded-binary
+  fallback is Linux-only, so set `PG_BIN` to a directory containing `initdb`,
+  `pg_ctl`, and `psql`.
 - `npm run seed:super-admin` needs a server-only `DATABASE_URL` and the fixed
   `admin@admin.com` account to exist (sign up first). It grants only that
   account's `super_admin` role, creates no users, and is idempotent.
@@ -82,10 +109,13 @@ npx expo export --platform web  # static web export into dist/
 - `tsconfig.json` excludes `tests/`, `functions/`, `workers/`, and `neon/`. The
   Deno support function is reviewed against Deno APIs (`Deno.serve`, `Deno.env`,
   `https://esm.sh/...`), not Node. The Worker uses Cloudflare's
-  `export default { fetch }`.
+  `export default { fetch }`. SQL in `neon/` and `drizzle/` is not typechecked.
 - Expo SDK APIs change between releases. Check the SDK 58 docs
   (`https://docs.expo.dev/versions/v58.0.0/`) before using an Expo/React Native
-  API. EAS is not configured (no `eas.json`).
+  API. EAS build profiles are `development`, `preview`, `production-apk`,
+  `production-aab` in `eas.json`; `npm run build:android` runs
+  `scripts/build-android-apk.mjs` (env check + build + sign) without needing the
+  EAS CLI.
 
 ## Architecture
 
@@ -113,10 +143,10 @@ npx expo export --platform web  # static web export into dist/
     `comments`, `reelyx`, `reports`, `tickets`, `roles`, `administrators`,
     `community`, `security`, `audit`, `analytics`, `notifications`, `settings`,
     `profile`, `deletion-requests`, `follow-requests`, `media`, `login`, `index`)
+    gated by `AdminProvider` -> `AdminGate` -> `AdminShell`
   - `+html.tsx` / `+not-found.tsx` — reserved Expo Router web filenames; keep
     the `+` prefix. `+html.tsx` is the document shell: preloaded WOFF2
-    `@font-face` rules, theme-before-paint script, JSON-LD structured data,
-    not-found metadata
+    `@font-face` rules, theme-before-paint script, JSON-LD structured data
 - `src/components/` — `AppShell`, `Brand`, `ClayCard`, `ClayIllustration`,
   `PostCard`, `ProfileView`, `ProfileMenu`, `FollowListScreen`, `ChatWindow`,
   `GlobalLikeButton`, `ReelyxCommentsSheet`, `SemanticHeading`, `ui.tsx`
@@ -131,13 +161,14 @@ npx expo export --platform web  # static web export into dist/
   `type` scale, spacing, radii, shadows, `motion`, `reduceMotion`, `handwritten`
   accents, `surfaceTransition`). Palette values in `src/theme/colors.ts`; logo
   colors in `src/theme/brand.ts`.
-- `src/lib/` — data/logic helpers: `neon`, `env`, `media`, `posts`, `reelyx`,
-  `messages`, `admin`, `creator`, `moderation`, `support`, `support-content`,
-  `upload`, `search`, `share`, `site`, `seo`, `speech`, `format`, `storage`,
-  `a11y`, `routes` (canonical `ROUTES`/`reelyxHref`/`profileHref`), `likes` +
-  `like-store` + `use-like-action`, `playback` + `playback-prefs`, `lifecycle`,
-  `like-sound` (`expo-audio`), `demo-data`, `demo-session`, `session.tsx`, and
-  `auth.ts`
+- `src/lib/` — data/logic helpers: `neon`, `env` (`getPublicEnv`),
+  `media`, `media-quality`, `posts`, `reelyx`, `messages`, `admin`, `creator`,
+  `moderation`, `support`, `support-content`, `upload`, `search`, `share`,
+  `site`, `seo`, `speech`, `format`, `storage`, `a11y`, `routes` (canonical
+  `ROUTES`/`reelyxHref`/`profileHref`), `likes` + `like-store` +
+  `use-like-action`, `playback` + `playback-prefs`, `lifecycle`, `like-sound`
+  (`expo-audio`), `demo-data`, `demo-session`, `session.tsx`, `auth.ts`,
+  `web-crypto.ts` + `web-crypto-polyfill.ts`
 - `neon/` — migrations for the shipped client backend in apply order:
   `schema.sql` (fresh setup only), `admin_schema.sql`, `admin_rbac_v2.sql`,
   `features_v3.sql`, `privacy_v4.sql`, `privacy_v5.sql`, `perf_v6.sql` (user
@@ -145,7 +176,8 @@ npx expo export --platform web  # static web export into dist/
   collections, playlists, pins), `follows_v8.sql` (profile-scoped follower lists
   respecting privacy/blocks/consent), `lifecycle_v9.sql` (deactivated/banned
   states, suspension, deletion requests, admin notes, notices, audit export),
-  `oversight_v10.sql` (follow-request queue, media-audit permission). Tests in
+  `oversight_v10.sql` (follow-request queue, media-audit permission),
+  `demo_v11.sql` (optional demo-dataset registry). Tests in
   `neon/tests/*_local.sql`.
 - `server/` — new Hono API (not yet consumed by the app): `app.ts` route wiring
   and CORS, `index.ts` HTTP server + graceful shutdown, `auth.ts` Better Auth,
@@ -153,11 +185,23 @@ npx expo export --platform web  # static web export into dist/
   errors), `http.ts` envelopes, `routes/` (`auth`, `social`, `support`,
   `reports`, `admin`, `media`, `stream`), `services/` (`env`, `events`, `jobs`,
   `mail`, `storage`), `worker.ts` background-job runner, `db/` Drizzle schema and
-  pooled `pg` client. Migrations: `drizzle/0000_init.sql` via `drizzle.config.ts`.
-- `workers/media/` — Cloudflare Worker that presigns R2 uploads/downloads and
-  deletes; verifies Neon Auth JWTs
+  pooled `pg` client. Migrations: `drizzle/0000_init.sql` via `drizzle.config.ts`
+  (there is no drizzle-kit migration script; `db:migrate` is the `neon/` set).
+- `workers/media/` — Cloudflare Worker that presigns Neon Object Storage
+  uploads/downloads and deletes; verifies Neon Auth JWTs
 - `functions/tachireel-support-chat/` — Deno support assistant; verifies the
   caller JWT, owns chat storage, talks to Neon directly with server-only secrets
+- `functions/tachireel-site/` — tiny Deno/Neon Function public origin for the
+  Android app: landing page (`GET /`), `/health`, and `/reset-password` /
+  `/verify-email` bridges that redirect into the `looply://` app deep link
+  (because Neon Auth rejects untrusted origins and native apps have no web
+  origin). Serves no user data and needs no database.
+- `scripts/` — Node ops scripts: `apply-neon-migrations.mjs`, `seed-demo.mjs`,
+  `verify-demo-local.mjs`, `upload-demo-media.mjs`, `seed-super-admin.mjs`,
+  `process-due-deletions.mjs`, `verify-rbac-local.mjs`, `sign-apk.mjs`,
+  `build-android-apk.mjs`, `check-public-env.mjs`, `free-dev-port.mjs`, plus
+  `tsx` scripts (`bootstrap-super-admin.ts`, `migrate-supabase-to-neon.ts`,
+  `verify-neon-schema.ts`).
 - `nginx/tachireel.conf` — reference reverse proxy for the Expo dev server on
   8081 (WebSocket upgrades, 50 MB body limit); not installed into `/etc/nginx`.
 
@@ -168,7 +212,7 @@ npx expo export --platform web  # static web export into dist/
   lighter sage `#A5B294`. Secondary accent is terracotta `#9A5A43` (light) /
   `#D2947D` (dark). `colors.ts` also keeps legacy aliases (`sage`, `mint`,
   `peach`, `butter`, `ink`, `muted`) used by older screens.
-- Body type is **Plus Jakarta Sans**; display type is **Bricolage Grotesque 800**
+- Body type is **Plus Jakarta Sans**; display type is **Bricolage Grotesque**
   (the display face is only bundled at 800).
 - Web fonts are preloaded WOFF2 `@font-face` rules in `src/app/+html.tsx` from
   `public/fonts/`; native loads TTFs via `useFonts` in `src/app/_layout.tsx`.
@@ -197,7 +241,12 @@ npx expo export --platform web  # static web export into dist/
   `/reset-password`. Better Auth reset emails carry a `token` query param.
 - Better Auth keeps its session in cookies. Browsers handle them; React Native
   has no cookie jar, so `neon.ts` replays cookies through a custom fetch
-  persisted in SecureStore (`tachireel.neon.cookies`).
+  persisted in SecureStore.
+- **Hermes has no `crypto` global.** `@neon/auth` calls `crypto.randomUUID()`
+  at import time and `better-auth` calls `crypto.getRandomValues()` during
+  sign-in. `src/lib/web-crypto.ts` installs both using expo-crypto's native
+  CSPRNG and must stay imported first in `src/lib/neon.ts`; `crypto.subtle` is
+  deliberately not polyfilled.
 - Without Neon the app runs in explicitly labelled **Preview mode** using
   `src/lib/demo-data.ts`. Demo login is `admin@admin.com` / `password`; the demo
   session is in-memory (reload returns to login) and only activates when Neon is
@@ -208,17 +257,19 @@ npx expo export --platform web  # static web export into dist/
 - Env (`.env.example`): client `EXPO_PUBLIC_NEON_URL`,
   `EXPO_PUBLIC_MEDIA_SIGN_URL`, `EXPO_PUBLIC_SUPPORT_CHAT_URL`,
   `EXPO_PUBLIC_APP_URL`, `EXPO_PUBLIC_MUX_PLAYBACK_DOMAIN` (unused), plus new-API
-  `EXPO_PUBLIC_API_URL`; server-only `DATABASE_URL`, `DIRECT_URL`, `APP_URL`,
-  `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, SMTP, `S3_*`, `SUPPORT_AI_API_KEY`,
-  `SUPPORT_AI_MODEL`, `SUPER_ADMIN_*`, `PORT`, `ALLOWED_ORIGINS`,
-  `JOB_POLL_MS`, `SSE_HEARTBEAT_MS`.
+  `EXPO_PUBLIC_API_URL` (no consumer in `src/`); server-only `DATABASE_URL`,
+  `DIRECT_URL`, `APP_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, SMTP, `S3_*`,
+  `SUPPORT_AI_API_KEY`, `SUPPORT_AI_MODEL`, `NEON_AUTH_JWKS_URL`,
+  `SUPER_ADMIN_*`, `PORT`, `ALLOWED_ORIGINS`, `JOB_POLL_MS`, `SSE_HEARTBEAT_MS`.
+  Never put secrets in `EXPO_PUBLIC_*`.
 - Migration order for `neon/`: `schema.sql` -> `admin_schema.sql` ->
   `admin_rbac_v2.sql` -> `features_v3.sql` -> `privacy_v4.sql` ->
   `privacy_v5.sql` -> `perf_v6.sql` -> `creator_v7.sql` -> `follows_v8.sql` ->
-  `lifecycle_v9.sql` -> `oversight_v10.sql`. Only the "Redesign additions"
-  appendix in `schema.sql` is safe to re-apply. Re-applying `admin_schema.sql`
-  after v2 deliberately fails (anti-downgrade) — re-apply `admin_rbac_v2.sql`
-  onward.
+  `lifecycle_v9.sql` -> `oversight_v10.sql` -> `demo_v11.sql` (optional).
+  Prefer `npm run db:migrate`, which records each file. Only the "Redesign
+  additions" appendix in `schema.sql` is safe to re-apply. Re-applying
+  `admin_schema.sql` after v2 deliberately fails (anti-downgrade) — re-apply
+  `admin_rbac_v2.sql` onward.
 - Profiles reference `neon_auth.user(id)`, and signup calls the security-definer
   `public.create_profile(...)` RPC. It derives `is_minor` from the DOB, rejects
   missing/invalid DOB, and sets consent, status, and visibility server-side.
@@ -247,9 +298,9 @@ npx expo export --platform web  # static web export into dist/
   `users`/`accounts`/`sessions` tables; authorization is DB-backed RBAC
   (`server/rbac.ts` + admin tables), rechecked on every admin route.
 - `server/db/client.ts` uses `pg.Pool` from `DATABASE_URL`; DDL should use the
-  unpooled `DIRECT_URL`. `drizzle.config.ts` currently reads only `DATABASE_URL`
-  and there is **no** `db:migrate` script yet — `docs/NEON_MIGRATION.md` records
-  this gap rather than a working migration command.
+  unpooled `DIRECT_URL`. `drizzle.config.ts` reads only `DATABASE_URL` and there
+  is **no** drizzle-kit migration script — `npm run db:migrate` applies the
+  `neon/` migrations, not `drizzle/`.
 - `scripts/verify-neon-schema.ts` checks the Drizzle schema against a database;
   `scripts/bootstrap-super-admin.ts` seeds the first `super_admin` (requires
   `SUPER_ADMIN_PASSWORD` once); `scripts/migrate-supabase-to-neon.ts` is a
@@ -273,10 +324,10 @@ npx expo export --platform web  # static web export into dist/
   new post will not appear in feeds until a moderation/service-role step flips it.
   Don't "fix" this by loosening RLS.
 - **Private media needs signed URLs.** `avatars`, `post-media`, and
-  `support-attachments` are prefixes in one private R2 bucket. Use
+  `support-attachments` are three private Neon Object Storage buckets. Use
   `createSignedUrl(s)`, never public URLs. `post-media` reads are allowed only
   for posts marked `'safe'`.
-- **Native uploads need ArrayBuffer.** R2/S3 presigned PUTs reject
+- **Native uploads need ArrayBuffer.** S3 presigned PUTs reject
   `File`/`Blob`/`FormData` bodies on native: `src/lib/media.ts` uses
   `new File(uri).arrayBuffer()` from `expo-file-system` (lazy import so web is
   unaffected), always passes `contentType`, and callers delete the uploaded object
@@ -318,23 +369,34 @@ npx expo export --platform web  # static web export into dist/
   source for `SITE_ORIGIN` (from `EXPO_PUBLIC_APP_URL`, default
   `http://localhost:8081`). `public/sitemap.xml`, `robots.txt`, and `llms.txt` are
   hand-maintained and use the local origin.
+- **Android release builds need a trusted public origin.** The app sends
+  `Origin: EXPO_PUBLIC_APP_URL` on every Neon Auth request, so that value must be
+  the `functions/tachireel-site/` deployment registered as a trusted domain (or
+  Neon Auth rejects requests). `npm run check:env` validates the public URLs
+  before a release build.
 - `app.json` scheme is `looply` while the in-app brand is `TachiReel` — relevant
-  for deep links and Neon Auth trusted origins.
+  for deep links, the site function's auth-link bridge, and Neon Auth trusted
+  origins.
 - `dist/` is generated web output and is gitignored. Do not edit it.
 
 ## Reference
 
 - `README.md` — stack/setup overview for the shipped Neon client path.
-- `docs/NEON.md` — env vars, Data API/Auth setup, migration order, RLS, R2
+- `AGENTS.md` — agent-facing conventions; trust the code and this file over it
+  when they diverge.
+- `docs/NEON.md` — env vars, Data API/Auth setup, migration order, RLS, object
   storage, support function secrets, super-admin bootstrap.
 - `docs/PRODUCTION_READINESS.md` — deployment model, required env vars, backup,
   release checklist.
+- `docs/ANDROID.md` — Android/APK/AAB builds, required env, install steps.
+- `docs/DEMO-DATA.md` — demo dataset seed/verify/cleanup/media.
+- `docs/FRIENDS-TESTING.md` — tester-facing install and checklist guide.
 - `docs/NEON_MIGRATION.md` — operator procedure for moving to the new Hono +
   Drizzle + Better Auth backend (tooling/docs only; no migration performed).
 - `docs/architecture/neon-migration.md` — earlier mapping of the old Supabase
   surface to the Neon target.
-- `workers/media/README.md` — R2 presigning Worker.
+- `workers/media/README.md` — media presigning Worker.
+- `.github/workflows/verify-jwt.yml` — CI for `media:verify-jwt` and
+  `support:verify-jwt`; needs the `NEON_AUTH_JWKS_URL` repository secret
+  (optional `EXPO_PUBLIC_SUPPORT_CHAT_URL` for the deployed probe).
 - `functions/tachireel-support-chat/README.md` — support assistant deploy details.
-- `AGENTS.md` — agent-facing conventions. It describes the Neon client path and
-  does not yet cover `server/`, the new scripts, or typegen; trust the code and
-  this file over it when they diverge.

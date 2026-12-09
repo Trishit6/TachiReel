@@ -1,7 +1,7 @@
 # TachiReel
 
 TachiReel is a gentle photo and short-video social app built with Expo SDK 58,
-React Native 0.88, Expo Router, Neon, and Cloudflare R2. **Reelyx** is the
+React Native 0.88, Expo Router, Neon, and Neon Object Storage. **Reelyx** is the
 immersive short-video feed.
 
 ## Stack
@@ -11,7 +11,7 @@ immersive short-video feed.
 - Warm Editorial theme in `src/theme/`
 - Neon Data API + Neon Auth helpers in `src/lib/` (`neon.ts`, `media.ts`), with an
   in-memory Preview mode when no backend is configured
-- R2 presigning Worker in `workers/media/`
+- Media presigning Worker (Neon Object Storage) in `workers/media/`
 - Server-side support assistant in `functions/tachireel-support-chat/`
 
 ## Commands
@@ -29,14 +29,15 @@ npm run verify:demo   # local PostgreSQL demo seed/RLS/cleanup assertions
 npm run seed:demo     # seed the labelled demo dataset (DATABASE_URL)
 npm run seed:demo:status  # registry counts for the demo dataset
 npm run seed:demo:verify  # integrity checks for the demo dataset
-npm run media:demo:upload # generate/upload demo media through the R2 Worker
+npm run media:demo:upload # generate/upload demo media through the media Worker
 npm run apk:sign          # re-sign a built APK with the release key
 npm run build:android     # env-check + release build + sign one command
+npm run build:android:preview  # same build without a backend (Preview mode, no check)
 npm run check:env         # validate the four public URLs before a release build
 npm run seed:super-admin  # grant the existing admin@admin.com account its role
 npm run deletions:run     # process due account deletion requests (DATABASE_URL)
-npm run media:dev         # R2 signer Worker locally
-npm run media:deploy      # deploy the R2 signer Worker
+npm run media:dev         # media signer Worker locally
+npm run media:deploy      # deploy the media signer Worker
 npx expo export --platform web
 ```
 
@@ -47,7 +48,7 @@ Use `npx expo install <package>` to add app dependencies.
 Copy `.env.example` to `.env` and set:
 
 - `EXPO_PUBLIC_NEON_URL` — Neon branch URL served over HTTPS, without credentials
-- `EXPO_PUBLIC_MEDIA_SIGN_URL` — deployed R2 signer Worker URL
+- `EXPO_PUBLIC_MEDIA_SIGN_URL` — deployed media signer Worker URL
 - `EXPO_PUBLIC_SUPPORT_CHAT_URL` — deployed support function URL
 - `EXPO_PUBLIC_APP_URL` for share and guardian links
 
@@ -79,14 +80,16 @@ Without Neon, TachiReel runs in Preview mode. Demo login is
    Super Admin role. There is no client-side "make admin" path.
 
 See `docs/NEON.md` for the full setup guide: Data API and auth configuration,
-migration order, RLS, R2 storage, support function secrets, and the secure
+migration order, RLS, object storage, support function secrets, and the secure
 Super Admin bootstrap.
 
 ## Media
 
-`avatars`, `post-media`, and `support-attachments` are prefixes in one private R2
-bucket. Objects are uploaded through short-lived presigned PUT URLs and read
-through presigned GET URLs. Deploy `workers/media/` first.
+`avatars`, `post-media`, and `support-attachments` are three private **Neon
+Object Storage** buckets on the database branch. Objects are uploaded through
+short-lived presigned PUT URLs and read through presigned GET URLs. Deploy
+`workers/media/` (the signer) first; see `docs/NEON.md` for bucket creation and
+`neon env pull --service object-storage`.
 Native uploads need an ArrayBuffer (`expo-file-system`), never `File`/`Blob`/
 `FormData`.
 

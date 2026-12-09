@@ -44,3 +44,4 @@ yarn-error.*
 
 # local build artifacts
 /builds
+.neon

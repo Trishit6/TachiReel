@@ -7,7 +7,7 @@ share it outside the test group.
 
 TachiReel is a photo and short-video social app. **Reelyx** is the full-screen
 short-video feed. A connected build talks to a hosted Neon database (accounts,
-posts, comments, follows) and Cloudflare R2 (media); the seeded demo content is
+posts, comments, follows) and Neon Object Storage (media); the seeded demo content is
 generated placeholder media, not real people. Check the operator's message for
 whether the file you were given is a **connected** build or a **Preview-mode**
 build (see below).
@@ -17,13 +17,13 @@ build (see below).
 | Field | Value |
 | --- | --- |
 | File | `TachiReel-1.0.0-friends.apk` |
-| Size | 63,448,848 bytes (60.5 MiB) |
+| Size | 63,457,040 bytes (60.5 MiB) |
 | Version | 1.0.0 (versionCode 1) |
 | Package | `com.tachireel.app` |
 | Minimum Android | 7.0 (API 24) |
 | Architectures | `arm64-v8a`, `armeabi-v7a` (most phones from 2016+) |
 | Signature | `CN=TachiReel Release` (SHA-256 of the certificate: `b7eefe27b5a9f8bf196b46147e215ff16dc19e82ad2df0e7f056d3eb9e9284d2`) |
-| APK SHA-256 | `ee5d597c4a1ce6b9b7310d8de6087060248756b0411c8b9ebd92cc3c6823437c` |
+| APK SHA-256 | `876bbe20333c3eed376e184a54bc8f48b784fe25be34573e06bc15ed94339ecd` |
 
 The app is signed with a dedicated release key, not the Android debug key.
 Because the signature differs from any earlier build, **uninstall an older
@@ -121,7 +121,7 @@ Please try as many of these as you can and note which ones fail:
   service.
 - Harass, spam, or mass-follow other testers.
 - Share the APK, invite links, or screenshots of other testers' data publicly.
-- Try to access `/admin`, the database, or R2 directly.
+- Try to access `/admin`, the database, or object storage directly.
 - Reuse a password you use elsewhere. This is a test deployment.
 
 ## Reporting a problem

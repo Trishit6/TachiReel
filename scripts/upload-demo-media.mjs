@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Uploads demo media through the deployed R2 signing Worker and writes the
+ * Uploads demo media through the deployed media signing Worker and writes the
  * manifest consumed by scripts/seed-demo.mjs.
  *
  * The seeder only references objects that this script has uploaded and then
@@ -407,7 +407,7 @@ async function uploadFile(config, session, bucket, relativePath, fullPath) {
     headers: { 'content-type': contentType, 'content-length': String(bytes.length) },
     body: bytes,
   });
-  if (!put.ok) fail(`R2 upload failed for ${signed.key} (${put.status}). ${(await put.text()).slice(0, 200)}`);
+  if (!put.ok) fail(`Upload failed for ${signed.key} (${put.status}). ${(await put.text()).slice(0, 200)}`);
   const verified = await verifyDownload(config, session, bucket, path);
   if (!verified) fail(`Uploaded ${signed.key} but could not read it back through a signed download.`);
   return signed.key;

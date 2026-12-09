@@ -91,7 +91,7 @@ async function callSigner<T>(path: string, body: unknown): Promise<T> {
 }
 
 /**
- * Admin-only R2 audit. The Worker verifies the session JWT and rechecks the
+ * Admin-only storage audit. The Worker verifies the session JWT and rechecks the
  * posts.view permission in Postgres before listing the bucket.
  */
 export async function fetchMediaUsage(): Promise<MediaUsage> {
@@ -292,7 +292,7 @@ const AVATAR_CACHE_MS = (AVATAR_URL_TTL_SECONDS - 5 * 60) * 1000;
 /**
  * Resolve the object path stored for an avatar.
  *
- * New rows hold the bare R2 path. Rows written before the switch hold a full
+ * New rows hold the bare storage path. Rows written before the switch hold a full
  * signed URL; extract the key after `/avatars/` so it can be signed again.
  * External URLs (demo/legacy profile images) and local picker URIs return null.
  */

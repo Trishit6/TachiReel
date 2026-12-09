@@ -1,7 +1,7 @@
 # Neon setup
 
 TachiReel uses the **Neon Data API** for database access and **Neon Auth**
-(Managed Better Auth) for sign-in. Media lives in **Cloudflare R2**, presigned
+(Managed Better Auth) for sign-in. Media lives in **Neon Object Storage**, presigned
 by the Worker in `workers/media/`. The support assistant runs in
 `functions/tachireel-support-chat/`.
 
@@ -33,7 +33,9 @@ in the Neon Console. Add the app origins used for web and native builds.
 
 ## 2. Migrations
 
-Apply in order from the Neon SQL editor or `psql`:
+Run `DIRECT_URL=postgresql://... npm run db:migrate` (checksum-tracked, one-time
+per file; `--status` / `--dry-run` to preview), or apply them in order from the
+Neon SQL editor or `psql`:
 
 1. `neon/schema.sql` — full fresh-setup schema. Only the **Redesign additions**
    appendix is safe to re-apply to an existing project.
@@ -92,7 +94,7 @@ Changes from the old Supabase schema:
   boolean)` RPC after Neon Auth creates the account. It validates the username
   and DOB, derives `is_minor`, and sets guardian/visibility defaults
   server-side.
-- Storage buckets and `storage.objects` policies are gone. Media is served by R2
+- Storage buckets and `storage.objects` policies are gone. Media is served by Neon Object Storage
   and its Worker.
 - `anon` grants become `anonymous` (the Data API's anonymous role).
 - All `auth.uid()` policies remain; the Data API provides `auth.uid()` for UUID
@@ -101,26 +103,45 @@ Changes from the old Supabase schema:
   permission matrix in `src/lib/admin.ts` must stay in sync with
   `private.admin_permissions_for_role()`.
 
-## 3. R2 media
+## 3. Media storage (Neon Object Storage)
 
-Create a private R2 bucket and API token with object read/write access. Deploy
-the signer:
+Media uses three private buckets on the same branch: `avatars`, `post-media`,
+and `support-attachments`. `neon.ts` declares them, so new branches inherit the
+layout; create them on the current branch with:
+
+```bash
+neon bucket create avatars
+neon bucket create post-media
+neon bucket create support-attachments
+# or apply the neon.ts declaration:
+neon deploy
+```
+
+Pull the branch S3 credentials into `.env` (preserves other lines):
+
+```bash
+neon env pull --service object-storage
+```
+
+Deploy the signer with those values:
 
 ```bash
 cd workers/media
 npm install
-npx wrangler secret put R2_ACCOUNT_ID
-npx wrangler secret put R2_ACCESS_KEY_ID
-npx wrangler secret put R2_SECRET_ACCESS_KEY
+npx wrangler secret put S3_ENDPOINT          # AWS_ENDPOINT_URL_S3
+npx wrangler secret put AWS_REGION           # AWS_REGION
+npx wrangler secret put AWS_ACCESS_KEY_ID
+npx wrangler secret put AWS_SECRET_ACCESS_KEY
 npx wrangler secret put NEON_AUTH_JWKS_URL
+npx wrangler secret put DATABASE_URL         # used by /usage and /delete-orphans
 npx wrangler deploy
 ```
 
-Set `APP_ORIGIN` in `workers/media/wrangler.toml` to the web app origin, then
-put the deployed Worker URL in `EXPO_PUBLIC_MEDIA_SIGN_URL`. The Worker verifies
+Put the deployed Worker URL in `EXPO_PUBLIC_MEDIA_SIGN_URL`. The Worker verifies
 the caller's Neon Auth JWT, restricts uploads and deletes to
-`<user-id>/...`, and returns short-lived signed URLs. Reads are allowed for
-signed-in users; database RLS still decides which media rows are visible.
+`<user-id>/...`, and returns short-lived presigned S3 URLs. Reads are allowed
+for signed-in users; database RLS still decides which media rows are visible.
+Neon buckets created by the CLI include a CORS rule that allows browser uploads.
 
 ## 4. Support assistant
 
@@ -128,7 +149,8 @@ Deploy `functions/tachireel-support-chat/` with:
 
 ```bash
 DATABASE_URL=postgresql://...        # server-only Neon connection string
-NEON_AUTH_JWKS_URL=https://.../jwks  # Neon Auth JWKS
+NEON_AUTH_JWKS_URL=https://<branch>.neonauth.<region>.aws.neon.tech/<db>/auth/.well-known/jwks.json
+                                     # exact path; /auth/jwks is a 404
 SUPPORT_AI_API_KEY=your-server-side-key
 SUPPORT_AI_MODEL=gpt-4o-mini
 ```
@@ -189,14 +211,14 @@ content, messages or guardian data is returned. Opening the view writes a
 throttled `oversight.follow_requests_view` audit entry (at most one per
 administrator every five minutes).
 
-## 8. Media audit (R2 usage and orphans)
+## 8. Media audit (storage usage and orphans)
 
 Deploy the updated `workers/media` Worker with a `DATABASE_URL` secret, then open
 `/admin/media` (requires `posts.view`). `POST /usage` verifies the caller JWT,
 rechecks the permission in Postgres with
 `private.admin_has_permission_for(user_id, 'posts.view')`, lists all three
-bucket prefixes, and compares them with the keys referenced by profiles, posts
-and support attachments. It returns per-prefix object/byte totals plus up to 500
+buckets, and compares them with the keys referenced by profiles, posts
+and support attachments. It returns per-bucket object/byte totals plus up to 500
 orphaned objects. Nothing is deleted automatically, and unreferenced objects
 newer than 24 hours are withheld (`orphans.pending`) so in-flight uploads are
 never mistaken for orphans.
@@ -223,7 +245,7 @@ through `neon/oversight_v10.sql` with local `neon_auth`/`auth` stubs, re-applies
 the idempotent migrations, and runs `neon/tests/rbac_local.sql`,
 `features_local.sql`, `privacy_local.sql`, `privacy_v5_local.sql`,
 `lifecycle_local.sql` and `oversight_v10_local.sql` (96 assertions). It never touches a live Neon
-project and does not exercise the Data API, Neon Auth, R2, or the support
+project and does not exercise the Data API, Neon Auth, object storage, or the support
 function.
 
 ## 10. Production checklist
@@ -231,7 +253,7 @@ function.
 - Data API and Neon Auth are enabled on the production branch, not just a dev
   branch.
 - Neon Auth trusted origins and email delivery are configured.
-- R2 bucket is private; the Worker's `APP_ORIGIN` is the production origin.
+- Object storage buckets are private; the Worker's `APP_ORIGIN` is set for the app origin.
 - The support function's secrets are server-only; no `EXPO_PUBLIC_*` AI keys.
 - `EXPO_PUBLIC_APP_URL` matches the production origin so share, guardian, and
   SEO links are absolute.

@@ -22,7 +22,8 @@ type CryptoLike = {
   randomUUID?: () => string;
 };
 
-type CryptoHost = { crypto?: CryptoLike };
+/** `crypto` is typed `unknown` so a DOM `Crypto` instance can be passed in. */
+type CryptoHost = { crypto?: unknown };
 
 /** Web Crypto rejects requests larger than 65536 bytes. */
 export const MAX_RANDOM_BYTES = 65_536;
@@ -83,7 +84,7 @@ function defineIfMissing(target: object, name: string, value: unknown): boolean 
 export function installWebCrypto(target: CryptoHost, randomBytes: RandomBytes): void {
   const getRandomValues = getRandomValuesWith(randomBytes);
   const randomUUID = () => randomUUIDFrom(randomBytes);
-  const existing = target.crypto;
+  const existing = target.crypto as CryptoLike | undefined;
 
   if (existing && typeof existing === 'object') {
     const filledRandom =

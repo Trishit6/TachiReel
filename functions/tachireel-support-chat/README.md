@@ -13,7 +13,8 @@ user's messages, and writes replies itself.
 
    ```bash
    DATABASE_URL=postgresql://...        # Neon Postgres connection string
-   NEON_AUTH_JWKS_URL=https://.../jwks  # Neon Auth JWKS endpoint
+   # Neon Auth JWKS endpoint (public URL; Neon injects it for Neon Functions):
+   NEON_AUTH_JWKS_URL=https://<branch>.neonauth.<region>.aws.neon.tech/<db>/auth/.well-known/jwks.json
    SUPPORT_AI_API_KEY=your-server-side-key
    SUPPORT_AI_MODEL=gpt-4o-mini
    ```
@@ -21,6 +22,22 @@ user's messages, and writes replies itself.
    Never prefix these with `EXPO_PUBLIC_*`.
 3. Set `EXPO_PUBLIC_SUPPORT_CHAT_URL` in the app's `.env` to the deployed
    function URL, then restart Expo.
+
+## Verify JWT handling locally
+
+```bash
+npm run support:verify-jwt
+```
+
+The check reads `NEON_AUTH_JWKS_URL` from the shell or the repo `.env`, runs the
+real handler with a dummy `DATABASE_URL`/AI Gateway env, and requires 401s for
+no auth, a garbage bearer, and a forged EdDSA token carrying the branch's real
+`kid` — plus an actual fetch of the branch JWKS. A spawned positive control then
+serves a local JWKS and a correctly signed token and requires 400 for an empty
+message (auth passed) and 401 for a non-UUID subject. If
+`EXPO_PUBLIC_SUPPORT_CHAT_URL` is set, the deployed function is probed too. No
+database, AI, or account credentials are used, and the module-level JWKS/env
+reads are isolated per process.
 
 ## Behaviour
 

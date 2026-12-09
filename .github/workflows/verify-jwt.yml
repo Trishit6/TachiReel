@@ -1,0 +1,45 @@
+name: Verify JWT handling
+
+# Exercises the media Worker and support function against the real Neon Auth
+# JWKS. Both scripts also run an offline positive control, so a broken JWKS URL
+# fails instead of passing silently. The JWKS URL is public but kept as a
+# repository secret so the branch can change without editing this file.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'workers/media/**'
+      - 'functions/tachireel-support-chat/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/verify-jwt.yml'
+
+concurrency:
+  group: verify-jwt
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install media Worker dependencies
+        run: npm ci --prefix workers/media
+      - name: Verify media Worker JWT handling
+        run: npm run media:verify-jwt
+        env:
+          # Add under Settings -> Secrets and variables -> Actions.
+          NEON_AUTH_JWKS_URL: ${{ secrets.NEON_AUTH_JWKS_URL }}
+      - name: Verify support function JWT handling
+        run: npm run support:verify-jwt
+        env:
+          NEON_AUTH_JWKS_URL: ${{ secrets.NEON_AUTH_JWKS_URL }}
+          # Optional: when set, the deployed function is probed too.
+          EXPO_PUBLIC_SUPPORT_CHAT_URL: ${{ secrets.EXPO_PUBLIC_SUPPORT_CHAT_URL }}

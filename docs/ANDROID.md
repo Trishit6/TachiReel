@@ -36,7 +36,7 @@ secret in one, and never ship `localhost`.
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `EXPO_PUBLIC_NEON_URL` | yes | Neon Data API + Auth base URL (HTTPS, no credentials) |
-| `EXPO_PUBLIC_MEDIA_SIGN_URL` | yes | Deployed R2 signer Worker URL |
+| `EXPO_PUBLIC_MEDIA_SIGN_URL` | yes | Deployed media signer Worker URL |
 | `EXPO_PUBLIC_SUPPORT_CHAT_URL` | yes | Deployed support assistant function URL |
 | `EXPO_PUBLIC_APP_URL` | yes | Canonical HTTPS origin for share/deep links (not localhost) |
 
@@ -81,10 +81,31 @@ npm run build:android -- --dry-run   # print the plan without building
 npm run build:android                # check env, build, sign → builds/TachiReel-<version>-connected.apk
 ```
 
-The script refuses to build without the URLs (unless you pass `--skip-check`),
+With no deployed backend, build the Preview-mode APK explicitly instead:
+
+```bash
+npm run build:android:preview        # → builds/TachiReel-<version>-preview.apk
+```
+
+`--preview` skips the URL check, refuses to run if any of the four variables is
+set (so a preview build can never masquerade as connected), and prints the
+Preview-mode warning. The connected command refuses to build without the URLs,
 adds `android.cmakeVersion=3.31.6` after a fresh prebuild, builds only
-`arm64-v8a` + `armeabi-v7a`, and refuses to overwrite an existing connected APK.
-The manual steps below are what it runs.
+`arm64-v8a` + `armeabi-v7a`, and refuses to overwrite an existing APK. The
+manual steps below are what it runs. (`--skip-check` is a deprecated alias for
+`--preview`.)
+
+A root `.env` with the four empty keys is committed to the working tree (it is
+gitignored) so there is exactly one place to paste the values.
+
+Two guards exist because Expo's Gradle plugin does **not** treat `.env` as an
+input of `createBundleReleaseJsAndAssets`: Gradle reports that task UP-TO-DATE
+after you edit `.env` and repackages the previous JS bundle. Before building,
+the script deletes the task's bundle outputs to force a real rebundle; after
+Gradle finishes it reads the regenerated bundle and fails unless every
+configured host is embedded in it. So a stale or Preview-mode bundle can no
+longer be signed and labelled connected. `--no-probe` runs the full connected
+build while skipping the network reachability probes (offline builds only).
 
 The toolchain used for the verified build in this workspace on Windows:
 
@@ -171,9 +192,11 @@ Verify: launch, register/login, session survives restart, feed/Discover load,
 Reelyx plays one clip with audio at a time, photo/Reelyx upload completes, admin
 is permission-gated and unreachable from Preview mode, and logout works.
 
-This workspace has no connected Android device or emulator, so install and
-runtime smoke tests above are still unverified. Do not treat a successful
-compile as proof that the app runs on a phone.
+The x86_64 test APK was installed and launched on an Android 15 emulator: it
+starts, renders the first screen, and stays alive with no native or JS
+exception. The arm APKs cannot run on that emulator, and none of the hosted
+backend flows (sign-in, feeds, uploads) can be exercised until the four public
+URLs exist — those remain unverified.
 
 ## Notes
 
@@ -193,8 +216,10 @@ compile as proof that the app runs on a phone.
 
 ## Build status in this workspace
 
-Two release APKs were built locally on 2026-12-08 and copied to `builds/`
-(gitignored). Neither is overwritten by a later build until it is verified.
+A release-signed APK was built locally on 2026-12-09 from the current source
+(`builds/` is gitignored). The two 2026-12-08 APKs are archived under
+`builds/archive/`: they embed an older JS bundle that crashed at launch because
+Hermes has no global `crypto` (see the Gotchas entry in `AGENTS.md`).
 
 | Field | Value |
 | --- | --- |
@@ -207,27 +232,43 @@ Two release APKs were built locally on 2026-12-08 and copied to `builds/`
 
 | Artifact | Signing | Size | SHA-256 |
 | --- | --- | --- | --- |
-| `builds/TachiReel-1.0.0-release.apk` | Debug key (`CN=Android Debug`) | 63,318,725 bytes | `41D55C88EE496C752329E510A045618608A9C854E73EB4E2B14C2A52D02F41D6` |
-| `builds/TachiReel-1.0.0-friends.apk` | Release key (`CN=TachiReel Release`) | 63,448,848 bytes | `EE5D597C4A1CE6B9B7310D8DE6087060248756B0411C8B9EBD92CC3C6823437C` |
+| `builds/TachiReel-1.0.0-friends.apk` | Release key (`CN=TachiReel Release`) | 63,457,040 bytes | `876BBE20333C3EED376E184A54BC8F48B784FE25BE34573E06BC15ED94339ECD` |
+| `builds/TachiReel-1.0.0-x86_64-test.apk` | Release key | 46,288,133 bytes | `6BDA51857C6F169C5F00B4C3A05938E3DCCFAA65142561553B5E153C1104040C` |
+
+`TachiReel-1.0.0-friends.apk` and the artifact produced by
+`npm run build:android:preview` embed the same JS bundle; re-signing changes the
+file hash, so only the friends build above is pinned. (A duplicate preview copy
+is kept in `builds/archive/`.)
 
 The friends build verifies with APK Signature Scheme v2 and v3, 4096-bit RSA,
 certificate SHA-256
 `b7eefe27b5a9f8bf196b46147e215ff16dc19e82ad2df0e7f056d3eb9e9284d2`. v1 (JAR)
 signing is off, which is fine for minSdk 24.
 
+The x86_64 test APK is created only to run the release JS/native stack on an
+emulator; never distribute it. It was installed and launched on an Android 15
+emulator: the app started, rendered its first screen, and stayed alive with no
+crash. The arm build contains the same JS bundle but cannot run on an x86_64
+emulator, so installation on a real phone is the one remaining build-level
+check.
+
 Permissions in the built manifest: `CAMERA`, `INTERNET`,
 `ACCESS_NETWORK_STATE`, `VIBRATE`, `MODIFY_AUDIO_SETTINGS`,
 `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, and
 `READ`/`WRITE_EXTERNAL_STORAGE` capped at API 32. `RECORD_AUDIO` and
-`SYSTEM_ALERT_WINDOW` are removed. There is no connected device or emulator, so
-installation and runtime smoke tests are still unverified.
+`SYSTEM_ALERT_WINDOW` are removed.
 
-**Important:** both APKs were built without `.env`, so no
+**Important:** the APKs were built without `.env`, so no
 `EXPO_PUBLIC_NEON_URL` / `EXPO_PUBLIC_MEDIA_SIGN_URL` /
 `EXPO_PUBLIC_SUPPORT_CHAT_URL` / `EXPO_PUBLIC_APP_URL` values are embedded. They
 boot in Preview mode (in-memory demo session) and do not reach the real Neon
 backend. Rebuild with the four public URLs, then re-sign, to produce the
-production-connected APK.
+production-connected APK:
+
+```bash
+npm run check:env
+npm run build:android
+```
 
 EAS was not used because `npx eas-cli whoami` reports `Not logged in`; no Expo
 account or signing credentials are configured in this workspace. The local

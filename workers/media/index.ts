@@ -3,10 +3,10 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { neon } from '@neondatabase/serverless';
 
 interface Env {
-  R2_ACCOUNT_ID: string;
-  R2_ACCESS_KEY_ID: string;
-  R2_SECRET_ACCESS_KEY: string;
-  R2_BUCKET: string;
+  S3_ENDPOINT: string;
+  AWS_REGION: string;
+  AWS_ACCESS_KEY_ID: string;
+  AWS_SECRET_ACCESS_KEY: string;
   NEON_AUTH_JWKS_URL: string;
   /** Server-only Postgres connection string used by the admin media audit. */
   DATABASE_URL?: string;
@@ -44,26 +44,35 @@ function decodeXml(value: string): string {
     .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)));
 }
 
-type R2Object = { key: string; size: number; lastModified: string };
+type S3Object = { key: string; size: number; lastModified: string };
 
-async function listObjects(env: Env, bucket: string): Promise<R2Object[]> {
-  const client = new AwsClient({
-    accessKeyId: env.R2_ACCESS_KEY_ID,
-    secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+function s3Client(env: Env): AwsClient {
+  return new AwsClient({
+    accessKeyId: env.AWS_ACCESS_KEY_ID,
+    secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
     service: 's3',
-    region: 'auto',
+    region: env.AWS_REGION || 'auto',
   });
-  const objects: R2Object[] = [];
+}
+
+/** Path-style URL: Neon Object Storage expects `/<bucket>/<key>`. */
+function s3Url(env: Env, key: string): string {
+  return `${env.S3_ENDPOINT.replace(/\/+$/, '')}/${key.replace(/^\/+/, '')}`;
+}
+
+async function listObjects(env: Env, bucket: string): Promise<S3Object[]> {
+  const client = s3Client(env);
+  const objects: S3Object[] = [];
   let token: string | undefined;
   let pages = 0;
   do {
-    const url = new URL(`https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${bucket}`);
+    const url = new URL(s3Url(env, bucket));
     url.searchParams.set('list-type', '2');
     url.searchParams.set('max-keys', '1000');
     if (token) url.searchParams.set('continuation-token', token);
     const signed = await client.sign(url.toString(), { method: 'GET', aws: { signQuery: true } });
     const response = await fetch(signed.url);
-    if (!response.ok) throw new Error(`R2 list failed for ${bucket} (${response.status})`);
+    if (!response.ok) throw new Error(`Object storage list failed for ${bucket} (${response.status})`);
     const xml = await response.text();
     for (const match of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
       const key = decodeXml(xmlTag(match[1], 'Key'));
@@ -157,13 +166,8 @@ function safePath(value: unknown): string {
 }
 
 async function signedUrl(env: Env, method: 'GET' | 'PUT', key: string, expires: number, contentType?: string): Promise<string> {
-  const client = new AwsClient({
-    accessKeyId: env.R2_ACCESS_KEY_ID,
-    secretAccessKey: env.R2_SECRET_ACCESS_KEY,
-    service: 's3',
-    region: 'auto',
-  });
-  const url = new URL(`https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${key}`);
+  const client = s3Client(env);
+  const url = new URL(s3Url(env, key));
   url.searchParams.set('X-Amz-Expires', String(expires));
   const request = await client.sign(url.toString(), {
     method,
@@ -193,7 +197,7 @@ export default {
 
     const url = new URL(request.url);
 
-    // Admin media audit: R2 usage and orphaned objects. Authorized by the same
+    // Admin media audit: storage usage and orphaned objects. Authorized by the same
     // JWT plus a server-side permission check in Postgres (posts.view).
     if (url.pathname === '/usage') {
       if (!env.DATABASE_URL) {
@@ -294,16 +298,11 @@ export default {
         const skipped: string[] = keys.filter((key) => known.has(key));
         const deleted: string[] = [];
         const failed: string[] = [];
-        const client = new AwsClient({
-          accessKeyId: env.R2_ACCESS_KEY_ID,
-          secretAccessKey: env.R2_SECRET_ACCESS_KEY,
-          service: 's3',
-          region: 'auto',
-        });
+        const client = s3Client(env);
         const graceMs = 24 * 60 * 60 * 1000;
         for (const key of deletable) {
           try {
-            const objectUrl = `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${key}`;
+            const objectUrl = s3Url(env, key);
             // Re-check age at delete time: never delete an object that may
             // still be an in-flight upload.
             const head = await client.fetch(objectUrl, { method: 'HEAD' });
@@ -381,14 +380,9 @@ export default {
         .filter((path) => path && path.startsWith(`${userId}/`))
         .map((path) => `${bucket}/${path}`);
       if (!keys.length) return json(env, { error: 'Invalid delete path.' }, 400);
-      // R2 does not support presigned deletes; the Worker owns the delete call.
-      const client = new AwsClient({
-        accessKeyId: env.R2_ACCESS_KEY_ID,
-        secretAccessKey: env.R2_SECRET_ACCESS_KEY,
-        service: 's3',
-        region: 'auto',
-      });
-      await Promise.all(keys.map((key) => client.fetch(`https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${key}`, { method: 'DELETE' })));
+      // The Worker owns the delete call; the app never receives delete credentials.
+      const client = s3Client(env);
+      await Promise.all(keys.map((key) => client.fetch(s3Url(env, key), { method: 'DELETE' })));
       return json(env, { ok: true });
     }
 

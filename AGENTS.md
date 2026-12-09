@@ -9,7 +9,7 @@ entrypoint is `expo-router/entry`; all routes live in `src/app/` (root layout:
 `Stack`). `App.tsx` and `index.ts` are unused template leftovers — do not add
 code there.
 
-The backend is **Neon** (Data API + Neon Auth) with **Cloudflare R2** for media.
+The backend is **Neon** (Data API + Neon Auth) with **Neon Object Storage** for media.
 No Supabase runtime dependency remains; the only trace is the one-off
 `scripts/migrate-supabase-to-neon.ts` migration.
 
@@ -32,13 +32,16 @@ npm run seed:super-admin         # server-side admin@admin.com role bootstrap
 npm run seed:demo                # seed the labelled demo dataset (DATABASE_URL)
 npm run seed:demo:status         # registry counts for the demo dataset
 npm run seed:demo:verify         # demo dataset integrity checks
-npm run media:demo:upload        # generate/upload demo media through the R2 Worker
+npm run media:demo:upload        # generate/upload demo media through the media Worker
 npm run apk:sign                 # re-sign a built APK with the release key
 npm run build:android            # env-check + release build + sign one command
+npm run build:android:preview    # same build without a backend (Preview mode, no check)
 npm run check:env                # validate the four public URLs before a release build
 npm run deletions:run            # process due account deletion requests (DATABASE_URL)
-npm run media:dev                # R2 signer Worker locally
-npm run media:deploy             # deploy the R2 signer Worker
+npm run media:dev                # media signer Worker locally
+npm run media:deploy             # deploy the media signer Worker
+npm run media:verify-jwt         # local Worker JWT verification against the branch JWKS
+npm run support:verify-jwt       # local support-function JWT verification (also probes deployed)
 npx expo install <package>       # add deps; never npm install directly
 npx expo-doctor                  # dependency/config health check
 npx expo export --platform web   # static web export into dist/
@@ -59,7 +62,7 @@ a newly installed module.
 
 `tsconfig.json` excludes `tests/`, `functions/`, `workers/`, and `neon/`. The
 Deno support function is checked against Deno APIs (`Deno.serve`, `Deno.env`,
-`https://esm.sh/...`), not Node. The R2 Worker is a Cloudflare Worker
+`https://esm.sh/...`), not Node. The media Worker is a Cloudflare Worker
 (`export default { fetch }`). SQL in `neon/` and `drizzle/` is not typechecked.
 
 Expo SDK APIs change between releases. Before using an Expo/React Native API,
@@ -127,8 +130,8 @@ dependency — use `npx eas-cli`.
   backend in progress, not the shipped path.
 - `drizzle/` + `drizzle.config.ts` — Drizzle schema/migration tooling for
   `server/db/schema.ts` (typechecked); `neon/` remains the app's SQL.
-- `workers/media/` — Cloudflare Worker that presigns R2 uploads/downloads and
-  deletes, verifying Neon Auth JWTs.
+- `workers/media/` — Cloudflare Worker that presigns Neon Object Storage
+  uploads/downloads and deletes, verifying Neon Auth JWTs.
 - `functions/tachireel-support-chat/` — Deno support assistant; verifies the
   caller's Neon Auth JWT, owns chat storage, and needs server-only secrets.
 - `scripts/` — Node migration/ops scripts (`seed-super-admin.mjs`,
@@ -204,10 +207,10 @@ dependency — use `npx eas-cli`.
   newly created post will not appear in feeds until a moderation/service-role step
   flips it. Don't "fix" this by loosening RLS.
 - **Private media needs signed URLs.** `avatars`, `post-media`, and
-  `support-attachments` are prefixes in one private R2 bucket. Use
+  `support-attachments` are three private Neon Object Storage buckets. Use
   `createSignedUrl(s)`, never public URLs. `post-media` reads are allowed only
   for posts marked `'safe'`.
-- **Native uploads need ArrayBuffer.** R2/S3 rejects `File`/`Blob`/`FormData` on
+- **Native uploads need ArrayBuffer.** S3 rejects `File`/`Blob`/`FormData` on
   native: `src/lib/media.ts` uses `new File(uri).arrayBuffer()` from
   `expo-file-system` (lazy import so web is unaffected), always passes
   `contentType`, and callers delete the uploaded object if the `posts` insert
@@ -232,6 +235,14 @@ dependency — use `npx eas-cli`.
   `PressableScale`/`ClayCard`, flatten with `.filter(Boolean)`. Hermes Web throws
   `TypeError: Failed to set an indexed property [0] on 'CSSStyleDeclaration'`
   when a style array contains `null`/`undefined` entries.
+- **Hermes has no `crypto` global.** `@neon/auth` calls `crypto.randomUUID()`
+  while its module is being imported and `better-auth` calls
+  `crypto.getRandomValues()` during sign-in, so without a polyfill every
+  Android/iOS launch dies with `ReferenceError: Property 'crypto' doesn't
+  exist`. `src/lib/web-crypto-polyfill.ts` installs both with expo-crypto's
+  native CSPRNG; keep it imported first in `src/lib/neon.ts` and
+  `src/app/_layout.tsx`. `crypto.subtle` is deliberately not polyfilled (the
+  credential flow does not use it, and libraries check for it first).
 - **Native folders are generated.** `ios/` and `android/` are gitignored (CNG);
   configure via `app.json`/config plugins, never by editing them. Expo Go only has
   bundled native modules, so native-code deps need a development build.
@@ -248,7 +259,7 @@ dependency — use `npx eas-cli`.
 - `docs/ANDROID.md` covers Android/APK/AAB builds, required env, and install.
 - `docs/DEMO-DATA.md` covers the demo dataset (seed/verify/cleanup/media);
   `docs/FRIENDS-TESTING.md` is the tester-facing install and checklist guide.
-- `workers/media/README.md` covers R2 presigning.
+- `workers/media/README.md` covers media presigning.
 - `functions/tachireel-support-chat/README.md` covers the support assistant.
 - `knowledge.md` has the full route-by-route and schema notes; this file
   condenses them. Trust the code and config over either file.

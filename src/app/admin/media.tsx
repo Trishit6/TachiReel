@@ -98,7 +98,7 @@ export default function AdminMediaScreen() {
       await load();
     } catch (caught) {
       toast.show(friendlyError(caught), 'error');
-      // Earlier batches may have completed; re-read R2 so the counts and list
+      // Earlier batches may have completed; re-read storage so the counts and list
       // reflect what was actually deleted.
       void load();
     } finally {
@@ -123,7 +123,7 @@ export default function AdminMediaScreen() {
   return (
     <AdminPage
       title="Media Management"
-      subtitle="R2 storage usage and orphaned objects. The worker verifies your admin permission before listing the bucket."
+      subtitle="Object storage usage and orphaned objects. The worker verifies your admin permission before listing the bucket."
       actions={
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {usage?.orphans.items.length ? (
@@ -142,7 +142,7 @@ export default function AdminMediaScreen() {
         </AdminCard>
       ) : null}
 
-      {loading ? <LoadingCard label="Scanning R2 storage" /> : null}
+      {loading ? <LoadingCard label="Scanning object storage" /> : null}
 
       {!loading && error ? (
         <AdminCard>
@@ -156,7 +156,7 @@ export default function AdminMediaScreen() {
       {usage ? (
         <>
           <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
-            <StatCard label="Objects in R2" value={usage.totals.objects} icon="database" />
+            <StatCard label="Objects in storage" value={usage.totals.objects} icon="database" />
             <StatCard label="Storage used" value={formatBytes(usage.totals.bytes)} icon="hard-drive" />
             <StatCard label="Known in database" value={usage.known_objects} icon="check-circle" />
             <StatCard label="Orphaned objects" value={usage.orphans.count} icon="alert-triangle" accent={usage.orphans.count > 0} />
@@ -166,7 +166,7 @@ export default function AdminMediaScreen() {
             <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
               <Feather name="info" size={15} color={colors.accent} style={{ marginTop: 2 }} />
               <Text style={[type.small, { color: colors.muted, flex: 1 }]}>
-                An object is orphaned when it exists in R2 but no profile, post or support attachment references it. Objects newer than 24 hours are withheld to avoid deleting in-flight uploads, and the Worker re-checks every key (including age) immediately before deletion. Checked {new Date(usage.checked_at).toLocaleString()}.
+                An object is orphaned when it exists in object storage but no profile, post or support attachment references it. Objects newer than 24 hours are withheld to avoid deleting in-flight uploads, and the Worker re-checks every key (including age) immediately before deletion. Checked {new Date(usage.checked_at).toLocaleString()}.
               </Text>
             </View>
           </AdminCard>
@@ -218,7 +218,7 @@ export default function AdminMediaScreen() {
               rows={usage.orphans.items}
               rowKey={(row) => `${row.bucket}:${row.path}`}
               emptyTitle="No orphaned objects"
-              emptyDescription="Every object in R2 is referenced by a database row."
+              emptyDescription="Every object in storage is referenced by a database row."
             />
           </AdminCard>
         </>
