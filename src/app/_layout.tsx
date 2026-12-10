@@ -75,24 +75,27 @@ function NativeFontGate() {
 const CLERK_KEY = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY?.trim() || '';
 
 function AppProviders() {
-  if (!backend || !CLERK_KEY) return <MissingBackend />;
   return (
     <SafeAreaProvider>
       <ThemeProvider>
-        <ClerkProvider
-          publishableKey={CLERK_KEY}
-          tokenCache={Platform.OS === 'web' ? undefined : tokenCache}
-        >
-          <ConvexProviderWithClerk client={backend} useAuth={useAuth}>
-            <ToastProvider>
-              <SessionProvider>
-                <AuthRouter>
-                  <RootStack />
-                </AuthRouter>
-              </SessionProvider>
-            </ToastProvider>
-          </ConvexProviderWithClerk>
-        </ClerkProvider>
+        {!backend || !CLERK_KEY ? (
+          <MissingBackend />
+        ) : (
+          <ClerkProvider
+            publishableKey={CLERK_KEY}
+            tokenCache={Platform.OS === 'web' ? undefined : tokenCache}
+          >
+            <ConvexProviderWithClerk client={backend} useAuth={useAuth}>
+              <ToastProvider>
+                <SessionProvider>
+                  <AuthRouter>
+                    <RootStack />
+                  </AuthRouter>
+                </SessionProvider>
+              </ToastProvider>
+            </ConvexProviderWithClerk>
+          </ClerkProvider>
+        )}
       </ThemeProvider>
     </SafeAreaProvider>
   );
