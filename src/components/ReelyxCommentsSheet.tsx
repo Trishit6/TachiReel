@@ -7,7 +7,7 @@ import { useTheme } from '../theme/theme';
 import { formatRelativeTime } from '../lib/format';
 import { addReelyxComment, fetchReelyxComments, type ReelyxComment, type ReelyxVideo } from '../lib/reelyx';
 import { useSession } from '../lib/session';
-import { neon } from '../lib/neon';
+import { backend } from '../lib/convex';
 
 type Props = {
   visible: boolean;
@@ -44,7 +44,7 @@ export function ReelyxCommentsSheet({ visible, video, onClose, onCommentAdded }:
       setBody('');
       setComments([]);
       try {
-        const rows = await fetchReelyxComments({ client: neon, videoId });
+        const rows = await fetchReelyxComments({ client: backend, videoId });
         if (active) setComments(rows);
       } catch (loadError) {
         if (active) setError(loadError instanceof Error ? loadError.message : 'Could not load comments.');
@@ -102,7 +102,7 @@ export function ReelyxCommentsSheet({ visible, video, onClose, onCommentAdded }:
     setError(null);
     try {
       const saved = await addReelyxComment({
-        client: neon,
+        client: backend,
         videoId,
         userId,
         profile: optimistic.author,

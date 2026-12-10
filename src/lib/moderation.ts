@@ -1,3 +1,4 @@
+import type { Id } from '../../convex/_generated/dataModel';
 import { api, type BackendClient, requireBackend } from './convex';
 
 export type BlockState = 'blocked' | 'blocked_by' | 'none';
@@ -32,30 +33,30 @@ export const REPORT_CATEGORIES: { value: ReportCategory; label: string }[] = [
 
 export async function fetchBlockState(client: BackendClient | null, userId: string): Promise<BlockState> {
   const backend = requireBackend(client);
-  const state = (await backend.query(api.moderation.get_block_state, { user_id: userId })) as BlockState;
+  const state = (await backend.query(api.moderation.get_block_state, { user_id: userId as Id<'users'> })) as BlockState;
   if (state === 'blocked' || state === 'blocked_by') return state;
   return 'none';
 }
 
 export async function blockUser(client: BackendClient | null, userId: string): Promise<void> {
   const backend = requireBackend(client);
-  await backend.mutation(api.moderation.block_user, { user_id: userId });
+  await backend.mutation(api.moderation.block_user, { user_id: userId as Id<'users'> });
 }
 
 export async function unblockUser(client: BackendClient | null, userId: string): Promise<void> {
   const backend = requireBackend(client);
-  await backend.mutation(api.moderation.unblock_user, { user_id: userId });
+  await backend.mutation(api.moderation.unblock_user, { user_id: userId as Id<'users'> });
 }
 
 export async function fetchBlockedUsers(client: BackendClient | null): Promise<BlockedUser[]> {
   const backend = requireBackend(client);
-  const rows = (await backend.query(api.moderation.get_my_blocked_users, {})) as Array<{
+  const rows = (await backend.query(api.moderation.get_my_blocked_users, {})) as {
     id: string;
     username: string | null;
     display_name: string | null;
     avatar_url: string | null;
     blocked_at: string;
-  }>;
+  }[];
   return (rows ?? []).map((row) => ({
     id: row.id,
     username: row.username ?? row.id,
@@ -74,7 +75,7 @@ export async function reportUser(
   const backend = requireBackend(client);
   const reportId = (await backend.mutation(api.moderation.report_user, {
     kind: 'user',
-    target_id: userId,
+    target_id: userId as Id<'users'>,
     category,
     details: reason,
   })) as string;

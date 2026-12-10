@@ -26,7 +26,7 @@ export type JsonSchema = {
   description?: string
   properties?: Record<string, JsonSchema | boolean>
   required?: string[]
-  enum?: Array<string | number | boolean | null>
+  enum?: (string | number | boolean | null)[]
   [k: string]: unknown
 }
 export type JsonObjectSchema = JsonSchema & { type: 'object' }

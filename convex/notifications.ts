@@ -1,6 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
-import { requireUser } from "./lib/guards";
+import { requireUser, avatarUrlFor } from "./lib/guards";
 
 /** The caller's notifications, newest first, plus the unread count. */
 export const get_my_notifications = query({
@@ -17,15 +17,12 @@ export const get_my_notifications = query({
       rows.map(async (row: any) => {
         let actor: any = null;
         if (row.actor_id) {
-          const actorDoc = await ctx.db.get(row.actor_id);
-          const avatar = actorDoc?.avatar_storage_id
-            ? await ctx.storage.getUrl(actorDoc.avatar_storage_id)
-            : actorDoc?.avatar_url ?? null;
+          const actorDoc = (await ctx.db.get(row.actor_id)) as any;
           actor = {
             id: row.actor_id,
             username: actorDoc?.username ?? null,
             display_name: actorDoc?.display_name ?? null,
-            avatar_url: avatar,
+            avatar_url: actorDoc ? await avatarUrlFor(ctx, actorDoc) : null,
           };
         }
         return {

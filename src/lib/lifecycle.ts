@@ -1,3 +1,4 @@
+import type { Id } from '../../convex/_generated/dataModel';
 import { api, type BackendClient, requireBackend } from './convex';
 
 export type DeletionRequest = {
@@ -58,7 +59,7 @@ export async function fetchMyNotices(client: BackendClient | null, limit = 30, o
 
 export async function markNoticeRead(client: BackendClient | null, noticeId: string): Promise<void> {
   const backend = requireBackend(client);
-  await backend.mutation(api.lifecycle.mark_my_notice_read, { notice_id: noticeId });
+  await backend.mutation(api.lifecycle.mark_my_notice_read, { notice_id: noticeId as Id<'account_notices'> });
 }
 
 export function deletionStatusLine(request: DeletionRequest | null): string | null {

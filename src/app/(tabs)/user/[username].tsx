@@ -6,7 +6,8 @@ import { SemanticHeading } from '../../../components/SemanticHeading';
 import { ClayButton, ClayCard, ClayInput, Dialog, ErrorState, LoadingState } from '../../../components/ui';
 import { ProfileView, type ProfilePerson } from '../../../components/ProfileView';
 import { DEMO_CONVERSATIONS, DEMO_PEOPLE, DEMO_POSTS, DEMO_PROFILE, isDemoMode } from '../../../lib/demo-data';
-import { cancelFollowRequest, fetchFeed, fetchFollowState, followUser, unfollowUser, type FeedPost, type FollowState } from '../../../lib/posts';
+import { api , backend } from '../../../lib/convex';
+import { cancelFollowRequest, fetchCreatorStats, fetchFeed, fetchFollowState, followUser, unfollowUser, type FeedPost, type FollowState } from '../../../lib/posts';
 import { startConversation } from '../../../lib/messages';
 import {
   blockUser,
@@ -19,7 +20,7 @@ import {
 } from '../../../lib/moderation';
 import { profileLink, shareLink } from '../../../lib/share';
 import { useSession } from '../../../lib/session';
-import { neon } from '../../../lib/neon';
+
 import { followersHref, followingHref, postHref, ROUTES } from '../../../lib/routes';
 import { useTheme } from '../../../theme/theme';
 
@@ -82,34 +83,35 @@ export default function UserProfileScreen() {
       return;
     }
 
-    const client = neon;
-    if (!client) throw new Error('Connect your Neon project to view profiles.');
+    const client = backend;
+    if (!client) throw new Error('Connect your Convex project to view profiles.');
     if (!userId) throw new Error('Log in to view profiles.');
 
-    const { data: row, error: profileError } = await client
-      .from('profiles')
-      .select('id, username, display_name, avatar_url, bio, is_minor, account_status, profile_visibility')
-      .eq('username', handle)
-      .maybeSingle();
-    if (profileError) throw profileError;
+    const row = (await client.query(api.profiles.getByUsername, { username: handle })) as
+      | ProfilePerson
+      | null;
     if (!row) throw new Error('This profile is private or does not exist.');
 
-    const person = row as ProfilePerson;
+    const person = row;
     if (person.id === userId) {
       router.replace('/(tabs)/profile');
       return;
     }
 
-    const [feed, followerCount, followingCount, state, blocked] = await Promise.all([
+    const [feed, counts, state, blocked] = await Promise.all([
       fetchFeed(client, { userId, mode: 'For you', authorId: person.id, limit: 60 }),
-      client.from('follows').select('follower_id', { count: 'exact', head: true }).eq('followed_id', person.id).eq('status', 'accepted'),
-      client.from('follows').select('followed_id', { count: 'exact', head: true }).eq('follower_id', person.id).eq('status', 'accepted'),
+      fetchCreatorStats(client, [person.id]),
       fetchFollowState(client, person.id),
       fetchBlockState(client, person.id),
     ]);
+    const count = counts[person.id];
     setProfile(person);
     setPosts(blocked === 'none' ? feed : []);
-    setStats({ posts: feed.length, followers: followerCount.count ?? 0, following: followingCount.count ?? 0 });
+    setStats({
+      posts: feed.length,
+      followers: count?.follower_count ?? 0,
+      following: count?.following_count ?? 0,
+    });
     setFollowState(state);
     setBlockState(blocked);
     setError(null);
@@ -137,22 +139,22 @@ export default function UserProfileScreen() {
       setFollowState((current) => (current === 'following' ? 'none' : 'following'));
       return;
     }
-    if (!neon || !userId) return;
+    if (!backend || !userId) return;
     try {
       if (followState === 'following') {
-        await unfollowUser(neon, profile.id);
+        await unfollowUser(backend, profile.id);
         setFollowState('none');
         setStats((current) => ({ ...current, followers: Math.max(0, current.followers - 1) }));
         setNotice(null);
         return;
       }
       if (followState === 'requested') {
-        await cancelFollowRequest(neon, profile.id);
+        await cancelFollowRequest(backend, profile.id);
         setFollowState('none');
         setNotice('Follow request cancelled.');
         return;
       }
-      const result = await followUser(neon, profile.id);
+      const result = await followUser(backend, profile.id);
       setFollowState(result === 'following' ? 'following' : 'requested');
       if (result === 'following') {
         setStats((current) => ({ ...current, followers: current.followers + 1 }));
@@ -169,14 +171,14 @@ export default function UserProfileScreen() {
     if (!profile) return;
     if (isDemoMode) {
       setBlockOpen(false);
-      setNotice('Preview mode: blocking needs a connected Neon project.');
+      setNotice('Preview mode: blocking needs a connected Convex project.');
       return;
     }
-    if (!neon) return;
+    if (!backend) return;
     setBlocking(true);
     try {
       if (blockState === 'blocked') {
-        await unblockUser(neon, profile.id);
+        await unblockUser(backend, profile.id);
         setBlockState('none');
         setNotice(`You unblocked @${profile.username}.`);
         setBlockOpen(false);
@@ -184,7 +186,7 @@ export default function UserProfileScreen() {
         setError(null);
         await load();
       } else {
-        await blockUser(neon, profile.id);
+        await blockUser(backend, profile.id);
         setBlockState('blocked');
         setPosts([]);
         setFollowState('none');
@@ -204,10 +206,10 @@ export default function UserProfileScreen() {
     if (!profile) return;
     if (isDemoMode) {
       setReportOpen(false);
-      setNotice('Preview mode: reports need a connected Neon project.');
+      setNotice('Preview mode: reports need a connected Convex project.');
       return;
     }
-    if (!neon) return;
+    if (!backend) return;
     if (reportReason.trim().length < 3) {
       setReportError('Tell us briefly what happened.');
       return;
@@ -215,7 +217,7 @@ export default function UserProfileScreen() {
     setReporting(true);
     setReportError(null);
     try {
-      await reportUser(neon, profile.id, reportCategory, reportReason.trim());
+      await reportUser(backend, profile.id, reportCategory, reportReason.trim());
       setReportOpen(false);
       setReportReason('');
       setNotice('Report sent. Our moderation team will review it.');
@@ -237,9 +239,9 @@ export default function UserProfileScreen() {
       );
       return;
     }
-    if (!neon) return;
+    if (!backend) return;
     try {
-      const id = await startConversation(neon, profile.id);
+      const id = await startConversation(backend, profile.id);
       router.push({ pathname: '/(tabs)/chat/[id]', params: { id } });
     } catch (startError) {
       setNotice(startError instanceof Error ? startError.message : 'Could not start that conversation.');

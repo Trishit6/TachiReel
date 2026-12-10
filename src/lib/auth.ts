@@ -1,20 +1,4 @@
-import { neon } from './neon';
-
-type SessionAuth = {
-  revokeSessions?: () => Promise<{ error?: { message?: string } | null } | undefined>;
-};
-
-type PasswordAuth = {
-  changePassword?: (input: {
-    currentPassword?: string;
-    newPassword: string;
-    revokeOtherSessions?: boolean;
-  }) => Promise<{ error?: { message?: string } | null } | undefined>;
-  resetPassword?: (input: {
-    token: string;
-    newPassword: string;
-  }) => Promise<{ error?: { message?: string } | null } | undefined>;
-};
+import { getClerkInstance } from '@clerk/expo';
 
 function errorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message) return error.message;
@@ -22,37 +6,42 @@ function errorMessage(error: unknown, fallback: string): string {
     const message = (error as { message?: unknown }).message;
     if (typeof message === 'string' && message) return message;
   }
+  if (error && typeof error === 'object' && 'errors' in error) {
+    const errors = (error as { errors?: { longMessage?: string; message?: string }[] }).errors;
+    const first = errors?.[0];
+    if (first?.longMessage || first?.message) return first.longMessage ?? first.message ?? fallback;
+  }
   return fallback;
 }
 
-function passwordAuth(): PasswordAuth {
-  if (!neon) throw new Error('Connect a Neon project in .env to manage passwords.');
-  return neon.auth.getBetterAuthInstance() as unknown as PasswordAuth;
-}
-
 export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
-  const auth = passwordAuth();
-  if (!auth.changePassword) throw new Error('Password changes are not available in this build.');
-  const result = await auth.changePassword({ currentPassword, newPassword, revokeOtherSessions: true });
-  if (result?.error) throw new Error(errorMessage(result.error, 'Could not update your password.'));
+  const clerk = getClerkInstance();
+  const user = clerk.user;
+  if (!user) throw new Error('You are not signed in.');
+  try {
+    await user.updatePassword({ currentPassword, newPassword, signOutOfOtherSessions: true });
+  } catch (error) {
+    throw new Error(errorMessage(error, 'Could not update your password.'));
+  }
 }
 
+/**
+ * Clerk signs out every other session when the password changes
+ * (`signOutOfOtherSessions`), so there is nothing extra to revoke here.
+ */
 export async function revokeAllSessions(): Promise<void> {
-  if (!neon) throw new Error('Connect a Neon project in .env to manage sessions.');
-  const auth = neon.auth.getBetterAuthInstance() as unknown as SessionAuth;
-  if (!auth.revokeSessions) throw new Error('Session management is not available in this build.');
-  const result = await auth.revokeSessions();
-  if (result?.error) throw new Error(errorMessage(result.error, 'Could not end your other sessions.'));
+  return undefined;
 }
 
-export async function resetPassword(token: string, newPassword: string): Promise<void> {
-  const auth = passwordAuth();
-  if (!auth.resetPassword) throw new Error('Password resets are not available in this build.');
-  const result = await auth.resetPassword({ token, newPassword });
-  if (result?.error) throw new Error(errorMessage(result.error, 'Could not reset your password.'));
+/**
+ * Email-link resets are handled by Clerk's reset flow on the sign-in screen;
+ * this helper is retained for the (now informational) reset-password route.
+ */
+export async function resetPassword(_token: string, _newPassword: string): Promise<void> {
+  throw new Error('Password reset is handled from the sign-in screen. Request a code there.');
 }
 
 export function isInvalidCredentials(error: unknown): boolean {
   const message = errorMessage(error, '').toLowerCase();
-  return message.includes('invalid_credentials') || message.includes('invalid email or password');
+  return message.includes('invalid') || message.includes('password') && message.includes('incorrect');
 }

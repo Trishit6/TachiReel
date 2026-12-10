@@ -1,15 +1,14 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type PropsWithChildren } from 'react';
+import { createContext, useCallback, useContext, useMemo, type PropsWithChildren } from 'react';
 import { useRouter } from 'expo-router';
-import { AppState } from 'react-native';
-import { adminApi } from './admin';
-import { DEMO_PROFILE, isDemoMode } from './demo-data';
-import { endDemoSession, hasDemoSession } from './demo-session';
-import { neon } from './neon';
+import { useQuery } from 'convex/react';
+import { useAuth, useClerk, useUser } from '@clerk/expo';
+import { api } from './convex';
 
 export type Profile = {
   id: string;
   username: string;
   display_name: string;
+  email: string | null;
   avatar_url: string | null;
   bio: string;
   is_minor: boolean;
@@ -25,6 +24,7 @@ type SessionValue = {
   userId: string | null;
   email: string | null;
   profile: Profile | null;
+  /** Kept for UI labels; the Convex build has no preview session. */
   isDemo: boolean;
   refresh: () => Promise<void>;
   signOut: () => Promise<void>;
@@ -32,110 +32,39 @@ type SessionValue = {
 
 const SessionContext = createContext<SessionValue | null>(null);
 
+/**
+ * Session state is Clerk's session plus the TachiReel profile row it resolves
+ * to. Both are reactive: signing in or out, or completing the profile updates
+ * every consumer without a manual refresh.
+ */
 export function SessionProvider({ children }: PropsWithChildren) {
   const router = useRouter();
-  const [loading, setLoading] = useState(true);
-  const [userId, setUserId] = useState<string | null>(null);
-  const [email, setEmail] = useState<string | null>(null);
-  const [profile, setProfile] = useState<Profile | null>(null);
+  const { isLoaded, isSignedIn } = useAuth();
+  const { signOut: clerkSignOut } = useClerk();
+  const { user } = useUser();
+  const me = useQuery(api.users.me, isSignedIn ? {} : 'skip');
 
-  const load = useCallback(async () => {
-    if (isDemoMode && hasDemoSession()) {
-      setUserId(DEMO_PROFILE.id);
-      setEmail('admin@admin.com');
-      setProfile(DEMO_PROFILE as Profile);
-      setLoading(false);
-      return;
-    }
-
-    const client = neon;
-    if (!client) {
-      setUserId(null);
-      setEmail(null);
-      setProfile(null);
-      setLoading(false);
-      return;
-    }
-
-    try {
-      // getUser() validates the token with the Auth server, not just the local
-      // session copy, so revoked or expired sessions are rejected.
-      const { data: { user }, error } = await client.auth.getUser();
-      if (error || !user) {
-        setUserId(null);
-        setEmail(null);
-        setProfile(null);
-        return;
-      }
-
-      const { data } = await client
-        .from('profiles')
-        .select('id, username, display_name, avatar_url, bio, is_minor, account_status, profile_visibility, sensitive_content_opt_in, guardian_consent_status, created_at')
-        .eq('id', user.id)
-        .maybeSingle();
-
-      setUserId(user.id);
-      setEmail(user.email ?? null);
-      setProfile((data as Profile | null) ?? null);
-    } catch {
-      // Offline or an invalid token: treat as signed out and let the UI decide.
-      setUserId(null);
-      setEmail(null);
-      setProfile(null);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      void load();
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [load]);
-
-  useEffect(() => {
-    if (!neon) return;
-    const { data: { subscription } } = neon.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
-        void load();
-      }
-    });
-    const appState = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void load();
-    });
-    return () => {
-      subscription.unsubscribe();
-      appState.remove();
-    };
-  }, [load]);
+  const profile = (me ?? null) as Profile | null;
+  const loading = !isLoaded || (Boolean(isSignedIn) && me === undefined);
 
   const signOut = useCallback(async () => {
-    if (isDemoMode) endDemoSession();
-    // Audit before dropping the token; the RPC is a no-op for non-staff users.
-    try {
-      await adminApi.logAuthEvent('logout');
-    } catch {
-      // Auditing must never block the user from signing out.
-    }
-    await neon?.auth.signOut();
-    setUserId(null);
-    setEmail(null);
-    setProfile(null);
+    await clerkSignOut();
     router.replace('/');
-  }, [router]);
+  }, [clerkSignOut, router]);
+
+  const refresh = useCallback(async () => undefined, []);
 
   const value = useMemo<SessionValue>(
     () => ({
       loading,
-      userId,
-      email,
+      userId: profile?.id ?? null,
+      email: user?.primaryEmailAddress?.emailAddress ?? profile?.email ?? null,
       profile,
-      isDemo: isDemoMode && hasDemoSession(),
-      refresh: load,
+      isDemo: false,
+      refresh,
       signOut,
     }),
-    [loading, userId, email, profile, load, signOut],
+    [loading, profile, user, refresh, signOut],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
@@ -143,6 +72,6 @@ export function SessionProvider({ children }: PropsWithChildren) {
 
 export function useSession(): SessionValue {
   const context = useContext(SessionContext);
-  if (!context) throw new Error('useSession must be used inside SessionProvider');
+  if (!context) throw new Error('useSession must be inside SessionProvider');
   return context;
 }

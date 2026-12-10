@@ -3,7 +3,7 @@ import { api } from '../../convex/_generated/api';
 
 const convexUrl = process.env.EXPO_PUBLIC_CONVEX_URL?.trim();
 
-/** Convex replaces the old Neon backend; absent URL = demo/preview mode. */
+/** Convex replaces the old Convex backend; absent URL = demo/preview mode. */
 export const isConvexConfigured = Boolean(convexUrl);
 export const isDemoMode = !isConvexConfigured;
 

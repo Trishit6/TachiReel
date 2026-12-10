@@ -1,5 +1,6 @@
+import type { Id } from '../../convex/_generated/dataModel';
+import { api, type BackendClient } from './convex';
 import { createSignedUrls } from './media';
-import type { NeonClient } from './neon';
 
 export type PostAuthor = {
   id: string;
@@ -12,79 +13,74 @@ export type FeedPost = {
   id: string;
   caption: string;
   media_type: 'photo' | 'video';
+  /** Convex file storage id of the photo/video. */
   media_key: string;
+  /** Convex file storage id of the video poster image. */
   thumbnail_key: string | null;
   topic: string | null;
   created_at: string;
   author: PostAuthor | null;
   like_count: number;
   comment_count: number;
+  liked?: boolean;
+  saved?: boolean;
   media_url?: string;
   poster_url?: string;
 };
 
-type RawPost = {
+type PostRow = {
   id: string;
   caption: string;
-  media_type: 'photo' | 'video';
-  media_key: string;
-  thumbnail_key?: string | null;
-  topic?: string | null;
+  media_type: 'image' | 'video';
+  media_storage_id: string;
+  thumbnail_storage_id: string | null;
+  topic: string | null;
   created_at: string;
   author: PostAuthor | null;
-  likes: { count: number }[] | null;
-  comments: { count: number }[] | null;
+  like_count: number;
+  comment_count: number;
+  liked: boolean;
+  saved: boolean;
 };
 
-const SELECT = `
-  id,
-  caption,
-  media_type,
-  media_key,
-  thumbnail_key,
-  topic,
-  created_at,
-  author:profiles!posts_author_id_fkey(id, username, display_name, avatar_url),
-  likes:post_likes(count),
-  comments:comments(count)
-`;
-
-const LEGACY_SELECT = `
-  id,
-  caption,
-  media_type,
-  media_key,
-  thumbnail_key,
-  created_at,
-  author:profiles!posts_author_id_fkey(id, username, display_name, avatar_url),
-  likes:post_likes(count),
-  comments:comments(count)
-`;
-
-function countOf(rows: { count: number }[] | null): number {
-  return rows?.[0]?.count ?? 0;
-}
-
-function mapPost(row: RawPost): FeedPost {
+function mapPost(row: PostRow): FeedPost {
   return {
     id: row.id,
     caption: row.caption,
-    media_type: row.media_type,
-    media_key: row.media_key,
-    thumbnail_key: row.thumbnail_key ?? null,
-    topic: row.topic ?? null,
+    media_type: row.media_type === 'video' ? 'video' : 'photo',
+    media_key: row.media_storage_id,
+    thumbnail_key: row.thumbnail_storage_id ?? null,
+    topic: row.topic,
     created_at: row.created_at,
     author: row.author,
-    like_count: countOf(row.likes),
-    comment_count: countOf(row.comments),
+    like_count: row.like_count,
+    comment_count: row.comment_count,
+    liked: row.liked,
+    saved: row.saved,
   };
 }
 
-export async function signPaths(client: NeonClient, paths: (string | null | undefined)[]): Promise<Record<string, string>> {
-  return createSignedUrls('post-media', paths, 60 * 60);
+export function asUserId(value: string): Id<'users'> {
+  return value as Id<'users'>;
 }
 
-export async function attachMedia(client: NeonClient, posts: FeedPost[]): Promise<FeedPost[]> {
+export function asPostId(value: string): Id<'posts'> {
+  return value as Id<'posts'>;
+}
+
+function requireClient(client: BackendClient | null): BackendClient {
+  if (!client) throw new Error('Connect a Convex project in .env to load TachiReel.');
+  return client;
+}
+
+export async function signPaths(
+  client: BackendClient,
+  paths: (string | null | undefined)[],
+): Promise<Record<string, string>> {
+  return createSignedUrls(client, 'post-media', paths);
+}
+
+export async function attachMedia(client: BackendClient, posts: FeedPost[]): Promise<FeedPost[]> {
   if (posts.length === 0) return posts;
   const urls = await signPaths(client, posts.flatMap((post) => [post.media_key, post.thumbnail_key]));
   return posts.map((post) => ({
@@ -125,247 +121,222 @@ export type FollowListPerson = {
 
 export type FollowState = 'self' | 'following' | 'requested' | 'none';
 
-export async function fetchFollowingIds(client: NeonClient, userId: string): Promise<string[]> {
-  const { data, error } = await client
-    .from('follows')
-    .select('followed_id')
-    .eq('follower_id', userId)
-    .eq('status', 'accepted');
-  if (error) throw error;
-  return (data ?? []).map((row: { followed_id: string }) => row.followed_id);
+export async function fetchFollowingIds(client: BackendClient, userId: string): Promise<string[]> {
+  return (await client.query(api.follows.getFollowingIds, { userId: asUserId(userId) })) as string[];
 }
 
 export async function fetchFollowStates(
-  client: NeonClient,
-  followerId: string,
+  client: BackendClient,
+  _followerId: string,
   followedIds: string[],
 ): Promise<Record<string, FollowState>> {
   const ids = [...new Set(followedIds.filter(Boolean))];
   if (ids.length === 0) return {};
-  const { data, error } = await client
-    .from('follows')
-    .select('followed_id,status')
-    .eq('follower_id', followerId)
-    .in('followed_id', ids);
-  if (error) throw error;
-  const states: Record<string, FollowState> = {};
-  for (const row of (data ?? []) as { followed_id: string; status: string }[]) {
-    states[row.followed_id] = row.status === 'accepted' ? 'following' : 'requested';
-  }
-  return states;
+  return (await client.query(api.follows.states, {
+    ids: ids.map(asUserId),
+  })) as Record<string, FollowState>;
 }
 
-export async function fetchFollowState(client: NeonClient, userId: string): Promise<FollowState> {
-  const { data, error } = await client.rpc('get_follow_state', { p_user_id: userId });
-  if (error) throw error;
-  const value = typeof data === 'string' ? data : null;
-  return value === 'self' || value === 'following' || value === 'requested' ? value : 'none';
+export async function fetchFollowState(client: BackendClient, userId: string): Promise<FollowState> {
+  return (await client.query(api.follows.state, { userId: asUserId(userId) })) as FollowState;
 }
 
-export async function fetchFollowRequests(client: NeonClient): Promise<FollowRequest[]> {
-  const { data, error } = await client.rpc('get_my_follow_requests');
-  if (error) throw error;
-  return (data ?? []) as FollowRequest[];
+export async function fetchFollowRequests(client: BackendClient): Promise<FollowRequest[]> {
+  return (await client.query(api.follows.myRequests, {})) as FollowRequest[];
 }
 
 export async function respondToFollowRequest(
-  client: NeonClient,
+  client: BackendClient,
   followerId: string,
   accept: boolean,
 ): Promise<void> {
-  const { error } = await client.rpc('respond_to_follow_request', {
-    p_follower_id: followerId,
-    p_accept: accept,
-  });
-  if (error) throw error;
+  await client.mutation(api.follows.respond, { followerId: asUserId(followerId), accept });
 }
 
 export async function fetchFeed(
-  client: NeonClient,
+  client: BackendClient | null,
   options: { userId: string; mode: 'For you' | 'Following'; limit?: number; authorId?: string },
 ): Promise<FeedPost[]> {
-  let followingIds: string[] = [];
-  if (options.mode === 'Following') {
-    followingIds = await fetchFollowingIds(client, options.userId);
-    if (followingIds.length === 0) return [];
-  }
-
-  const run = async (select: string) => {
-    let query = client
-      .from('posts')
-      .select(select)
-      .order('created_at', { ascending: false })
-      .limit(options.limit ?? 30);
-    if (options.authorId) query = query.eq('author_id', options.authorId);
-    else if (options.mode === 'Following') query = query.in('author_id', followingIds);
-    return query.returns<RawPost[]>();
-  };
-
-  let result = await run(SELECT);
-  if (result.error && /topic|thumbnail_key/i.test(result.error.message)) {
-    result = await run(LEGACY_SELECT);
-  }
-  if (result.error) throw result.error;
-
-  return attachMedia(client, (result.data ?? []).map(mapPost));
+  const active = requireClient(client);
+  const rows = (await active.query(api.posts.feed, {
+    mode: options.mode,
+    limit: options.limit ?? 30,
+    ...(options.authorId ? { authorId: asUserId(options.authorId) } : {}),
+  })) as PostRow[];
+  return attachMedia(active, rows.map(mapPost));
 }
 
-export async function fetchLikedIds(client: NeonClient, userId: string, postIds: string[]): Promise<Set<string>> {
-  const { fetchLikedPostIds } = await import('./likes');
-  return fetchLikedPostIds(client, userId, postIds);
+export async function fetchLikedIds(
+  client: BackendClient,
+  _userId: string,
+  postIds: string[],
+): Promise<Set<string>> {
+  if (postIds.length === 0) return new Set();
+  const ids = (await client.query(api.posts.likedIds, {
+    postIds: postIds.map(asPostId),
+  })) as string[];
+  return new Set(ids);
 }
 
-export async function fetchSavedIds(client: NeonClient, userId: string, postIds?: string[]): Promise<Set<string>> {
-  let query = client.from('saved_posts').select('post_id').eq('user_id', userId);
-  if (postIds?.length) query = query.in('post_id', postIds);
-  const { data, error } = await query;
-  if (error) {
-    // The saved_posts table is a newer schema addition; treat a missing table as "nothing saved".
-    if (error.code === '42P01' || /saved_posts/i.test(error.message)) return new Set();
-    throw error;
-  }
-  return new Set((data ?? []).map((row: { post_id: string }) => row.post_id));
+export async function fetchSavedIds(
+  client: BackendClient,
+  _userId: string,
+  postIds?: string[],
+): Promise<Set<string>> {
+  const ids = (await client.query(api.posts.savedIds, {
+    ...(postIds?.length ? { postIds: postIds.map(asPostId) } : {}),
+  })) as string[];
+  return new Set(ids);
 }
 
-export async function fetchSavedPosts(client: NeonClient, userId: string): Promise<FeedPost[]> {
-  const ids = [...(await fetchSavedIds(client, userId))];
-  if (ids.length === 0) return [];
-  const run = async (select: string) =>
-    client
-      .from('posts')
-      .select(select)
-      .in('id', ids)
-      .order('created_at', { ascending: false })
-      .returns<RawPost[]>();
-
-  let result = await run(SELECT);
-  if (result.error && /topic|thumbnail_key/i.test(result.error.message)) result = await run(LEGACY_SELECT);
-  if (result.error) throw result.error;
-  return attachMedia(client, (result.data ?? []).map(mapPost));
+export async function fetchSavedPosts(client: BackendClient | null, _userId: string): Promise<FeedPost[]> {
+  const active = requireClient(client);
+  const rows = (await active.query(api.posts.saved, {})) as PostRow[];
+  return attachMedia(active, rows.map(mapPost));
 }
 
 export async function toggleSaved(
-  client: NeonClient,
-  userId: string,
+  client: BackendClient,
+  _userId: string,
   postId: string,
   saved: boolean,
 ): Promise<void> {
-  const { error } = saved
-    ? await client.from('saved_posts').insert({ user_id: userId, post_id: postId })
-    : await client.from('saved_posts').delete().eq('user_id', userId).eq('post_id', postId);
-  if (error) {
-    if (error.code === '42P01' || /saved_posts/i.test(error.message)) {
-      throw new Error('Saved posts are not enabled in this database yet. Apply the latest neon/schema.sql.');
-    }
-    throw error;
-  }
+  await client.mutation(api.posts.toggleSave, { postId: asPostId(postId), saved });
 }
 
 export async function toggleLike(
-  client: NeonClient,
-  userId: string,
+  client: BackendClient,
+  _userId: string,
   postId: string,
   liked: boolean,
 ): Promise<{ liked: boolean; likeCount: number }> {
-  const { setPostLike } = await import('./likes');
-  return setPostLike(client, userId, postId, liked);
+  return (await client.mutation(api.posts.toggleLike, {
+    postId: asPostId(postId),
+    liked,
+  })) as { liked: boolean; likeCount: number };
 }
 
-export async function fetchSuggestedPeople(client: NeonClient, userId: string, limit = 4) {
-  const following = new Set(await fetchFollowingIds(client, userId));
-  const { data, error } = await client
-    .from('profiles')
-    .select('id, username, display_name, avatar_url, bio')
-    .eq('account_status', 'active')
-    .eq('profile_visibility', 'public')
-    .neq('id', userId)
-    .limit(limit + following.size);
-  if (error) throw error;
-  return (data ?? [])
-    .filter((person: { id: string }) => !following.has(person.id))
-    .slice(0, limit) as (PostAuthor & { bio: string | null })[];
+export async function fetchSuggestedPeople(
+  client: BackendClient | null,
+  _userId: string,
+  limit = 4,
+): Promise<(PostAuthor & { bio: string | null })[]> {
+  const active = requireClient(client);
+  return (await active.query(api.follows.suggested, { limit })) as (PostAuthor & {
+    bio: string | null;
+  })[];
 }
 
-export async function followUser(client: NeonClient, followedId: string): Promise<'following' | 'requested'> {
-  const { data, error } = await client.rpc('follow_user', { p_followed_id: followedId });
-  if (error) throw error;
-  return data === 'accepted' ? 'following' : 'requested';
+export async function followUser(
+  client: BackendClient,
+  followedId: string,
+): Promise<'following' | 'requested'> {
+  return (await client.mutation(api.follows.follow, {
+    followedId: asUserId(followedId),
+  })) as 'following' | 'requested';
 }
 
-export async function unfollowUser(client: NeonClient, followedId: string): Promise<void> {
-  const { error } = await client.rpc('unfollow_user', { p_followed_id: followedId });
-  if (error) throw error;
+export async function unfollowUser(client: BackendClient, followedId: string): Promise<void> {
+  await client.mutation(api.follows.unfollow, { followedId: asUserId(followedId) });
 }
 
-export async function cancelFollowRequest(client: NeonClient, followedId: string): Promise<void> {
-  const { error } = await client.rpc('cancel_follow_request', { p_followed_id: followedId });
-  if (error) throw error;
+export async function cancelFollowRequest(client: BackendClient, followedId: string): Promise<void> {
+  await client.mutation(api.follows.cancelRequest, { followedId: asUserId(followedId) });
 }
 
-export async function fetchFollowers(client: NeonClient): Promise<Follower[]> {
-  const { data, error } = await client.rpc('get_my_followers', { p_limit: 100, p_offset: 0 });
-  if (error) throw error;
-  return (data ?? []) as Follower[];
+/** Follower/following/post counts for the signed-in creator. */
+export async function fetchMyStats(client: BackendClient | null): Promise<{
+  posts: number;
+  followers: number;
+  following: number;
+  reelyx: number;
+  likes: number;
+  comments: number;
+  views: number;
+}> {
+  const active = requireClient(client);
+  return (await active.query(api.posts.myStats, {})) as {
+    posts: number;
+    followers: number;
+    following: number;
+    reelyx: number;
+    likes: number;
+    comments: number;
+    views: number;
+  };
 }
 
-export async function removeFollower(client: NeonClient, followerId: string): Promise<void> {
-  const { error } = await client.rpc('remove_follower', { p_follower_id: followerId });
-  if (error) throw error;
+/** Follower/following counts for any set of users. */
+export async function fetchCreatorStats(
+  client: BackendClient,
+  userIds: string[],
+): Promise<Record<string, { follower_count: number; following_count: number }>> {
+  if (userIds.length === 0) return {};
+  return (await client.query(api.follows.creatorStats, {
+    ids: userIds.map(asUserId),
+  })) as Record<string, { follower_count: number; following_count: number }>;
+}
+
+/** People the given user follows (the Home "circle" row). */
+export async function fetchFollowingPeople(
+  client: BackendClient,
+  userId: string,
+  limit = 12,
+): Promise<PostAuthor[]> {
+  const rows = (await client.query(api.follows.profileFollowing, {
+    profileId: asUserId(userId),
+    limit,
+    offset: 0,
+  })) as FollowListPerson[];
+  return rows.map((row) => ({
+    id: row.user_id,
+    username: row.username,
+    display_name: row.display_name,
+    avatar_url: row.avatar_url,
+  }));
+}
+
+export async function fetchFollowers(client: BackendClient): Promise<Follower[]> {
+  return (await client.query(api.follows.myFollowers, { limit: 100, offset: 0 })) as Follower[];
+}
+
+export async function removeFollower(client: BackendClient, followerId: string): Promise<void> {
+  await client.mutation(api.follows.removeFollower, { followerId: asUserId(followerId) });
 }
 
 const FOLLOW_LIST_PAGE = 30;
 
-function normalizeFollowList(rows: unknown): FollowListPerson[] {
-  return ((rows ?? []) as Record<string, unknown>[]).map((row) => ({
-    user_id: String(row.user_id),
-    display_name: String(row.display_name ?? ''),
-    username: String(row.username ?? ''),
-    avatar_url: (row.avatar_url as string | null) ?? null,
-    bio: (row.bio as string | null) ?? null,
-    profile_visibility: (row.profile_visibility as FollowListPerson['profile_visibility']) ?? 'public',
-    is_minor: Boolean(row.is_minor),
-    followed_at: String(row.followed_at ?? ''),
-    viewer_follow_state: (row.viewer_follow_state as FollowState) ?? 'none',
-    total_count: Number(row.total_count ?? 0),
-  }));
-}
-
 export async function fetchProfileFollowers(
-  client: NeonClient,
+  client: BackendClient,
   profileId: string,
   options?: { limit?: number; offset?: number },
 ): Promise<FollowListPerson[]> {
-  const { data, error } = await client.rpc('get_profile_followers', {
-    p_profile_id: profileId,
-    p_limit: options?.limit ?? FOLLOW_LIST_PAGE,
-    p_offset: options?.offset ?? 0,
-  });
-  if (error) throw error;
-  return normalizeFollowList(data);
+  return (await client.query(api.follows.profileFollowers, {
+    profileId: asUserId(profileId),
+    limit: options?.limit ?? FOLLOW_LIST_PAGE,
+    offset: options?.offset ?? 0,
+  })) as FollowListPerson[];
 }
 
 export async function fetchProfileFollowing(
-  client: NeonClient,
+  client: BackendClient,
   profileId: string,
   options?: { limit?: number; offset?: number },
 ): Promise<FollowListPerson[]> {
-  const { data, error } = await client.rpc('get_profile_following', {
-    p_profile_id: profileId,
-    p_limit: options?.limit ?? FOLLOW_LIST_PAGE,
-    p_offset: options?.offset ?? 0,
-  });
-  if (error) throw error;
-  return normalizeFollowList(data);
+  return (await client.query(api.follows.profileFollowing, {
+    profileId: asUserId(profileId),
+    limit: options?.limit ?? FOLLOW_LIST_PAGE,
+    offset: options?.offset ?? 0,
+  })) as FollowListPerson[];
 }
 
-export async function isFollowing(client: NeonClient, followerId: string, followedId: string): Promise<boolean> {
-  const { data, error } = await client
-    .from('follows')
-    .select('followed_id')
-    .eq('follower_id', followerId)
-    .eq('followed_id', followedId)
-    .eq('status', 'accepted')
-    .maybeSingle();
-  if (error) throw error;
-  return Boolean(data);
+export async function isFollowing(
+  client: BackendClient,
+  followerId: string,
+  followedId: string,
+): Promise<boolean> {
+  return (await client.query(api.follows.isFollowing, {
+    followerId: asUserId(followerId),
+    followedId: asUserId(followedId),
+  })) as boolean;
 }

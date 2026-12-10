@@ -1,45 +1,73 @@
-import { ConvexError } from "convex/server";
+import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
-import { v } from "convex/values";
-import { getAuthUserId } from "@convex-dev/auth/server";
-import { components } from "./_generated/api";
-import { requireUser } from "./lib/guards";
+import { internal } from "./_generated/api";
+import { requireUser, requireUserOrNull } from "./lib/guards";
+import { isR2Configured, mediaUrl, newObjectKey, presignPutUrl } from "./lib/r2";
 
 /**
- * The media pipeline: Convex file storage replaces the old Cloudflare presign
- * Worker + Neon Object Storage. `generateUploadUrl` hands the client a
- * one-shot POST URL; every read goes through `getUrl`, which re-implements the
- * RLS rules that used to live in Postgres:
+ * The media pipeline: Cloudflare R2 object storage (S3-compatible).
  *
- * - unauthenticated callers get `null` for every storage id;
+ * The app never sees R2 credentials. `createUploadUrl` picks an object key and
+ * returns a short-lived presigned PUT URL; every read goes through `getUrl`,
+ * which re-applies the visibility rules that used to live in Postgres RLS:
+ *
+ * - unauthenticated callers get `null` for every key;
  * - avatars are always readable (avatars are never sensitive media);
  * - post media is readable only when the post's `sensitive_review_status` is
  *   `"safe"`, the caller is the author, or the caller is staff;
  * - blocked pairs see nothing of each other, so a block between the viewer
  *   and the post author hides the media too;
- * - storage that no post or avatar references (fresh uploads before
- *   `savePostMedia` runs, support attachments) is readable by any
- *   authenticated caller, matching the old "signed URL after auth" behavior.
+ * - keys referenced by nothing yet (fresh uploads, support attachments) are
+ *   readable by any authenticated caller.
  */
 
-/** Find the post that uses `storageId` as its media or thumbnail. */
-async function findPostByStorageId(ctx: any, storageId: string): Promise<any | null> {
+const BUCKET = v.union(
+  v.literal("avatars"),
+  v.literal("post-media"),
+  v.literal("support-attachments"),
+);
+
+type Bucket = "avatars" | "post-media" | "support-attachments";
+
+const ALLOWED_TYPES = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/heic",
+  "image/heif",
+  "video/mp4",
+  "video/quicktime",
+  "video/webm",
+  "application/pdf",
+  "text/plain",
+];
+
+function requireStorage(): void {
+  if (!isR2Configured()) {
+    throw new ConvexError(
+      "Media storage is not configured. Set R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET on the Convex deployment.",
+    );
+  }
+}
+
+/** Find the post that uses `key` as its media or thumbnail. */
+async function findPostByStorageId(ctx: any, key: string): Promise<any | null> {
   return await ctx.db
     .query("posts")
     .filter((q: any) =>
       q.or(
-        q.eq(q.field("media_storage_id"), storageId),
-        q.eq(q.field("thumbnail_storage_id"), storageId),
+        q.eq(q.field("media_storage_id"), key),
+        q.eq(q.field("thumbnail_storage_id"), key),
       ),
     )
     .first();
 }
 
-/** The user (if any) whose avatar is exactly this storage object. */
-async function findAvatarOwner(ctx: any, storageId: string): Promise<any | null> {
+/** The user (if any) whose avatar is exactly this object key. */
+async function findAvatarOwner(ctx: any, key: string): Promise<any | null> {
   return await ctx.db
     .query("users")
-    .filter((q: any) => q.eq(q.field("avatar_storage_id"), storageId))
+    .filter((q: any) => q.eq(q.field("avatar_storage_id"), key))
     .first();
 }
 
@@ -58,59 +86,69 @@ async function isBlockedPair(ctx: any, a: any, b: any): Promise<boolean> {
   return Boolean(two);
 }
 
-/** One-shot upload URL for the Convex file storage. POST the raw body to it. */
-export const generateUploadUrl = mutation({
-  args: {},
-  handler: async (ctx: any) => {
-    await requireUser(ctx);
-    return await ctx.storage.generateUploadUrl();
+/**
+ * Reserve an object key and return a presigned PUT URL. The client PUTs the
+ * raw file body to `uploadUrl` with the same `content-type` header and then
+ * stores `key` (the returned storage id) on a post, avatar or attachment.
+ */
+export const createUploadUrl = mutation({
+  args: {
+    bucket: BUCKET,
+    contentType: v.string(),
+  },
+  returns: v.object({ uploadUrl: v.string(), key: v.string() }),
+  handler: async (ctx, args) => {
+    requireStorage();
+    const user = await requireUser(ctx);
+    const contentType = args.contentType.toLowerCase();
+    if (!ALLOWED_TYPES.includes(contentType)) {
+      throw new ConvexError("Choose an image, video, PDF or text file.");
+    }
+    const key = newObjectKey(args.bucket as Bucket, String(user._id), contentType);
+    const uploadUrl = await presignPutUrl(key, contentType);
+    return { uploadUrl, key };
   },
 });
 
 /**
- * Resolve storage ids to readable URLs. Returns a map storageId -> url | null.
- * Unauthenticated callers get null for every id (the map is still returned so
- * demo mode callers can treat missing keys as "no media").
+ * Resolve object keys to readable URLs. Returns a map key -> url | null.
+ * Unauthenticated callers get null for every key.
  */
 export const getUrl = query({
-  args: { storageIds: v.array(v.id("_storage")) },
-  handler: async (ctx: any, args: { storageIds: string[] }) => {
-    const viewerId = await getAuthUserId(ctx, components.auth);
+  args: { storageIds: v.array(v.string()) },
+  handler: async (ctx, args: { storageIds: string[] }) => {
     const result: Record<string, string | null> = {};
     const unique = Array.from(new Set(args.storageIds.filter(Boolean)));
-    if (!viewerId) {
-      for (const storageId of unique) result[storageId] = null;
+    const viewer = await requireUserOrNull(ctx);
+    if (!viewer) {
+      for (const key of unique) result[key] = null;
       return result;
     }
+    const isStaff = Boolean(viewer.is_staff);
 
-    const viewer = await ctx.db.get(viewerId);
-    const isStaff = Boolean(viewer?.is_staff);
-
-    for (const storageId of unique) {
+    for (const key of unique) {
       // Avatars are always readable.
-      const avatarOwner = await findAvatarOwner(ctx, storageId);
+      const avatarOwner = await findAvatarOwner(ctx, key);
       if (avatarOwner) {
-        result[storageId] = await ctx.storage.getUrl(storageId);
+        result[key] = await mediaUrl(key);
         continue;
       }
 
-      const post = await findPostByStorageId(ctx, storageId);
+      const post = await findPostByStorageId(ctx, key);
       if (post) {
-        const blocked = await isBlockedPair(ctx, viewerId, post.author_id);
+        const blocked = await isBlockedPair(ctx, viewer._id, post.author_id);
         const readable =
           post.sensitive_review_status === "safe" ||
-          post.author_id === viewerId ||
+          String(post.author_id) === String(viewer._id) ||
           (isStaff && !blocked);
-        result[storageId] = readable && !blocked
-          ? await ctx.storage.getUrl(storageId)
-          : null;
+        result[key] = readable && !blocked ? await mediaUrl(key) : null;
         continue;
       }
 
-      // Not referenced by a post or avatar: a fresh upload (before
-      // savePostMedia) or a support attachment. Any signed-in caller may read
-      // it, matching the previous authenticated presign behavior.
-      result[storageId] = await ctx.storage.getUrl(storageId);
+      // Not referenced yet: a fresh upload (before savePostMedia) or a support
+      // attachment. Any signed-in caller may read it, matching the previous
+      // authenticated presign behavior.
+      result[key] = await mediaUrl(key);
     }
 
     return result;
@@ -118,64 +156,68 @@ export const getUrl = query({
 });
 
 /**
- * Delete a storage object. Allowed when the caller is staff, when the object
- * is the caller's own avatar, when a post using it was authored by the caller,
- * or when nothing references it (the failed-upload cleanup path: only the
- * uploader can know a never-referenced id).
+ * Delete an object. Allowed when the caller is staff, when the object is the
+ * caller's own avatar, when a post using it was authored by the caller, or
+ * when nothing references it (the failed-upload cleanup path).
+ *
+ * The database references are removed immediately; the R2 object is deleted by
+ * a scheduled action because mutations cannot make network requests.
  */
 export const deleteStorage = mutation({
-  args: { storageId: v.id("_storage") },
-  handler: async (ctx: any, args: { storageId: string }) => {
+  args: { storageId: v.string() },
+  returns: v.object({ deleted: v.boolean() }),
+  handler: async (ctx, args) => {
     const userId = await requireUser(ctx);
-    const viewer = await ctx.db.get(userId);
-    if (viewer?.is_staff) {
-      await ctx.storage.delete(args.storageId);
-      return { deleted: true as const };
+    const remove = async () => {
+      await ctx.scheduler.runAfter(0, internal.r2.removeObject, { key: args.storageId });
+    };
+
+    if (userId.is_staff) {
+      await remove();
+      return { deleted: true };
     }
 
     const avatarOwner = await findAvatarOwner(ctx, args.storageId);
-    if (avatarOwner && avatarOwner._id === userId) {
+    if (avatarOwner && String(avatarOwner._id) === String(userId._id)) {
       await ctx.db.patch(avatarOwner._id, { avatar_storage_id: undefined, avatar_url: "" });
-      await ctx.storage.delete(args.storageId);
-      return { deleted: true as const };
+      await remove();
+      return { deleted: true };
     }
 
     const post = await findPostByStorageId(ctx, args.storageId);
     if (post) {
-      if (post.author_id !== userId) throw new ConvexError("FORBIDDEN");
-      await ctx.storage.delete(args.storageId);
-      return { deleted: true as const };
+      if (String(post.author_id) !== String(userId._id)) throw new ConvexError("FORBIDDEN");
+      await remove();
+      return { deleted: true };
     }
 
-    // Unreferenced object: the only caller who can know this id is the
-    // uploader (the id is never handed to anyone else), so the delete is safe.
-    await ctx.storage.delete(args.storageId);
-    return { deleted: true as const };
+    // Unreferenced object: only the uploader can know this key.
+    await remove();
+    return { deleted: true };
   },
 });
 
-/** Point the caller's avatar at an uploaded storage object. */
+/** Point the caller's avatar at an uploaded object key. */
 export const setAvatar = mutation({
-  args: { storageId: v.id("_storage") },
-  handler: async (ctx: any, args: { storageId: string }) => {
-    const userId = await requireUser(ctx);
-    const url = await ctx.storage.getUrl(args.storageId);
-    if (!url) throw new ConvexError("AVATAR_UPLOAD_NOT_FOUND");
+  args: { storageId: v.string() },
+  returns: v.object({ avatar_url: v.string() }),
+  handler: async (ctx, args) => {
+    requireStorage();
+    const user = await requireUser(ctx);
+    const prefix = `avatars/${String(user._id)}/`;
+    if (!args.storageId.startsWith(prefix) && !user.is_staff) {
+      throw new ConvexError("AVATAR_UPLOAD_NOT_FOUND");
+    }
+    const url = (await mediaUrl(args.storageId)) ?? "";
 
-    const user = await ctx.db.get(userId);
-    const previous = user?.avatar_storage_id;
-    await ctx.db.patch(userId, {
+    const previous = user.avatar_storage_id;
+    await ctx.db.patch(user._id, {
       avatar_storage_id: args.storageId,
       avatar_url: url,
     });
 
     if (previous && previous !== args.storageId) {
-      // The old avatar is no longer referenced once the patch lands.
-      try {
-        await ctx.storage.delete(previous);
-      } catch {
-        // Referenced elsewhere or already gone; the avatar swap still stands.
-      }
+      await ctx.scheduler.runAfter(0, internal.r2.removeObject, { key: previous });
     }
     return { avatar_url: url };
   },
@@ -190,15 +232,19 @@ export const savePostMedia = mutation({
   args: {
     caption: v.string(),
     mediaType: v.union(v.literal("image"), v.literal("video")),
-    mediaStorageId: v.id("_storage"),
-    thumbnailStorageId: v.optional(v.id("_storage")),
+    mediaStorageId: v.string(),
+    thumbnailStorageId: v.optional(v.string()),
     topic: v.optional(v.string()),
   },
   returns: v.id("posts"),
-  handler: async (ctx: any, args: any) => {
-    const authorId = await requireUser(ctx);
+  handler: async (ctx, args: any) => {
+    const author = await requireUser(ctx);
+    const prefix = `post-media/${String(author._id)}/`;
+    if (!args.mediaStorageId.startsWith(prefix) && !author.is_staff) {
+      throw new ConvexError("MEDIA_UPLOAD_NOT_FOUND");
+    }
     return await ctx.db.insert("posts", {
-      author_id: authorId,
+      author_id: author._id,
       caption: args.caption,
       topic: args.topic,
       media_type: args.mediaType,

@@ -19,7 +19,7 @@ import { isDemoMode } from '../../lib/demo-data';
 import { useSession } from '../../lib/session';
 import { fetchSupportStats, fetchSupportTickets, type SupportStats, type SupportStatus, type SupportTicket } from '../../lib/support';
 import { allSupportArticles, allSupportFaqs, loadPublishedHelpContent, searchSupportArticles } from '../../lib/support-content';
-import { neon } from '../../lib/neon';
+import { backend } from '../../lib/convex';
 import { useTheme } from '../../theme/theme';
 
 const STATUSES: Record<SupportStatus, { label: string; tone: 'sage' | 'butter' | 'mint' | 'muted' }> = {
@@ -44,7 +44,7 @@ export default function SupportScreen() {
   const [helpReady, setHelpReady] = useState(false);
   const loadedForRef = useRef<string | null>(null);
 
-  const canUseBackend = !isDemoMode && Boolean(neon && userId);
+  const canUseBackend = !isDemoMode && Boolean(backend && userId);
   const results = useMemo(() => {
     // helpReady intentionally invalidates results once published content loads.
     void helpReady;
@@ -53,13 +53,13 @@ export default function SupportScreen() {
 
   // Tickets are loaded once per signed-in user. Preview mode never fakes them.
   useEffect(() => {
-    if (!canUseBackend || !neon || !userId || loadedForRef.current === userId) return;
+    if (!canUseBackend || !backend || !userId || loadedForRef.current === userId) return;
     loadedForRef.current = userId;
     void (async () => {
       try {
-        const rows = await fetchSupportTickets(neon, userId);
+        const rows = await fetchSupportTickets(backend, userId);
         setTickets(rows);
-        setStats(await fetchSupportStats(neon, rows));
+        setStats(await fetchSupportStats(backend, rows));
       } catch (loadError) {
         setError(loadError instanceof Error ? loadError.message : 'Could not load your tickets.');
       } finally {
@@ -71,8 +71,8 @@ export default function SupportScreen() {
   // Published admin content is anonymous-safe and optional: the migration may
   // not be applied yet, so static guides remain the fallback.
   useEffect(() => {
-    if (!neon || helpReady) return;
-    void loadPublishedHelpContent(neon).finally(() => setHelpReady(true));
+    if (!backend || helpReady) return;
+    void loadPublishedHelpContent(backend).finally(() => setHelpReady(true));
   }, [helpReady]);
 
   const statItems: { label: string; value: number; icon: IconName; color: string }[] = [
@@ -101,7 +101,7 @@ export default function SupportScreen() {
       />
 
       {isDemoMode ? (
-        <Notice tone="info" text="Preview mode: articles and FAQs work offline. Tickets, replies and AI chat need a connected Neon project and a deployed support function." />
+        <Notice tone="info" text="Preview mode: articles and FAQs work offline. Tickets, replies and AI chat need a connected Convex project and a deployed support function." />
       ) : null}
       {error ? <Notice tone="error" text={error} /> : null}
 
@@ -171,7 +171,7 @@ export default function SupportScreen() {
 
           <SupportSection title="Your tickets" subtitle={canUseBackend ? 'Only you can see these conversations.' : 'Connect a backend to create and track tickets.'}>
             {!canUseBackend ? (
-              <EmptyState icon="inbox" title="No tickets in Preview mode." description="Open a ticket after connecting Neon to keep a private conversation with support." />
+              <EmptyState icon="inbox" title="No tickets in Preview mode." description="Open a ticket after connecting Convex to keep a private conversation with support." />
             ) : loading ? (
               <View style={{ gap: 8 }}><Skeleton height={64} /><Skeleton height={64} /></View>
             ) : tickets.length === 0 ? (

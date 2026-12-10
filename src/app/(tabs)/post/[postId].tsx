@@ -7,31 +7,20 @@ import { SemanticHeading } from '../../../components/SemanticHeading';
 import { ClayCard, ErrorState, LoadingState, Notice } from '../../../components/ui';
 import { PostCard } from '../../../components/PostCard';
 import { DEMO_POSTS, isDemoMode } from '../../../lib/demo-data';
-import { attachMedia, fetchLikedIds, fetchSavedIds, toggleSaved, type FeedPost } from '../../../lib/posts';
+import { attachMedia, toggleSaved, type FeedPost , PostAuthor as CommentAuthor } from '../../../lib/posts';
 import { useLikeAction } from '../../../lib/use-like-action';
 import { useSession } from '../../../lib/session';
-import { neon } from '../../../lib/neon';
+import type { Id } from '../../../../convex/_generated/dataModel';
+
+import { api, backend } from '../../../lib/convex';
 import { profileHref, reelyxHref } from '../../../lib/routes';
 import { useTheme } from '../../../theme/theme';
-
-type Row = {
-  id: string;
-  caption: string;
-  media_type: 'photo' | 'video';
-  media_key: string;
-  thumbnail_key: string | null;
-  topic: string | null;
-  created_at: string;
-  author: { id: string; username: string; display_name: string; avatar_url: string | null } | null;
-  likes: { count: number }[] | null;
-  comments: { count: number }[] | null;
-};
 
 export default function PostDetailScreen() {
   const { colors, type } = useTheme();
   const { postId } = useLocalSearchParams<{ postId?: string }>();
   const { userId } = useSession();
-  const likes = useLikeAction({ client: neon, userId });
+  const likes = useLikeAction({ client: backend, userId });
   const [post, setPost] = useState<FeedPost | null>(null);
   const [saved, setSaved] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -60,44 +49,42 @@ export default function PostDetailScreen() {
       setError(null);
       return;
     }
-    const client = neon;
-    if (!client) throw new Error('Connect your Neon project to open posts.');
+    const client = backend;
+    if (!client) throw new Error('Connect your Convex project to open posts.');
     if (!userId) throw new Error('Log in to open posts.');
 
-    const { data, error: postError } = await client
-      .from('posts')
-      .select(`
-        id, caption, media_type, media_key, thumbnail_key, topic, created_at,
-        author:profiles!posts_author_id_fkey(id, username, display_name, avatar_url),
-        likes:post_likes(count),
-        comments:comments(count)
-      `)
-      .eq('id', postId)
-      .maybeSingle();
-    if (postError) throw postError;
-    if (!data) throw new Error('This post is not available.');
+    const row = (await client.query(api.posts.byId, { id: postId as Id<'posts'> })) as {
+      id: string;
+      caption: string;
+      media_type: 'image' | 'video';
+      media_storage_id: string;
+      thumbnail_storage_id: string | null;
+      topic: string | null;
+      created_at: string;
+      author: CommentAuthor | null;
+      like_count: number;
+      comment_count: number;
+      liked: boolean;
+      saved: boolean;
+    } | null;
+    if (!row) throw new Error('This post is not available.');
 
-    const row = data as unknown as Row;
     const base: FeedPost = {
       id: row.id,
       caption: row.caption,
-      media_type: row.media_type,
-      media_key: row.media_key,
-      thumbnail_key: row.thumbnail_key,
+      media_type: row.media_type === 'video' ? 'video' : 'photo',
+      media_key: row.media_storage_id,
+      thumbnail_key: row.thumbnail_storage_id,
       topic: row.topic,
       created_at: row.created_at,
       author: row.author,
-      like_count: row.likes?.[0]?.count ?? 0,
-      comment_count: row.comments?.[0]?.count ?? 0,
+      like_count: row.like_count,
+      comment_count: row.comment_count,
     };
     const [withMedia] = await attachMedia(client, [base]);
     setPost(withMedia);
-    const [likesSet, saves] = await Promise.all([
-      fetchLikedIds(client, userId, [row.id]),
-      fetchSavedIds(client, userId, [row.id]),
-    ]);
-    likes.seed([{ postId: withMedia.id, liked: likesSet.has(row.id), likeCount: withMedia.like_count }]);
-    setSaved(saves.has(row.id));
+    likes.seed([{ postId: withMedia.id, liked: row.liked, likeCount: withMedia.like_count }]);
+    setSaved(row.saved);
     setError(null);
   }, [likes, postId, userId]);
 
@@ -133,9 +120,9 @@ export default function PostDetailScreen() {
     const wasSaved = saved;
     setSaved(!wasSaved);
     if (isDemoMode) return;
-    if (!neon || !userId) return;
+    if (!backend || !userId) return;
     try {
-      await toggleSaved(neon, userId, post.id, !wasSaved);
+      await toggleSaved(backend, userId, post.id, !wasSaved);
       setNotice(wasSaved ? 'Removed from saved posts.' : 'Saved for later.');
     } catch (saveError) {
       setSaved(wasSaved);

@@ -13,7 +13,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import type { NeonClient } from '../../lib/neon';
+import type { BackendClient } from '../../lib/convex';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -59,7 +59,7 @@ import {
 import { reelyxLink, shareLink } from '../../lib/share';
 import { normalizeReelyxId, publicReelyxId, reelyxHref, ROUTES } from '../../lib/routes';
 import { useSession } from '../../lib/session';
-import { neon } from '../../lib/neon';
+import { backend } from '../../lib/convex';
 import { useLikeAction } from '../../lib/use-like-action';
 import { DEFAULT_PLAYBACK_PREFS, loadPlaybackPrefs, normalizePlaybackPrefs, savePlaybackPrefs, shouldAutoplayVideo, webAutoplayMuted, type PlaybackPrefs } from '../../lib/playback';
 import { clampVolume } from '../../lib/playback-prefs';
@@ -86,7 +86,7 @@ export default function ReelyxScreen() {
   const [videos, setVideos] = useState<ReelyxVideo[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [saved, setSaved] = useState<Set<string>>(new Set());
-  const likes = useLikeAction({ client: neon, userId });
+  const likes = useLikeAction({ client: backend, userId });
   const [followed, setFollowed] = useState<Set<string>>(new Set());
   const [requested, setRequested] = useState<Set<string>>(new Set());
   const [creatorStats, setCreatorStats] = useState<Record<string, ReelyxCreatorStats>>({});
@@ -163,7 +163,7 @@ export default function ReelyxScreen() {
     videosRef.current = videos;
   }, [videos]);
 
-  const hydrateEngagement = useCallback(async (items: ReelyxVideo[], client: NeonClient | null, viewerId: string | null) => {
+  const hydrateEngagement = useCallback(async (items: ReelyxVideo[], client: BackendClient | null, viewerId: string | null) => {
     const ids = items.map((item) => item.id);
     const authorIds = items.map((item) => item.author.id);
     if (isDemoMode || !client || !viewerId) {
@@ -213,8 +213,8 @@ export default function ReelyxScreen() {
       setNotFoundId(false);
       setCreatorStats({});
       try {
-        const client = isDemoMode ? null : neon;
-        if (!isDemoMode && !client) throw new Error('Connect your Neon project to watch Reelyx.');
+        const client = isDemoMode ? null : backend;
+        if (!isDemoMode && !client) throw new Error('Connect your Convex project to watch Reelyx.');
         if (!isDemoMode && !userId) throw new Error('Log in to watch Reelyx.');
 
         const page = await fetchReelyxPage({ client, offset: 0 });
@@ -252,14 +252,14 @@ export default function ReelyxScreen() {
     loadingMoreRef.current = true;
     setLoadingMore(true);
     try {
-      const client = isDemoMode ? null : neon;
+      const client = isDemoMode ? null : backend;
       const page = await fetchReelyxPage({ client, offset: nextOffset });
       setVideos((previous) => {
         const known = new Set(previous.map((item) => item.id));
         return [...previous, ...page.items.filter((item) => !known.has(item.id))];
       });
       setNextOffset(page.nextOffset);
-      if (!isDemoMode && neon && userId) await hydrateEngagement(page.items, neon, userId);
+      if (!isDemoMode && backend && userId) await hydrateEngagement(page.items, backend, userId);
     } catch {
       setNextOffset(null);
       show('Could not load more Reelyx right now.', 'error');
@@ -307,9 +307,9 @@ export default function ReelyxScreen() {
   // viewer per day, so remounting the screen cannot inflate the counter.
   useEffect(() => {
     const videoId = activeVideo?.id;
-    if (!videoId || isDemoMode || !neon || !userId || viewedRef.current.has(videoId)) return;
+    if (!videoId || isDemoMode || !backend || !userId || viewedRef.current.has(videoId)) return;
     viewedRef.current.add(videoId);
-    void recordReelyxView(neon, videoId).catch(() => viewedRef.current.delete(videoId));
+    void recordReelyxView(backend, videoId).catch(() => viewedRef.current.delete(videoId));
   }, [activeVideo?.id, userId]);
 
   // Keep the address bar video-specific without re-running the loader. Demo
@@ -340,7 +340,7 @@ export default function ReelyxScreen() {
         setCurrentId(known.id);
         return;
       }
-      void fetchReelyxVideoById({ client: isDemoMode ? null : neon, id: target })
+      void fetchReelyxVideoById({ client: isDemoMode ? null : backend, id: target })
         .then((exact) => {
           if (!active) return;
           if (!exact) {
@@ -384,7 +384,7 @@ export default function ReelyxScreen() {
 
   useEffect(() => {
     let active = true;
-    void loadPlaybackPrefs(isDemoMode ? null : neon, isDemoMode ? null : userId).then((prefs) => {
+    void loadPlaybackPrefs(isDemoMode ? null : backend, isDemoMode ? null : userId).then((prefs) => {
       if (!active) return;
       const next = { ...prefs, muted: webAutoplayMuted() ? true : prefs.muted };
       setPlayback(next);
@@ -398,7 +398,7 @@ export default function ReelyxScreen() {
     playbackRef.current = next;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
-      void savePlaybackPrefs(isDemoMode ? null : neon, isDemoMode ? null : userId, next).catch(() => undefined);
+      void savePlaybackPrefs(isDemoMode ? null : backend, isDemoMode ? null : userId, next).catch(() => undefined);
     }, 250);
   }, [userId]);
 
@@ -521,9 +521,9 @@ export default function ReelyxScreen() {
       show(wasSaved ? 'Removed from saved.' : 'Saved for later.', 'success');
       return;
     }
-    if (!neon || !userId) return;
+    if (!backend || !userId) return;
     try {
-      await toggleReelyxSave(neon, userId, video.id, !wasSaved);
+      await toggleReelyxSave(backend, userId, video.id, !wasSaved);
       show(wasSaved ? 'Removed from saved.' : 'Saved for later.', 'success');
     } catch (saveError) {
       setSaved((previous) => {
@@ -547,8 +547,8 @@ export default function ReelyxScreen() {
     setFollowBusy(true);
     try {
       if (next) {
-        const result = !isDemoMode && neon && userId
-          ? await followReelyxCreator(neon, creatorId)
+        const result = !isDemoMode && backend && userId
+          ? await followReelyxCreator(backend, creatorId)
           : 'following';
         setRequested((previous) => {
           const updated = new Set(previous);
@@ -567,7 +567,7 @@ export default function ReelyxScreen() {
           show(`Follow request sent to ${creator.display_name}.`, 'success');
         }
       } else if (requested.has(creatorId)) {
-        if (!isDemoMode && neon && userId) await cancelReelyxFollowRequest(neon, creatorId);
+        if (!isDemoMode && backend && userId) await cancelReelyxFollowRequest(backend, creatorId);
         setRequested((previous) => {
           const updated = new Set(previous);
           updated.delete(creatorId);
@@ -575,7 +575,7 @@ export default function ReelyxScreen() {
         });
         show('Follow request cancelled.', 'success');
       } else {
-        if (!isDemoMode && neon && userId) await unfollowReelyxCreator(neon, creatorId);
+        if (!isDemoMode && backend && userId) await unfollowReelyxCreator(backend, creatorId);
         setFollowed((previous) => {
           const updated = new Set(previous);
           updated.delete(creatorId);
@@ -605,9 +605,9 @@ export default function ReelyxScreen() {
       return;
     }
     show(result === 'copied' ? 'Link copied to your clipboard.' : 'Shared.', 'success');
-    if (isDemoMode || !neon || !userId) return;
+    if (isDemoMode || !backend || !userId) return;
     try {
-      await recordReelyxShare(neon, video.id);
+      await recordReelyxShare(backend, video.id);
       setVideos((items) => items.map((item) => item.id === video.id
         ? { ...item, share_count: (item.share_count ?? 0) + 1 }
         : item));

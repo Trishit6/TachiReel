@@ -26,7 +26,7 @@ import {
   type SupportStatus,
   type SupportTicketMessage,
 } from '../../../../lib/support';
-import { neon } from '../../../../lib/neon';
+import { backend } from '../../../../lib/convex';
 import { useTheme } from '../../../../theme/theme';
 
 const STATUS_LABEL: Record<SupportStatus, string> = {
@@ -40,7 +40,7 @@ export default function SupportTicketDetailScreen() {
   const { colors, type } = useTheme();
   const { id, uploadError } = useLocalSearchParams<{ id?: string; uploadError?: string }>();
   const { userId, profile } = useSession();
-  const canUseBackend = !isDemoMode && Boolean(neon && userId && id);
+  const canUseBackend = !isDemoMode && Boolean(backend && userId && id);
 
   const [detail, setDetail] = useState<Awaited<ReturnType<typeof fetchSupportTicketDetail>> | null>(null);
   const [reply, setReply] = useState('');
@@ -51,9 +51,9 @@ export default function SupportTicketDetailScreen() {
   const loadedRef = useRef<string | null>(null);
 
   const load = useCallback(async () => {
-    if (!neon || !id) return;
+    if (!backend || !id) return;
     try {
-      setDetail(await fetchSupportTicketDetail(neon, id));
+      setDetail(await fetchSupportTicketDetail(backend, id));
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Could not load this ticket.');
     } finally {
@@ -69,11 +69,11 @@ export default function SupportTicketDetailScreen() {
 
   const sendReply = async () => {
     const text = reply.trim();
-    if (!text || !neon || !userId || !id) return;
+    if (!text || !backend || !userId || !id) return;
     setSending(true);
     setError(null);
     try {
-      await addSupportReply(neon, { userId, ticketId: id, body: text });
+      await addSupportReply(backend, { userId, ticketId: id, body: text });
       setReply('');
       await load();
     } catch (replyError) {
@@ -84,11 +84,11 @@ export default function SupportTicketDetailScreen() {
   };
 
   const changeStatus = async (status: 'open' | 'resolved' | 'closed') => {
-    if (!neon || !id) return;
+    if (!backend || !id) return;
     setStatusBusy(true);
     setError(null);
     try {
-      await setSupportTicketStatus(neon, id, status);
+      await setSupportTicketStatus(backend, id, status);
       await load();
     } catch (statusError) {
       setError(statusError instanceof Error ? statusError.message : 'Could not change the ticket status.');
@@ -102,7 +102,7 @@ export default function SupportTicketDetailScreen() {
       <View style={{ flex: 1, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
         <SemanticHeading visuallyHidden>Support ticket</SemanticHeading>
         <ClayCard style={{ width: '100%', maxWidth: 520, padding: 12 }}>
-          <EmptyState icon="file-text" title="Tickets need a connected backend." description="Connect Neon and apply the support schema to open and read private tickets." />
+          <EmptyState icon="file-text" title="Tickets need a connected backend." description="Connect Convex and apply the support schema to open and read private tickets." />
         </ClayCard>
         <View style={{ marginTop: 14 }}>
           <ClayButton label="Back to Help & Support" icon="arrow-left" onPress={() => router.push('/(tabs)/support')} />

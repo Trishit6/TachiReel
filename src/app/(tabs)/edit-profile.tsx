@@ -10,7 +10,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Avatar, ClayButton, ClayCard, ClayInput, EmptyState, Notice, PageHeader, PressableScale } from '../../components/ui';
 import { isDemoMode } from '../../lib/demo-data';
 import { useSession } from '../../lib/session';
-import { neon } from '../../lib/neon';
+import { api, backend } from '../../lib/convex';
 import { uploadAsset, validateAsset } from '../../lib/upload';
 import { useTheme } from '../../theme/theme';
 
@@ -87,10 +87,10 @@ export default function EditProfileScreen() {
     }
 
     if (isDemoMode) {
-      setSuccess('Preview mode: your edits are validated but need a connected Neon project to save.');
+      setSuccess('Preview mode: your edits are validated but need a connected Convex project to save.');
       return;
     }
-    const client = neon;
+    const client = backend;
     if (!client || !userId) {
       setError('Log in to save your profile.');
       return;
@@ -98,25 +98,18 @@ export default function EditProfileScreen() {
 
     setBusy(true);
     try {
-      let avatarPath: string | undefined;
       if (avatar) {
         const uploaded = await uploadAsset(client, userId, avatar, 'avatars');
-        avatarPath = uploaded.path;
+        await client.mutation(api.profiles.setAvatar, {
+          storageId: uploaded.path,
+        });
       }
 
-      const { error: updateError } = await client
-        .from('profiles')
-        .update({
-          display_name: displayName.trim(),
-          username: username.trim().toLowerCase(),
-          bio: bio.trim(),
-          ...(avatarPath ? { avatar_url: avatarPath } : {}),
-        })
-        .eq('id', userId);
-      if (updateError) {
-        if (updateError.code === '23505') throw new Error('That username is already taken. Try another one.');
-        throw updateError;
-      }
+      await client.mutation(api.profiles.update, {
+        display_name: displayName.trim(),
+        username: username.trim().toLowerCase(),
+        bio: bio.trim(),
+      });
       await refresh();
       setAvatar(null);
       setSuccess('Profile updated. Your corner looks good.');
@@ -136,17 +129,18 @@ export default function EditProfileScreen() {
     }
     if (isDemoMode) {
       setPrivacyChoice(next);
-      setSuccess('Preview mode: your privacy choice is validated but needs a connected Neon project to save.');
+      setSuccess('Preview mode: your privacy choice is validated but needs a connected backend to save.');
       return;
     }
-    if (!neon || !userId) {
+    if (!backend || !userId) {
       setError('Log in to change your account privacy.');
       return;
     }
     setPrivacyBusy(true);
     try {
-      const { error: privacyError } = await neon.rpc('set_my_privacy', { p_private: next });
-      if (privacyError) throw privacyError;
+      await backend.mutation(api.profiles.update, {
+        profile_visibility: next ? 'private' : 'public',
+      });
       await refresh();
       setPrivacyChoice(next);
       setSuccess(next ? 'Your account is private. New followers need your approval.' : 'Your account is public. People can follow you immediately.');

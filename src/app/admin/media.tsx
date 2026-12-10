@@ -13,6 +13,7 @@ import {
   StatCard,
   StatusBadge,
 } from '../../components/admin/AdminUI';
+import { backend } from '../../lib/convex';
 import { friendlyError } from '../../lib/admin';
 import {
   deleteOrphanedMedia,
@@ -54,7 +55,7 @@ export default function AdminMediaScreen() {
     setLoading(true);
     setError(null);
     try {
-      setUsage(await fetchMediaUsage());
+      setUsage(await fetchMediaUsage(backend));
     } catch (caught) {
       setError(friendlyError(caught));
       setUsage(null);
@@ -84,7 +85,7 @@ export default function AdminMediaScreen() {
       let skipped = 0;
       let failed = 0;
       for (let index = 0; index < keys.length; index += 100) {
-        const batch = await deleteOrphanedMedia(keys.slice(index, index + 100));
+        const batch = await deleteOrphanedMedia(backend, keys.slice(index, index + 100));
         deleted += batch.deleted;
         skipped += batch.skipped;
         failed += batch.failed;
@@ -148,7 +149,7 @@ export default function AdminMediaScreen() {
         <AdminCard>
           <Text style={[type.body, { color: colors.danger }]}>{error}</Text>
           <Text style={[type.small, { color: colors.muted }]}>
-            The media audit needs the updated workers/media deployment with a server-only DATABASE_URL secret. Apply neon/oversight_v10.sql, redeploy the Worker, then try again.
+            The storage audit is not available on the Convex backend yet. Convex file storage does not expose bucket listing to the client.
           </Text>
         </AdminCard>
       ) : null}
@@ -192,11 +193,6 @@ export default function AdminMediaScreen() {
               <Text style={[type.h3, { color: colors.ink }]}>Orphaned objects</Text>
               <Text style={[type.small, { color: colors.muted }]}>{formatBytes(usage.orphans.bytes)}</Text>
             </View>
-            {usage.orphans.pending ? (
-              <Text style={[type.small, { color: colors.muted }]}>
-                {usage.orphans.pending.toLocaleString()} unreferenced object(s) are inside the {usage.orphans.grace_hours ?? 24}-hour upload safety window and are excluded from deletion.
-              </Text>
-            ) : null}
             {usage.orphans.truncated ? (
               <Text style={[type.small, { color: colors.muted }]}>
                 Showing the first {usage.orphans.counted.toLocaleString()} of {usage.orphans.count.toLocaleString()} orphans. Copy the visible keys and re-run after cleanup.

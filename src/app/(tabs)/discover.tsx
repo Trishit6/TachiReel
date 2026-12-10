@@ -46,7 +46,7 @@ import {
   type PostAuthor,
 } from '../../lib/posts';
 import { useSession } from '../../lib/session';
-import { neon } from '../../lib/neon';
+import { backend } from '../../lib/convex';
 import { useLikeAction } from '../../lib/use-like-action';
 import { useTheme } from '../../theme/theme';
 
@@ -117,7 +117,7 @@ export default function DiscoverScreen() {
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
   const [saved, setSaved] = useState<Set<string>>(new Set());
-  const likes = useLikeAction({ client: neon, userId });
+  const likes = useLikeAction({ client: backend, userId });
   const [following, setFollowing] = useState<Set<string>>(new Set());
   const [visible, setVisible] = useState(PAGE_SIZE);
   const [loading, setLoading] = useState(true);
@@ -145,8 +145,8 @@ export default function DiscoverScreen() {
       setError(null);
       return;
     }
-    const client = neon;
-    if (!client) throw new Error('Connect your Neon project to explore the community.');
+    const client = backend;
+    if (!client) throw new Error('Connect your Convex project to explore the community.');
     if (!userId) throw new Error('Log in to explore the community.');
 
     const [feed, suggestions, followingIds] = await Promise.all([
@@ -224,9 +224,9 @@ export default function DiscoverScreen() {
       setNotice(wasSaved ? 'Removed from saved posts.' : 'Saved to your collection.');
       return;
     }
-    if (!neon || !userId) return;
+    if (!backend || !userId) return;
     try {
-      await toggleSaved(neon, userId, post.id, !wasSaved);
+      await toggleSaved(backend, userId, post.id, !wasSaved);
       setNotice(wasSaved ? 'Removed from saved posts.' : 'Saved to your collection.');
     } catch (saveError) {
       setSaved((current) => {
@@ -251,10 +251,10 @@ export default function DiscoverScreen() {
       setNotice(wasFollowing ? `Unfollowed ${person.display_name}.` : `Following ${person.display_name}.`);
       return;
     }
-    if (!neon || !userId) return;
+    if (!backend || !userId) return;
     try {
       if (wasFollowing) {
-        await unfollowUser(neon, person.id);
+        await unfollowUser(backend, person.id);
         setFollowing((current) => {
           const next = new Set(current);
           next.delete(person.id);
@@ -262,7 +262,7 @@ export default function DiscoverScreen() {
         });
         setNotice(`Unfollowed ${person.display_name}.`);
       } else {
-        const state = await followUser(neon, person.id);
+        const state = await followUser(backend, person.id);
         if (state === 'following') {
           setFollowing((current) => new Set(current).add(person.id));
           setNotice(`Following ${person.display_name}.`);

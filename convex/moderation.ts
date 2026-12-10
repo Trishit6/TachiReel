@@ -1,6 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v, ConvexError } from "convex/values";
-import { requireUser } from "./lib/guards";
+import { requireUser, avatarUrlFor } from "./lib/guards";
 
 /**
  * User-level safety: blocks and reports. Blocked pairs must never see each
@@ -78,15 +78,12 @@ export const get_my_blocked_users = query({
 
     return await Promise.all(
       rows.map(async (row: any) => {
-        const blocked = await ctx.db.get(row.blocked_id);
-        const avatar = blocked?.avatar_storage_id
-          ? await ctx.storage.getUrl(blocked.avatar_storage_id)
-          : blocked?.avatar_url ?? null;
+        const blocked = (await ctx.db.get(row.blocked_id)) as any;
         return {
           id: row.blocked_id,
           username: blocked?.username ?? null,
           display_name: blocked?.display_name ?? null,
-          avatar_url: avatar,
+          avatar_url: blocked ? await avatarUrlFor(ctx, blocked) : null,
           blocked_at: new Date(row._creationTime).toISOString(),
         };
       }),

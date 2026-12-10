@@ -1,44 +1,55 @@
 #!/usr/bin/env node
 /**
- * Preflight check for the four public EXPO_PUBLIC_* values.
+ * Preflight check for the public EXPO_PUBLIC_* values of the Convex build.
  *
- * A release APK built without these silently falls back to Preview mode, which
- * looks fine on a desk but has no real backend. Run this before every Android
- * build so that a misconfigured .env cannot produce a "connected-looking" APK:
+ * A release APK built without a Convex URL silently falls back to Preview mode,
+ * which looks fine on a desk but has no real backend. Run this before every
+ * Android build so that a misconfigured .env cannot produce a
+ * "connected-looking" APK:
  *
  *   node scripts/check-public-env.mjs            # format + reachability
  *   node scripts/check-public-env.mjs --no-probe # format only (offline)
  *
- * Reads process.env first, then a local .env (same names Expo uses). Prints the
- * values (they are public by definition) but never prints server-only secrets.
+ * Reads process.env first, then .env.local, then .env (same precedence Expo
+ * uses). Prints the values (they are public by definition) but never prints
+ * server-only secrets.
  */
 
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
-const REQUIRED = [
-  'EXPO_PUBLIC_NEON_URL',
-  'EXPO_PUBLIC_MEDIA_SIGN_URL',
-  'EXPO_PUBLIC_SUPPORT_CHAT_URL',
-  'EXPO_PUBLIC_APP_URL',
-];
+
+/** Required for a connected build. */
+const REQUIRED = ['EXPO_PUBLIC_CONVEX_URL', 'EXPO_PUBLIC_APP_URL'];
+
+/**
+ * Validated when present, but never required: Convex file storage replaced the
+ * media signer Worker, and support runs through Convex, so neither endpoint is
+ * needed by the shipped client.
+ */
+const OPTIONAL = ['EXPO_PUBLIC_CONVEX_SITE_URL'];
+
 const PLACEHOLDER = /example|placeholder|changeme|localhost|127\.0\.0\.1|0\.0\.0\.0|your-|\.invalid/i;
+const DATABASE_HOST = /(^|\.)(neon\.tech|convex\.cloud|convex\.site|supabase\.co)$/i;
 
 function log(message = '') {
   process.stdout.write(`${message}\n`);
 }
 
-function loadEnvFile() {
-  const path = resolve(root, '.env');
-  if (!existsSync(path)) return {};
+function loadEnvFiles() {
   const values = {};
-  for (const rawLine of readFileSync(path, 'utf8').split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
-    const match = /^([A-Z0-9_]+)\s*=\s*(.*)$/.exec(line);
-    if (!match) continue;
-    values[match[1]] = match[2].replace(/^(['"])(.*)\1$/, '$2').trim();
+  // Later files override earlier ones, matching Expo's precedence.
+  for (const name of ['.env', '.env.local']) {
+    const path = resolve(root, name);
+    if (!existsSync(path)) continue;
+    for (const rawLine of readFileSync(path, 'utf8').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const match = /^([A-Z0-9_]+)\s*=\s*(.*)$/.exec(line);
+      if (!match) continue;
+      values[match[1]] = match[2].replace(/^(['"])(.*)\1$/, '$2').trim();
+    }
   }
   return values;
 }
@@ -64,16 +75,26 @@ function validateUrl(name, value) {
   if (url.username || url.password) {
     fail(`${name} must not embed credentials: ${value}`);
   }
-  if (name === 'EXPO_PUBLIC_APP_URL' && (url.pathname !== '/' || url.search || url.hash)) {
-    fail(`${name} must be a bare origin (no path/query/hash): ${value}`);
+  if (name !== 'EXPO_PUBLIC_APP_URL' && (url.pathname !== '/' || url.search || url.hash)) {
+    fail(`${name} must be a bare deployment origin (no path/query/hash): ${value}`);
+  }
+  if (name === 'EXPO_PUBLIC_APP_URL') {
+    if (url.pathname !== '/' || url.search || url.hash) {
+      fail(`${name} must be a bare origin (no path/query/hash): ${value}`);
+    }
+    if (DATABASE_HOST.test(url.hostname)) {
+      fail(
+        `${name} points at a database deployment (${url.hostname}). ` +
+          'It must be the public web origin people open in a browser, never the Convex or Neon API host.',
+      );
+    }
   }
   return url;
 }
 
-async function probe(label, url, init) {
+async function probe(url, init) {
   try {
     const response = await fetch(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(12_000) });
-    // Any HTTP answer proves the endpoint exists. 404/5xx usually means a wrong path.
     if (response.status === 404 || response.status >= 500) {
       return { ok: false, detail: `HTTP ${response.status}` };
     }
@@ -85,23 +106,26 @@ async function probe(label, url, init) {
 
 async function main() {
   const noProbe = process.argv.includes('--no-probe');
-  const fromFile = loadEnvFile();
+  const fromFile = loadEnvFiles();
   const values = {};
   const problems = [];
 
-  for (const name of REQUIRED) {
+  for (const name of [...REQUIRED, ...OPTIONAL]) {
     const value = (process.env[name] ?? fromFile[name] ?? '').trim();
     if (!value) {
-      problems.push(`${name} is missing (set it in the shell or .env).`);
+      if (REQUIRED.includes(name)) problems.push(`${name} is missing (set it in the shell or .env).`);
       continue;
     }
     values[name] = validateUrl(name, value);
   }
 
-  log('Public client configuration');
+  log('Public client configuration (Convex)');
   log('');
   for (const name of REQUIRED) {
-    log(`  ${name.padEnd(32)} ${values[name] ? values[name].href : '— missing —'}`);
+    log(`  ${name.padEnd(34)} ${values[name] ? values[name].href : '— missing —'}`);
+  }
+  for (const name of OPTIONAL) {
+    log(`  ${name.padEnd(34)} ${values[name] ? values[name].href : '— not set (optional) —'}`);
   }
   log('');
 
@@ -109,12 +133,13 @@ async function main() {
     for (const problem of problems) log(`  ✗ ${problem}`);
     fail(
       `${problems.length} required public variable(s) are missing.\n` +
-        'Copy .env.example to .env, fill in the deployed values, and retry. ' +
+        'Set EXPO_PUBLIC_CONVEX_URL to the deployment URL from `npx convex dev` and ' +
+        'EXPO_PUBLIC_APP_URL to the deployed web origin, then retry. ' +
         'Without them the APK boots in Preview mode.',
     );
   }
 
-  log('  ✓ all four values are present, https, and not placeholders');
+  log('  ✓ required values are present, https, and not placeholders');
 
   if (noProbe) {
     log('\nSkipped reachability probes (--no-probe).');
@@ -122,21 +147,19 @@ async function main() {
   }
 
   log('\nReachability');
-  const neon = values.EXPO_PUBLIC_NEON_URL;
-  const join = (base, path) => new URL(`${base.href.replace(/\/+$/, '')}${path}`);
   const checks = [
-    ['Neon Auth', join(neon, '/auth/get-session'), { method: 'GET' }, [200, 401, 403]],
-    ['Media Worker', join(values.EXPO_PUBLIC_MEDIA_SIGN_URL, '/sign-upload'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }, [200, 400, 401, 403]],
-    ['Support function', values.EXPO_PUBLIC_SUPPORT_CHAT_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }, [200, 400, 401, 403]],
-    ['App origin', values.EXPO_PUBLIC_APP_URL, { method: 'GET' }, [200, 301, 302, 307, 308]],
+    ['Convex deployment', new URL(`${values.EXPO_PUBLIC_CONVEX_URL.href.replace(/\/+$/, '')}/version`), { method: 'GET' }],
+    ['App origin', values.EXPO_PUBLIC_APP_URL, { method: 'GET' }],
   ];
+  if (values.EXPO_PUBLIC_CONVEX_SITE_URL) {
+    checks.push(['Convex HTTP actions', values.EXPO_PUBLIC_CONVEX_SITE_URL, { method: 'GET' }]);
+  }
 
   let failed = 0;
-  for (const [label, url, init, expected] of checks) {
-    const result = await probe(label, url, init);
-    const acceptable = result.ok || expected.some((status) => result.detail === `HTTP ${status}`);
-    log(`  ${acceptable ? '✓' : '✗'} ${label.padEnd(16)} ${result.detail}`);
-    if (!acceptable) failed += 1;
+  for (const [label, url, init] of checks) {
+    const result = await probe(url, init);
+    log(`  ${result.ok ? '✓' : '✗'} ${label.padEnd(20)} ${result.detail}`);
+    if (!result.ok) failed += 1;
   }
   if (failed > 0) {
     fail(`${failed} endpoint(s) did not answer as expected. Check the deployment before building.`);

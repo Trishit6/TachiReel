@@ -1,3 +1,5 @@
+import { api, type BackendClient } from './convex';
+
 export type SupportArticle = {
   slug: string;
   title: string;
@@ -161,40 +163,30 @@ export function allSupportFaqs(): SupportFaq[] {
   return [...publishedFaqs, ...SUPPORT_FAQS];
 }
 
-type PublishedHelpRow = Record<string, unknown>;
-
-function text(value: unknown): string {
-  return typeof value === 'string' ? value : '';
-}
 
 /** Fetch the anonymous-safe published help RPC and cache it for all support routes. */
-export async function loadPublishedHelpContent(
-  client: { rpc: (name: string) => PromiseLike<{ data: unknown; error: { message: string } | null }> },
-): Promise<boolean> {
-  const { data, error } = await client.rpc('get_published_help_content');
-  if (error) return false;
-  if (!data || typeof data !== 'object') return false;
-  const payload = data as { articles?: PublishedHelpRow[]; faqs?: PublishedHelpRow[] };
-  publishedArticles = (payload.articles ?? []).map((row): SupportArticle => ({
-    slug: text(row.slug),
-    title: text(row.title),
-    summary: text(row.summary),
-    category: 'Support',
-    minutes: Number(row.minutes) || 2,
-    keywords: Array.isArray(row.keywords) ? row.keywords.map((item) => text(item)).filter(Boolean) : [],
-    sections: Array.isArray(row.sections)
-      ? row.sections.map((section) => {
-          const item = (section ?? {}) as PublishedHelpRow;
-          return { heading: text(item.heading), body: text(item.body) };
-        }).filter((section) => section.heading || section.body)
-      : [],
-  })).filter((article) => article.slug && article.title);
-  publishedFaqs = (payload.faqs ?? []).map((row) => ({
-    question: text(row.question),
-    answer: text(row.answer),
-    articleSlug: text(row.article_slug),
-  })).filter((faq) => faq.question && faq.articleSlug);
-  return true;
+export async function loadPublishedHelpContent(client: BackendClient | null): Promise<boolean> {
+  if (!client) return false;
+  try {
+    const rows = (await client.query(api.support.articles, {})) as {
+      slug: string;
+      title: string;
+      body: string;
+      category: string | null;
+    }[];
+    publishedArticles = rows.map((row): SupportArticle => ({
+      slug: row.slug,
+      title: row.title,
+      summary: row.body.slice(0, 140),
+      category: 'Support',
+      minutes: 2,
+      keywords: [],
+      sections: [{ heading: row.title, body: row.body }],
+    }));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function searchSupportArticles(query: string): SupportSearchResult[] {

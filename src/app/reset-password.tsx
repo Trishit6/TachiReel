@@ -1,146 +1,55 @@
 import { privatePageMetadata } from '../lib/seo';
-import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
-import Feather from '@expo/vector-icons/Feather';
+import { useEffect } from 'react';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { router } from 'expo-router';
 import { TachiReelMark, TachiReelWordmark } from '../components/Brand';
 import { SemanticHeading } from '../components/SemanticHeading';
-import { ClayButton, ClayCard, ClayInput, IconButton, Notice } from '../components/ui';
-import { resetPassword } from '../lib/auth';
-import { neon } from '../lib/neon';
+import { ClayButton, ClayCard, IconButton } from '../components/ui';
+import { backend } from '../lib/convex';
 import { useTheme } from '../theme/theme';
 
 export default function ResetPasswordScreen() {
   const { colors, type, resolved, toggleTheme } = useTheme();
-  const [password, setPassword] = useState('');
-  const [confirm, setConfirm] = useState('');
-  const [show, setShow] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
-  const params = useLocalSearchParams<{ token?: string }>();
-  const resetToken = typeof params.token === 'string' ? params.token : null;
-  // Better Auth emails a single-use token instead of establishing a recovery
-  // session, so the token in the link is what unlocks this form.
-  const hasRecoverySession = Boolean(resetToken);
 
-  const submit = async () => {
-    setError(null);
-    if (password.length < 8) {
-      setError('Use at least 8 characters for your new password.');
-      return;
-    }
-    if (password !== confirm) {
-      setError('The two passwords do not match.');
-      return;
-    }
-    if (!resetToken) {
-      setError('This reset link is missing its token. Request a fresh one.');
-      return;
-    }
-    setBusy(true);
-    try {
-      await resetPassword(resetToken, password);
-      setDone(true);
-    } catch (updateError) {
-      setError(updateError instanceof Error ? updateError.message : 'Could not update your password.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const finish = async () => {
-    await neon?.auth.signOut();
-    router.replace('/auth');
-  };
+  useEffect(() => {
+    // Clerk's reset flow runs on the sign-in screen via an emailed code.
+    // Keep this route as a friendly pointer so old links still land somewhere.
+  }, []);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 20 }} keyboardShouldPersistTaps="handled">
-          <View style={{ width: '100%', maxWidth: 460, alignSelf: 'center', gap: 18 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Pressable onPress={() => router.replace('/')} style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-                <TachiReelMark size={34} />
-                <TachiReelWordmark size={22} />
-              </Pressable>
-              <IconButton icon={resolved === 'dark' ? 'sun' : 'moon'} label="Toggle theme" variant="ghost" size={36} onPress={toggleTheme} />
-            </View>
-
-            <ClayCard style={{ padding: 24 }} elevated="lifted" radius={28}>
-              {!neon ? (
-                <View style={{ gap: 12 }}>
-                  <SemanticHeading style={[type.h1, { color: colors.ink }]}>Password reset unavailable.</SemanticHeading>
-                  <Notice text="Connect your Neon project in .env to enable password reset emails." />
-                  <ClayButton label="Back to log in" variant="secondary" onPress={() => router.replace('/auth')} />
-                </View>
-              ) : done ? (
-                <View style={{ gap: 14, alignItems: 'center' }}>
-                  <View style={{ width: 70, height: 70, borderRadius: 25, backgroundColor: colors.mintSoft, alignItems: 'center', justifyContent: 'center' }}>
-                    <Feather name="check" size={28} color={colors.success} />
-                  </View>
-                  <SemanticHeading style={[type.h1, { color: colors.ink, textAlign: 'center' }]}>Password updated.</SemanticHeading>
-                  <Text style={[type.body, { color: colors.muted, textAlign: 'center' }]}>Log in with your new password to get back to your corner.</Text>
-                  <ClayButton label="Go to log in" full iconRight="arrow-right" onPress={() => void finish()} />
-                </View>
-              ) : !hasRecoverySession ? (
-                <View style={{ gap: 12 }}>
-                  <SemanticHeading style={[type.h1, { color: colors.ink }]}>This link has expired.</SemanticHeading>
-                  <Text style={[type.body, { color: colors.muted }]}>
-                    Password reset links are single-use and time-limited. Request a fresh one from the log-in screen.
-                  </Text>
-                  <ClayButton label="Request a new link" full onPress={() => router.replace('/auth')} />
-                </View>
-              ) : (
-                <>
-                  <Text style={[type.tiny, { color: colors.accent, marginBottom: 6 }]}>One small step</Text>
-                  <SemanticHeading style={[type.h1, { color: colors.ink }]}>Choose a new password.</SemanticHeading>
-                  <Text style={[type.body, { color: colors.muted, marginTop: 8, marginBottom: 14 }]}>
-                    Make it something only you would know. At least 8 characters.
-                  </Text>
-                  <View style={{ gap: 12 }}>
-                    <ClayInput
-                      label="New password"
-                      value={password}
-                      onChangeText={setPassword}
-                      placeholder="At least 8 characters"
-                      secureTextEntry={!show}
-                      autoComplete="new-password"
-                      icon="lock"
-                      rightAccessory={
-                        <Pressable onPress={() => setShow((value) => !value)} accessibilityLabel={show ? 'Hide password' : 'Show password'} hitSlop={8}>
-                          <Feather name={show ? 'eye-off' : 'eye'} size={17} color={colors.muted} />
-                        </Pressable>
-                      }
-                    />
-                    <ClayInput
-                      label="Confirm password"
-                      value={confirm}
-                      onChangeText={setConfirm}
-                      placeholder="Type it again"
-                      secureTextEntry={!show}
-                      autoComplete="new-password"
-                      icon="lock"
-                    />
-                  </View>
-                  {error ? <View style={{ marginTop: 12 }}><Notice text={error} tone="error" /></View> : null}
-                  <View style={{ marginTop: 16 }}>
-                    <ClayButton label="Update password" full size="lg" loading={busy} onPress={() => void submit()} />
-                  </View>
-                </>
-              )}
-            </ClayCard>
+      <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 20 }} keyboardShouldPersistTaps="handled">
+        <View style={{ width: '100%', maxWidth: 460, alignSelf: 'center', gap: 18 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Pressable onPress={() => router.replace('/')} style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
+              <TachiReelMark size={34} />
+              <TachiReelWordmark size={22} />
+            </Pressable>
+            <IconButton icon={resolved === 'dark' ? 'sun' : 'moon'} label="Toggle theme" variant="ghost" size={36} onPress={toggleTheme} />
           </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
+
+          <ClayCard style={{ padding: 24 }} elevated="lifted" radius={28}>
+            <View style={{ gap: 12 }}>
+              <SemanticHeading style={[type.h1, { color: colors.ink }]}>Reset your password.</SemanticHeading>
+              <Text style={[type.body, { color: colors.muted }]}>
+                Password reset uses a code sent to your email. Go to the sign-in screen, choose “Forgot password?”, and enter your email to receive it.
+              </Text>
+              {backend ? null : <Text style={[type.small, { color: colors.muted }]}>Set EXPO_PUBLIC_CONVEX_URL in .env to enable account recovery.</Text>}
+              <View style={{ marginTop: 8 }}>
+                <ClayButton label="Go to sign in" full iconRight="arrow-right" onPress={() => router.replace('/auth')} />
+              </View>
+            </View>
+          </ClayCard>
+        </View>
+      </ScrollView>
     </View>
   );
 }
 
 export function generateMetadata() {
   return privatePageMetadata({
-    title: "Reset password",
-    description: "Choose a new password for your TachiReel account.",
-    path: "/reset-password",
+    title: 'Reset password',
+    description: 'Choose a new password for your TachiReel account.',
+    path: '/reset-password',
   });
 }

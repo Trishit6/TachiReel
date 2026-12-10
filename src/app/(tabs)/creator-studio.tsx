@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { ClayButton, ClayCard, EmptyState, ErrorState, LoadingState, Notice, PageHeader, PressableScale } from '../../components/ui';
 import { useSession } from '../../lib/session';
-import { neon } from '../../lib/neon';
+import { backend } from '../../lib/convex';
 import { deleteMyPost, fetchCreatorStats, fetchMyCreatorPosts, updateMyPost, type CreatorPost, type CreatorStats } from '../../lib/creator';
 import { formatRelativeTime } from '../../lib/format';
 import { useTheme } from '../../theme/theme';
@@ -31,7 +31,7 @@ export default function CreatorStudioScreen() {
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    if (isDemo || !neon || !userId) {
+    if (isDemo || !backend || !userId) {
       setStats(null);
       setPosts([]);
       setError(null);
@@ -40,7 +40,7 @@ export default function CreatorStudioScreen() {
       return;
     }
     try {
-      const [s, p] = await Promise.all([fetchCreatorStats(neon, userId), fetchMyCreatorPosts(neon, userId)]);
+      const [s, p] = await Promise.all([fetchCreatorStats(backend, userId), fetchMyCreatorPosts(backend, userId)]);
       setStats(s);
       setPosts(p);
       setError(null);
@@ -62,10 +62,10 @@ export default function CreatorStudioScreen() {
   const drafts = useMemo(() => posts.filter((p) => p.publish_status === 'draft' || p.publish_status === 'scheduled' || p.publish_status === 'failed'), [posts]);
 
   const onDelete = async (post: CreatorPost) => {
-    if (!neon) return;
+    if (!backend) return;
     setBusyId(post.id);
     try {
-      await deleteMyPost(neon, post.id);
+      await deleteMyPost(backend, post.id);
       setPosts((current) => current.filter((p) => p.id !== post.id));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not delete content.');
@@ -75,17 +75,13 @@ export default function CreatorStudioScreen() {
   };
 
   const onTogglePin = async (post: CreatorPost) => {
-    if (!neon) return;
+    if (!backend) return;
     setBusyId(post.id);
     try {
-      const nextPinned = !(post as CreatorPost & { is_pinned?: boolean }).is_pinned;
-      await updateMyPost(neon, post.id, { publish_status: post.publish_status } as never); // no-op safe update fallback avoided
-      // Use direct update; if column missing server will reject and we show message.
-      const { error: pinError } = await neon.from('posts').update({ is_pinned: nextPinned, pinned_at: nextPinned ? new Date().toISOString() : null }).eq('id', post.id).eq('author_id', userId);
-      if (pinError) throw pinError;
+      await updateMyPost(backend, post.id, { is_pinned: !post.is_pinned });
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not update pin. The pin feature requires the latest database migration.');
+      setError(e instanceof Error ? e.message : 'Could not update pin.');
     } finally {
       setBusyId(null);
     }
@@ -109,7 +105,7 @@ export default function CreatorStudioScreen() {
         actions={<ClayButton label="Create" icon="plus" onPress={() => router.push('/(tabs)/create')} />}
       />
 
-      {isDemo || !neon ? <Notice tone="info" text="Creator Studio needs a connected Neon account. Preview mode does not fabricate creator analytics." /> : null}
+      {isDemo || !backend ? <Notice tone="info" text="Creator Studio needs a connected Convex account. Preview mode does not fabricate creator analytics." /> : null}
       {error ? <ErrorState message={error} onRetry={() => void load()} /> : null}
       {loading ? <LoadingState label="Loading your creator data…" /> : null}
 

@@ -10,7 +10,8 @@ import { DEMO_PEOPLE, DEMO_POSTS, isDemoMode } from '../../../lib/demo-data';
 import { formatRelativeTime } from '../../../lib/format';
 import { signPaths } from '../../../lib/posts';
 import { useSession } from '../../../lib/session';
-import { neon } from '../../../lib/neon';
+import type { Id } from '../../../../convex/_generated/dataModel';
+import { api, backend } from '../../../lib/convex';
 import { useTheme } from '../../../theme/theme';
 
 type CommentAuthor = { id: string; username: string; display_name: string; avatar_url: string | null };
@@ -76,71 +77,51 @@ export default function CommentsScreen() {
       setError(null);
       return;
     }
-    const client = neon;
-    if (!client) throw new Error('Connect your Neon project to read comments.');
+    const client = backend;
+    if (!client) throw new Error('Connect your Convex project to read comments.');
     if (!userId) throw new Error('Log in to read comments.');
 
-    const { data: postRow, error: postError } = await client
-      .from('posts')
-      .select('id, caption, media_type, media_key, thumbnail_key, author:profiles!posts_author_id_fkey(id, username, display_name, avatar_url)')
-      .eq('id', postId)
-      .maybeSingle();
-    if (postError) throw postError;
+    const postRow = (await client.query(api.posts.byId, {
+      id: postId as Id<'posts'>,
+    })) as {
+      id: string;
+      caption: string;
+      media_type: 'image' | 'video';
+      media_storage_id: string;
+      thumbnail_storage_id: string | null;
+      author: CommentAuthor | null;
+    } | null;
     if (!postRow) throw new Error('This post is not available.');
 
-    const { data: commentRows, error: commentError } = await client
-      .from('comments')
-      .select('id, body, created_at, parent_id, author:profiles!comments_author_id_fkey(id, username, display_name, avatar_url)')
-      .eq('post_id', postId)
-      .order('created_at', { ascending: true })
-      .limit(200);
-    if (commentError) {
-      // Older databases do not have replies yet. Fall back to the flat query so
-      // the conversation still loads while the v3 migration is being applied.
-      if (!/parent_id/i.test(commentError.message)) throw commentError;
-      const { data: flatRows, error: flatError } = await client
-        .from('comments')
-        .select('id, body, created_at, author:profiles!comments_author_id_fkey(id, username, display_name, avatar_url)')
-        .eq('post_id', postId)
-        .order('created_at', { ascending: true })
-        .limit(200);
-      if (flatError) throw flatError;
-      const urls = await signPaths(client, [postRow.media_key as string, postRow.thumbnail_key as string | null]);
-      setPost({
-        id: postRow.id as string,
-        caption: (postRow.caption as string) ?? '',
-        media_type: postRow.media_type as 'photo' | 'video',
-        author: postRow.author as unknown as CommentAuthor | null,
-        media_url: urls[postRow.media_key as string],
-        poster_url: postRow.thumbnail_key ? urls[postRow.thumbnail_key as string] : undefined,
-      });
-      setComments((flatRows ?? []).map((row) => ({
-        id: row.id as string,
-        body: row.body as string,
-        created_at: row.created_at as string,
-        author: row.author as unknown as CommentAuthor | null,
-        parentId: null,
-      })));
-      setError(null);
-      return;
-    }
+    const commentRows = (await client.query(api.comments.list, {
+      postId: postId as Id<'posts'>,
+      limit: 200,
+    })) as {
+      id: string;
+      body: string;
+      created_at: string;
+      reply_to: string | null;
+      author: CommentAuthor | null;
+    }[];
 
-    const urls = await signPaths(client, [postRow.media_key as string, postRow.thumbnail_key as string | null]);
+    const urls = await signPaths(client, [postRow.media_storage_id, postRow.thumbnail_storage_id]);
     setPost({
-      id: postRow.id as string,
-      caption: (postRow.caption as string) ?? '',
-      media_type: postRow.media_type as 'photo' | 'video',
-      author: postRow.author as unknown as CommentAuthor | null,
-      media_url: urls[postRow.media_key as string],
-      poster_url: postRow.thumbnail_key ? urls[postRow.thumbnail_key as string] : undefined,
+      id: postRow.id,
+      caption: postRow.caption ?? '',
+      media_type: postRow.media_type === 'video' ? 'video' : 'photo',
+      author: postRow.author,
+      media_url: urls[postRow.media_storage_id],
+      poster_url: postRow.thumbnail_storage_id ? urls[postRow.thumbnail_storage_id] : undefined,
     });
-    setComments((commentRows ?? []).map((row) => ({
-      id: row.id as string,
-      body: row.body as string,
-      created_at: row.created_at as string,
-      author: row.author as unknown as CommentAuthor | null,
-      parentId: (row.parent_id as string | null) ?? null,
-    })));
+    setComments(
+      commentRows.map((row) => ({
+        id: row.id,
+        body: row.body,
+        created_at: row.created_at,
+        author: row.author,
+        parentId: row.reply_to ?? null,
+      })),
+    );
     setError(null);
   }, [postId, userId]);
 
@@ -189,30 +170,16 @@ export default function CommentsScreen() {
       setReplyingTo(null);
       return;
     }
-    if (!neon || !userId) return;
+    if (!backend || !userId) return;
     setSending(true);
     try {
-      const payload: Record<string, unknown> = { post_id: postId, author_id: userId, body };
-      if (parentId) payload.parent_id = parentId;
-      let { data, error: insertError } = await neon
-        .from('comments')
-        .insert(payload)
-        .select('id, body, created_at')
-        .single();
-      // Old databases can still participate in the flat conversation until
-      // features_v3.sql is applied; keep their reply as a top-level comment.
-      if (insertError && parentId && /parent_id|column/i.test(insertError.message)) {
-        const retry = await neon
-          .from('comments')
-          .insert({ post_id: postId, author_id: userId, body })
-          .select('id, body, created_at')
-          .single();
-        data = retry.data;
-        insertError = retry.error;
-      }
-      if (insertError || !data) throw insertError ?? new Error('Could not post that comment.');
+      const created = (await backend.mutation(api.comments.create, {
+        postId: postId as Id<'posts'>,
+        body,
+        ...(parentId ? { replyTo: parentId as Id<'comments'> } : {}),
+      })) as string;
       setComments((current) => current.map((comment) => comment.id === optimistic.id
-        ? { ...comment, id: data.id as string, created_at: data.created_at as string, pending: false }
+        ? { ...comment, id: created, pending: false }
         : comment));
       setReplyingTo(null);
     } catch (insertError) {
@@ -225,13 +192,14 @@ export default function CommentsScreen() {
   };
 
   const remove = async (comment: Comment) => {
-    if (isDemoMode || !neon) {
+    if (isDemoMode || !backend) {
       setComments((current) => current.filter((item) => item.id !== comment.id && item.parentId !== comment.id));
       return;
     }
-    const { error: deleteError } = await neon.from('comments').delete().eq('id', comment.id).eq('author_id', userId ?? '');
-    if (deleteError) {
-      setNotice(deleteError.message);
+    try {
+      await backend.mutation(api.comments.remove, { commentId: comment.id as Id<'comments'> });
+    } catch (deleteError) {
+      setNotice(deleteError instanceof Error ? deleteError.message : 'Could not delete that comment.');
       return;
     }
     setComments((current) => current.filter((item) => item.id !== comment.id && item.parentId !== comment.id));

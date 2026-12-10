@@ -17,7 +17,7 @@ import Feather from '@expo/vector-icons/Feather';
 import { ClayButton, ClayCard, ClayInput, Chip, Dialog, Notice, PageHeader, PressableScale } from '../../components/ui';
 import { useSession } from '../../lib/session';
 import { readPreference, writePreference } from '../../lib/storage';
-import { neon } from '../../lib/neon';
+import { api, backend } from '../../lib/convex';
 import { deleteMedia } from '../../lib/media';
 import { isUploadCancelled, uploadAsset, validateAsset } from '../../lib/upload';
 import { DEFAULT_MEDIA_QUALITY, MEDIA_QUALITY_OPTIONS, prepareAssetForUpload, type MediaQuality } from '../../lib/media-quality';
@@ -147,12 +147,10 @@ export default function CreateScreen() {
       setFeedback({ tone: 'error', text: 'Add a caption so people know what they are looking at.' });
       return;
     }
-    if (!neon || !userId) {
+    if (!backend || !userId) {
       setFeedback({
         tone: 'error',
-        text: isDemo
-          ? 'Preview mode cannot publish. Connect Neon and log in with a real account to share.'
-          : 'Set EXPO_PUBLIC_NEON_URL to publish posts.',
+        text: 'Log in with a connected TachiReel account to share.',
       });
       return;
     }
@@ -170,34 +168,24 @@ export default function CreateScreen() {
         return;
       }
       setStage('uploading');
-      const uploaded = await uploadAsset(neon, userId, prepared, 'post-media', {
+      const uploaded = await uploadAsset(backend, userId, prepared, 'post-media', {
         onProgress: setProgress,
         signal: controller.signal,
       });
       uploadedPath = uploaded.path;
       setStage('saving');
-      const payload = {
-        author_id: userId,
+      await backend.mutation(api.posts.create, {
         caption: caption.trim(),
-        media_type: media.type === 'video' ? 'video' : 'photo',
-        media_key: uploaded.path,
-        visibility: effectiveVisibility,
-        topic,
-      };
-      let { error: insertError } = await neon.from('posts').insert(payload);
-      if (insertError && /topic/i.test(insertError.message)) {
-        const legacy = { ...payload } as { topic?: string | null };
-        delete legacy.topic;
-        const retry = await neon.from('posts').insert(legacy);
-        insertError = retry.error;
-      }
-      if (insertError) throw insertError;
+        ...(topic ? { topic } : {}),
+        media_type: media.type === 'video' ? 'video' : 'image',
+        media_storage_id: uploaded.path,
+      });
       setMedia(null);
       setCaption('');
       setTopic(null);
       setFeedback({ tone: 'success', text: 'Your moment is in! It will appear once the safety review is complete.' });
     } catch (error) {
-      if (uploadedPath) await deleteMedia('post-media', [uploadedPath]).catch(() => undefined);
+      if (uploadedPath) await deleteMedia(backend, 'post-media', [uploadedPath]).catch(() => undefined);
       if (isUploadCancelled(error)) {
         setFeedback({ tone: 'info', text: 'Upload cancelled. Your media is still here when you are ready.' });
       } else {
@@ -500,7 +488,7 @@ export default function CreateScreen() {
         disabled={!canPublish}
         onPress={() => void publish()}
       />
-      {isDemo ? <Notice text="Preview mode: the composer is fully interactive, but publishing needs a real Neon account." /> : null}
+      {isDemo ? <Notice text="Preview mode: the composer is fully interactive, but publishing needs a real Convex account." /> : null}
       <Text style={[type.small, { color: colors.muted, textAlign: 'center', fontSize: 9 }]}>
         Every post goes through a safety review before it appears in feeds.
       </Text>

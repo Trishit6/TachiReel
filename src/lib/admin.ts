@@ -1,5 +1,5 @@
 import { createSignedUrls, type MediaBucket } from './media';
-import { neon } from './neon';
+import { api, backend } from './convex';
 
 export type AdminRole =
   | 'super_admin'
@@ -82,7 +82,7 @@ export const ROLE_LABELS: Record<AdminRole, string> = {
 
 /**
  * Keep this matrix in sync with private.admin_permissions_for_role() in
- * neon/admin_rbac_v2.sql. It only controls what the interface shows — every
+ * backend/admin_rbac_v2.sql. It only controls what the interface shows — every
  * RPC repeats the check in Postgres before touching data.
  */
 export const ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
@@ -621,19 +621,245 @@ export function friendlyError(error: unknown): string {
     return 'Too many actions at once. Please wait a moment and try again.';
   }
   if (message.includes('42883') || message.includes('42P01') || message.toLowerCase().includes('could not find the function')) {
-    return 'The admin database migration has not been applied yet. Ask a Neon administrator to apply neon/admin_schema.sql and neon/admin_rbac_v2.sql in order.';
+    return 'The admin database migration has not been applied yet. Ask a Convex administrator to apply backend/admin_schema.sql and backend/admin_rbac_v2.sql in order.';
   }
   if (message.includes('23514') || message.toLowerCase().includes('invalid input value for enum')) {
-    return 'The account lifecycle migration has not been applied yet. Apply neon/lifecycle_v9.sql after neon/follows_v8.sql.';
+    return 'The account lifecycle migration has not been applied yet. Apply backend/lifecycle_v9.sql after backend/follows_v8.sql.';
   }
   return message;
 }
 
+function arg<T = unknown>(args: Record<string, unknown>, key: string): T | undefined {
+  return (args[`p_${key}`] ?? args[key]) as T | undefined;
+}
+
+function requireAdminClient() {
+  if (!backend) throw new Error('Administrator tools need a connected Convex deployment.');
+  return backend;
+}
+
+/**
+ * Maps the staff API's historical RPC names onto the real Convex functions in
+ * `convex/admin.ts`. Each function re-checks the caller's role and writes an
+ * audit row; nothing is simulated here. Names without a Convex implementation
+ * fail loudly instead of returning placeholder data.
+ */
 async function callRpc<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
-  if (!neon) throw new Error('Administrator access needs a connected Neon project.');
-  const { data, error } = await neon.rpc(name, args);
-  if (error) throw new Error(friendlyError(error));
-  return data as T;
+  const client = requireAdminClient();
+  const q = (fn: unknown, a: Record<string, unknown>) => client.query(fn as never, a as never);
+  const m = (fn: unknown, a: Record<string, unknown>) => client.mutation(fn as never, a as never);
+
+  switch (name) {
+    case 'admin_get_my_access':
+      return (await q(api.admin.access, {})) as T;
+    case 'admin_log_auth_event':
+      return (await m(api.admin.logAuthEvent, { event: arg(args, 'event') ?? 'login' })) as T;
+
+    case 'admin_dashboard':
+      return (await q(api.admin.dashboard, { from: arg(args, 'from') ?? '', to: arg(args, 'to') ?? '' })) as T;
+    case 'admin_analytics':
+      return (await q(api.admin.analytics, { from: arg(args, 'from') ?? '', to: arg(args, 'to') ?? '' })) as T;
+    case 'admin_export_analytics':
+      return (await q(api.admin.exportAnalytics, { from: arg(args, 'from') ?? '', to: arg(args, 'to') ?? '' })) as T;
+
+    case 'admin_list_users':
+      return (await q(api.admin.listUsers, {
+        search: arg(args, 'search') ?? undefined,
+        status: arg(args, 'status') === 'all' ? undefined : arg(args, 'status'),
+        role: arg(args, 'role') === 'all' ? undefined : arg(args, 'role'),
+        limit: arg(args, 'limit'),
+        offset: arg(args, 'offset'),
+      })) as T;
+    case 'admin_get_user':
+      return (await q(api.admin.getUser, { userId: arg(args, 'user_id')! })) as T;
+    case 'admin_mutate_user':
+      return (await m(api.admin.mutateUser, {
+        userId: arg(args, 'user_id')!,
+        action: arg(args, 'action')!,
+        value: arg(args, 'value') ?? null,
+        reason: arg(args, 'reason') ?? '',
+      })) as T;
+    case 'admin_edit_user':
+      return (await m(api.admin.editUser, {
+        userId: arg(args, 'user_id')!,
+        displayName: arg(args, 'display_name') ?? '',
+        username: arg(args, 'username') ?? '',
+        bio: arg(args, 'bio') ?? '',
+      })) as T;
+    case 'admin_warn_user':
+      return (await m(api.admin.warnUser, {
+        userId: arg(args, 'user_id')!,
+        reason: arg(args, 'reason') ?? '',
+        reportId: arg(args, 'report_id') ?? null,
+      })) as T;
+    case 'admin_set_account_state': {
+      const state = arg<string>(args, 'state');
+      const actions: Record<string, string> = {
+        suspended: 'suspend', banned: 'ban', deactivated: 'deactivate', active: 'activate',
+      };
+      return (await m(api.admin.mutateUser, {
+        userId: arg(args, 'user_id')!,
+        action: actions[state ?? ''] ?? 'activate',
+        value: null,
+        reason: arg(args, 'reason') ?? '',
+      })) as T;
+    }
+    case 'admin_add_user_note':
+      return (await m(api.admin.addUserNote, {
+        userId: arg(args, 'user_id')!,
+        body: arg(args, 'body') ?? '',
+      })) as T;
+    case 'admin_list_user_activity':
+      return (await q(api.admin.listUserActivity, {
+        userId: arg(args, 'user_id')!,
+        limit: arg(args, 'limit'),
+        offset: arg(args, 'offset'),
+      })) as T;
+
+    case 'admin_list_content':
+      return (await q(api.admin.listContent, {
+        kind: arg(args, 'kind') ?? 'post',
+        status: arg(args, 'status') === 'all' ? undefined : arg(args, 'status'),
+        search: arg(args, 'search') ?? undefined,
+        limit: arg(args, 'limit'),
+        offset: arg(args, 'offset'),
+      })) as T;
+    case 'admin_get_content_history':
+      return (await q(api.admin.getContentHistory, {
+        kind: arg(args, 'kind') ?? 'post',
+        id: arg(args, 'id')!,
+      })) as T;
+    case 'admin_mutate_content':
+      return (await m(api.admin.mutateContent, {
+        kind: arg(args, 'kind') ?? 'post',
+        id: arg(args, 'id')!,
+        action: arg(args, 'action')!,
+        value: arg(args, 'value') ?? null,
+        reason: arg(args, 'reason') ?? '',
+      })) as T;
+
+    case 'admin_list_reports':
+      return (await q(api.admin.listReports, {
+        status: arg(args, 'status') === 'all' ? undefined : arg(args, 'status'),
+        limit: arg(args, 'limit'),
+        offset: arg(args, 'offset'),
+      })) as T;
+    case 'admin_get_report':
+      return (await q(api.admin.getReport, { reportId: arg(args, 'report_id')! })) as T;
+    case 'admin_mutate_report':
+      return (await m(api.admin.mutateReport, {
+        reportId: arg(args, 'report_id')!,
+        action: arg(args, 'action')!,
+        value: arg(args, 'value') ?? null,
+        note: arg(args, 'note') ?? '',
+      })) as T;
+
+    case 'admin_list_tickets':
+      return (await q(api.admin.listTickets, {
+        status: arg(args, 'status') === 'all' ? undefined : arg(args, 'status'),
+        limit: arg(args, 'limit'),
+        offset: arg(args, 'offset'),
+      })) as T;
+    case 'admin_get_ticket':
+      return (await q(api.admin.getTicket, { ticketId: arg(args, 'ticket_id')! })) as T;
+    case 'admin_mutate_ticket':
+      return (await m(api.admin.mutateTicket, {
+        ticketId: arg(args, 'ticket_id')!,
+        action: arg(args, 'action')!,
+        value: arg(args, 'value') ?? null,
+        body: arg(args, 'body') ?? '',
+      })) as T;
+
+    case 'admin_list_notifications':
+      return (await q(api.admin.listNotifications, {
+        limit: arg(args, 'limit'),
+        offset: arg(args, 'offset'),
+      })) as T;
+    case 'admin_get_notification':
+      return (await q(api.admin.getNotification, { notificationId: arg(args, 'notification_id')! })) as T;
+    case 'admin_create_notification':
+      return (await m(api.admin.createNotification, {
+        title: arg(args, 'title') ?? '',
+        body: arg(args, 'body') ?? '',
+        type: arg(args, 'type') ?? 'announcement',
+        audience: arg(args, 'audience') ?? 'all',
+      })) as T;
+    case 'admin_send_notification':
+      return (await m(api.admin.sendNotification, { notificationId: arg(args, 'notification_id')! })) as T;
+    case 'admin_delete_notification':
+      return (await m(api.admin.deleteNotification, { notificationId: arg(args, 'notification_id')! })) as T;
+
+    case 'admin_list_audit':
+      return (await q(api.admin.listAudit, {
+        search: arg(args, 'search') ?? undefined,
+        limit: arg(args, 'limit'),
+        offset: arg(args, 'offset'),
+      })) as T;
+    case 'admin_export_audit':
+      return (await q(api.admin.exportAudit, {
+        from: arg(args, 'from') ?? null,
+        to: arg(args, 'to') ?? null,
+        action: arg(args, 'action') ?? 'all',
+        resource: arg(args, 'resource') ?? 'all',
+      })) as T;
+    case 'admin_community_overview':
+      return (await q(api.admin.communityOverview, {})) as T;
+
+    case 'admin_get_settings':
+      return (await q(api.admin.getSettings, {})) as T;
+    case 'admin_set_setting':
+      return (await m(api.admin.setSetting, {
+        key: arg(args, 'key')!,
+        value: arg(args, 'value') ?? null,
+      })) as T;
+    case 'admin_list_help':
+      return (await q(api.admin.listHelp, {})) as T;
+    case 'admin_mutate_help':
+      return (await m(api.admin.mutateHelp, {
+        kind: arg(args, 'kind') ?? 'article',
+        action: arg(args, 'action')!,
+        id: arg(args, 'id') ?? null,
+        payload: arg(args, 'payload') ?? {},
+      })) as T;
+
+    case 'admin_list_admins':
+      return (await q(api.admin.listAdmins, {})) as T;
+    case 'admin_list_assignees':
+      return (await q(api.admin.listAssignees, {})) as T;
+    case 'admin_mutate_admin':
+      return (await m(api.admin.mutateAdmin, {
+        userId: arg(args, 'user_id')!,
+        role: arg(args, 'role') ?? 'admin',
+        action: arg(args, 'action') ?? 'assign',
+      })) as T;
+    case 'admin_list_roles':
+      return (await q(api.admin.listRoles, {})) as T;
+
+    case 'admin_list_deletion_requests':
+      return (await q(api.admin.listDeletionRequests, {
+        status: arg(args, 'status') ?? 'pending',
+        limit: arg(args, 'limit'),
+        offset: arg(args, 'offset'),
+      })) as T;
+    case 'admin_mutate_deletion_request':
+      return (await m(api.admin.mutateDeletionRequest, {
+        requestId: arg(args, 'request_id')!,
+        action: arg(args, 'action')!,
+        note: arg(args, 'note') ?? '',
+      })) as T;
+    case 'admin_list_follow_requests':
+      return (await q(api.admin.listFollowRequests, {
+        limit: arg(args, 'limit'),
+        offset: arg(args, 'offset'),
+      })) as T;
+    case 'admin_log_oversight_view':
+      return (await m(api.admin.logOversightView, { view: arg(args, 'view') ?? 'follow_requests' })) as T;
+
+    default:
+      throw new Error(
+        `Administrator action "${name}" is not available on the Convex backend yet.`,
+      );
+  }
 }
 
 export const adminApi = {
@@ -741,8 +967,8 @@ export const adminApi = {
 
 export async function signAdminPaths(paths: string[], bucket: MediaBucket = 'post-media'): Promise<Record<string, string>> {
   const unique = Array.from(new Set(paths.filter(Boolean)));
-  if (!unique.length || !neon) return {};
-  return createSignedUrls(bucket, unique, 3600);
+  if (!unique.length || !backend) return {};
+  return createSignedUrls(backend, bucket, unique);
 }
 
 export function hasPermission(access: AdminAccess | null, permission: AdminPermission): boolean {

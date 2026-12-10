@@ -2,14 +2,14 @@
 /**
  * One-command Android release build for sideload testing.
  *
- * It refuses to build without the four public backend URLs, regenerates the
- * native project only when missing, applies the Windows long-path CMake
- * setting, builds a release APK for arm64-v8a + armeabi-v7a, then signs it
- * with the release key from scripts/sign-apk.mjs.
+ * It refuses to build without the Convex deployment URL and the canonical app
+ * origin, regenerates the native project only when missing, applies the Windows
+ * long-path CMake setting, builds a release APK for arm64-v8a + armeabi-v7a,
+ * then signs it with the release key from scripts/sign-apk.mjs.
  *
  * Usage:
  *   node scripts/build-android-apk.mjs --dry-run   # print the plan only
- *   node scripts/build-android-apk.mjs             # connected build (needs the four URLs)
+ *   node scripts/build-android-apk.mjs             # connected build (needs the Convex URL)
  *   node scripts/build-android-apk.mjs --no-probe  # connected build, skip network probes
  *   node scripts/build-android-apk.mjs --preview   # no backend; boots in Preview mode
  *   node scripts/build-android-apk.mjs --clean     # expo prebuild --clean first
@@ -25,12 +25,12 @@ import { join, resolve } from 'node:path';
 const root = resolve(import.meta.dirname, '..');
 const androidDir = join(root, 'android');
 const CMakeVersion = '3.31.6';
-const PUBLIC_ENV = [
-  'EXPO_PUBLIC_NEON_URL',
-  'EXPO_PUBLIC_MEDIA_SIGN_URL',
-  'EXPO_PUBLIC_SUPPORT_CHAT_URL',
-  'EXPO_PUBLIC_APP_URL',
-];
+/**
+ * Hosts that must be embedded in the JS bundle for the APK to reach Convex.
+ * APP_URL is validated by the preflight check but may be tree-shaken out of the
+ * bundle, so it is not part of the byte-level assertion.
+ */
+const PUBLIC_ENV = ['EXPO_PUBLIC_CONVEX_URL'];
 
 function log(message = '') {
   process.stdout.write(`${message}\n`);
@@ -188,7 +188,7 @@ function main() {
       );
     }
     log('\n⚠  Preview build: no backend URLs are configured.');
-    log('   The app boots with an in-memory demo session; uploads, messages and admin do not reach Neon storage.');
+    log('   The app boots with an in-memory demo session; uploads, messages and admin do not reach Convex.');
     log('   This file is for UI review only — do not label it as a connected build.');
   } else {
     run(process.execPath, [

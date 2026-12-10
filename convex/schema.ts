@@ -8,11 +8,16 @@ import { v } from "convex/values";
  */
 export default defineSchema({
   users: defineTable({
-    // Login handle (the string the user signs in with).
+    // Clerk user id (`sub` claim). Clerk owns credentials and sessions.
+    clerk_user_id: v.optional(v.string()),
+    // Primary email, copied from the verified Clerk identity.
+    email: v.optional(v.string()),
+    // Public handle (display + uniqueness); sign-in is by email.
     username: v.optional(v.string()),
     display_name: v.optional(v.string()),
     avatar_url: v.optional(v.string()),
-    avatar_storage_id: v.optional(v.id("_storage")),
+    // R2 object key (e.g. avatars/<userId>/<id>.jpg), never a public URL.
+    avatar_storage_id: v.optional(v.string()),
     bio: v.optional(v.string()),
     date_of_birth: v.optional(v.string()),
     is_minor: v.optional(v.boolean()),
@@ -40,6 +45,7 @@ export default defineSchema({
     is_staff: v.optional(v.boolean()),
     admin_role: v.optional(v.string()),
   })
+    .index("by_clerk_user_id", ["clerk_user_id"])
     .index("by_username", ["username"])
     .index("by_account_status", ["account_status"]),
 
@@ -48,8 +54,8 @@ export default defineSchema({
     caption: v.string(),
     topic: v.optional(v.string()),
     media_type: v.union(v.literal("image"), v.literal("video")),
-    media_storage_id: v.id("_storage"),
-    thumbnail_storage_id: v.optional(v.id("_storage")),
+    media_storage_id: v.string(),
+    thumbnail_storage_id: v.optional(v.string()),
     // New posts are pending until a staff moderation step flips them to
     // "safe"; queries only ever expose "safe" posts.
     sensitive_review_status: v.union(
@@ -60,10 +66,19 @@ export default defineSchema({
     ),
     view_count: v.optional(v.number()),
     share_count: v.optional(v.number()),
+    featured: v.optional(v.boolean()),
+    visibility: v.optional(v.union(v.literal("public"), v.literal("followers"), v.literal("private"))),
+    publish_status: v.optional(
+      v.union(v.literal("draft"), v.literal("scheduled"), v.literal("published"), v.literal("failed")),
+    ),
+    scheduled_for: v.optional(v.number()),
+    published_at: v.optional(v.number()),
+    is_pinned: v.optional(v.boolean()),
+    pinned_at: v.optional(v.number()),
   })
     .index("by_author", ["author_id"])
-    .index("by_created", ["sensitive_review_status", "_creationTime"])
-    .index("by_media_type", ["media_type", "sensitive_review_status", "_creationTime"])
+    .index("by_created", ["sensitive_review_status"])
+    .index("by_media_type", ["media_type", "sensitive_review_status"])
     .searchIndex("search_caption", {
       searchField: "caption",
       filterFields: ["sensitive_review_status"],
@@ -75,7 +90,7 @@ export default defineSchema({
     body: v.string(),
     reply_to: v.optional(v.id("comments")),
   })
-    .index("by_post", ["post_id", "_creationTime"])
+    .index("by_post", ["post_id"])
     .index("by_author", ["author_id"]),
 
   post_likes: defineTable({
@@ -85,11 +100,28 @@ export default defineSchema({
     .index("by_post", ["post_id"])
     .index("by_user", ["user_id", "post_id"]),
 
+  comment_likes: defineTable({
+    comment_id: v.id("comments"),
+    user_id: v.id("users"),
+  })
+    .index("by_comment", ["comment_id"])
+    .index("by_user", ["user_id", "comment_id"]),
+
+  // Attachments live in Cloudflare R2; the row carries the object key + metadata.
+  support_ticket_attachments: defineTable({
+    ticket_id: v.id("support_tickets"),
+    message_id: v.optional(v.id("support_ticket_messages")),
+    storage_id: v.string(),
+    name: v.optional(v.string()),
+    content_type: v.optional(v.string()),
+    size: v.optional(v.number()),
+  }).index("by_ticket", ["ticket_id"]),
+
   saved_posts: defineTable({
     post_id: v.id("posts"),
     user_id: v.id("users"),
   })
-    .index("by_user", ["user_id", "_creationTime"])
+    .index("by_user", ["user_id"])
     .index("by_post", ["post_id"]),
 
   post_views: defineTable({
@@ -121,7 +153,7 @@ export default defineSchema({
     conversation_id: v.id("conversations"),
     sender_id: v.id("users"),
     body: v.string(),
-  }).index("by_conversation", ["conversation_id", "_creationTime"]),
+  }).index("by_conversation", ["conversation_id"]),
 
   notifications: defineTable({
     user_id: v.id("users"),
@@ -130,7 +162,7 @@ export default defineSchema({
     actor_id: v.optional(v.id("users")),
     target_id: v.optional(v.string()),
     read: v.optional(v.boolean()),
-  }).index("by_user", ["user_id", "_creationTime"]),
+  }).index("by_user", ["user_id"]),
 
   reports: defineTable({
     reporter_id: v.id("users"),
@@ -139,7 +171,9 @@ export default defineSchema({
     category: v.string(),
     details: v.optional(v.string()),
     status: v.union(v.literal("open"), v.literal("reviewing"), v.literal("resolved"), v.literal("dismissed")),
-  }).index("by_status", ["status", "_creationTime"]),
+    priority: v.optional(v.string()),
+    assigned_to: v.optional(v.string()),
+  }).index("by_status", ["status"]),
 
   guardian_consent_requests: defineTable({
     minor_id: v.id("users"),
@@ -161,9 +195,10 @@ export default defineSchema({
     status: v.union(v.literal("open"), v.literal("pending"), v.literal("resolved"), v.literal("closed")),
     resolved_at: v.optional(v.number()),
     assigned_to: v.optional(v.id("users")),
+    priority: v.optional(v.string()),
   })
-    .index("by_user", ["user_id", "_creationTime"])
-    .index("by_status", ["status", "_creationTime"]),
+    .index("by_user", ["user_id"])
+    .index("by_status", ["status"]),
 
   support_ticket_messages: defineTable({
     ticket_id: v.id("support_tickets"),
@@ -171,7 +206,7 @@ export default defineSchema({
     author_role: v.union(v.literal("user"), v.literal("admin")),
     body: v.string(),
     is_internal: v.optional(v.boolean()),
-  }).index("by_ticket", ["ticket_id", "_creationTime"]),
+  }).index("by_ticket", ["ticket_id"]),
 
   help_articles: defineTable({
     slug: v.string(),
@@ -186,7 +221,7 @@ export default defineSchema({
     title: v.string(),
     body: v.string(),
     read: v.optional(v.boolean()),
-  }).index("by_user", ["user_id", "_creationTime"]),
+  }).index("by_user", ["user_id"]),
 
   deletion_requests: defineTable({
     user_id: v.id("users"),
@@ -199,11 +234,11 @@ export default defineSchema({
     actor_id: v.optional(v.id("users")),
     event: v.string(),
     data: v.optional(v.string()),
-  }).index("by_time", ["_creationTime"]),
+  }),
 
   admin_notes: defineTable({
     user_id: v.id("users"),
     author_id: v.id("users"),
     body: v.string(),
-  }).index("by_user", ["user_id", "_creationTime"]),
+  }).index("by_user", ["user_id"]),
 });

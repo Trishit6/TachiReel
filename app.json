@@ -71,7 +71,8 @@
             "backgroundColor": "#F5F1E9"
           }
         }
-      ]
+      ],
+      "@clerk/expo"
     ],
     "experiments": {
       "typedRoutes": true

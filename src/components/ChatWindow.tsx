@@ -16,7 +16,7 @@ import { Avatar, EmptyState, ErrorState, Notice, PressableScale } from './ui';
 import { isKeyboardFocus } from '../lib/a11y';
 import { activeRecently, fetchMessages, messageDay, messageTime, sendMessage, type Message } from '../lib/messages';
 import { useSession } from '../lib/session';
-import { neon } from '../lib/neon';
+import { backend } from '../lib/convex';
 import { surfaceTransition, useTheme } from '../theme/theme';
 
 const EMOJIS = ['😊', '🌿', '✨', '💛', '☕', '🌙', '🫶', '🌼'];
@@ -54,7 +54,7 @@ export function ChatWindow({
     : [];
 
   const [messages, setMessages] = useState<Message[]>(initial);
-  const [loading, setLoading] = useState(!demoMessages && Boolean(neon));
+  const [loading, setLoading] = useState(!demoMessages && Boolean(backend));
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
@@ -76,18 +76,18 @@ export function ChatWindow({
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    if (!neon || isDemo) return;
-    const next = await fetchMessages(neon, conversationId);
+    if (!backend || isDemo) return;
+    const next = await fetchMessages(backend, conversationId);
     setMessages(next);
     setError(null);
   }, [conversationId, isDemo]);
 
   useEffect(() => {
-    if (!neon || demoMessages) return;
+    if (!backend || demoMessages) return;
     let active = true;
     void (async () => {
       try {
-        const next = await fetchMessages(neon, conversationId);
+        const next = await fetchMessages(backend, conversationId);
         if (!active) return;
         setMessages(next);
         setError(null);
@@ -124,7 +124,7 @@ export function ChatWindow({
     sendingRef.current = true;
     const createdAt = new Date().toISOString();
 
-    if (isDemo || !neon) {
+    if (isDemo || !backend) {
       setMessages((current) => [...current, { id: `demo-${Date.now()}`, sender_id: me, body, created_at: createdAt }]);
       onSent?.(body);
       sendingRef.current = false;
@@ -135,7 +135,7 @@ export function ChatWindow({
     setMessages((current) => [...current, { id: tempId, sender_id: me, body, created_at: createdAt }]);
     setSending(true);
     try {
-      const saved = await sendMessage(neon, conversationId, me, body);
+      const saved = await sendMessage(backend, conversationId, me, body);
       setMessages((current) => current.map((message) => (message.id === tempId ? saved : message)));
       onSent?.(body);
     } catch (sendError) {

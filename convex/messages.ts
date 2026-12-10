@@ -1,6 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v, ConvexError } from "convex/values";
-import { requireUser, isPendingGuardianMinor } from "./lib/guards";
+import { requireUser, areBlocked, avatarUrlFor } from "./lib/guards";
 
 /**
  * Direct messages. Conversations are always exactly two members stored as a
@@ -10,24 +10,18 @@ import { requireUser, isPendingGuardianMinor } from "./lib/guards";
 
 const PREVIEW_LENGTH = 120;
 
+/** A minor whose guardian consent is still outstanding. */
+function isPendingGuardianMinor(user: any): boolean {
+  return Boolean(user?.is_minor) && user?.account_status === "pending_guardian";
+}
+
 async function assertCanConverse(ctx: any, caller: any, peer: any) {
-  if (caller._id === peer._id) throw new ConvexError("CANNOT_MESSAGE_SELF");
+  if (String(caller._id) === String(peer._id)) throw new ConvexError("CANNOT_MESSAGE_SELF");
   if (isPendingGuardianMinor(caller)) throw new ConvexError("GUARDIAN_CONSENT_REQUIRED");
   if (isPendingGuardianMinor(peer)) throw new ConvexError("PEER_PENDING_GUARDIAN");
-  const outgoing = await ctx.db
-    .query("blocks")
-    .withIndex("by_blocker", (q: any) =>
-      q.eq("blocker_id", caller._id).eq("blocked_id", peer._id),
-    )
-    .first();
-  if (outgoing) throw new ConvexError("BLOCKED");
-  const incoming = await ctx.db
-    .query("blocks")
-    .withIndex("by_blocker", (q: any) =>
-      q.eq("blocker_id", peer._id).eq("blocked_id", caller._id),
-    )
-    .first();
-  if (incoming) throw new ConvexError("BLOCKED_BY");
+  if (await areBlocked(ctx, caller._id, peer._id)) {
+    throw new ConvexError("BLOCKED");
+  }
 }
 
 function memberPair(a: string, b: string): string[] {
@@ -37,7 +31,9 @@ function memberPair(a: string, b: string): string[] {
 async function isMember(ctx: any, conversationId: string, userId: string) {
   const conversation = await ctx.db.get(conversationId);
   if (!conversation) throw new ConvexError("NOT_FOUND");
-  if (!conversation.member_ids.includes(userId)) throw new ConvexError("FORBIDDEN");
+  if (!conversation.member_ids.some((id: string) => String(id) === String(userId))) {
+    throw new ConvexError("FORBIDDEN");
+  }
   return conversation;
 }
 
@@ -50,15 +46,12 @@ async function lastMessage(ctx: any, conversationId: string) {
 }
 
 async function peerProfile(ctx: any, peerId: string) {
-  const peer = await ctx.db.get(peerId);
-  const avatar = peer?.avatar_storage_id
-    ? await ctx.storage.getUrl(peer.avatar_storage_id)
-    : peer?.avatar_url ?? null;
+  const peer = peerId ? await ctx.db.get(peerId) : null;
   return {
     id: peerId,
     display_name: peer?.display_name ?? null,
     username: peer?.username ?? null,
-    avatar_url: avatar,
+    avatar_url: peer ? await avatarUrlFor(ctx, peer) : null,
   };
 }
 

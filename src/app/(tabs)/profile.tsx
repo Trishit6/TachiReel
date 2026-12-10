@@ -7,10 +7,10 @@ import { ClayButton, ClayCard, EmptyState, ErrorState, LoadingState, PageHeader 
 import { ROUTES, followersHref, followingHref } from '../../lib/routes';
 import { ProfileView } from '../../components/ProfileView';
 import { DEMO_POSTS, DEMO_PROFILE, isDemoMode } from '../../lib/demo-data';
-import { fetchFeed, fetchSavedPosts, type FeedPost } from '../../lib/posts';
+import { fetchFeed, fetchMyStats, fetchSavedPosts, type FeedPost } from '../../lib/posts';
 import { profileLink, shareLink } from '../../lib/share';
 import { useSession } from '../../lib/session';
-import { neon } from '../../lib/neon';
+import { backend } from '../../lib/convex';
 import { useTheme } from '../../theme/theme';
 
 export default function ProfileScreen() {
@@ -45,23 +45,21 @@ export default function ProfileScreen() {
       setError(null);
       return;
     }
-    const client = neon;
-    if (!client) throw new Error('Connect your Neon project to load your profile.');
+    const client = backend;
+    if (!client) throw new Error('Connect your Convex project to load your profile.');
     if (!userId) throw new Error('Log in to see your profile.');
 
-    const [ownPosts, savedPosts, postCount, followerCount, followingCount] = await Promise.all([
+    const [ownPosts, savedPosts, ownStats] = await Promise.all([
       fetchFeed(client, { userId, mode: 'For you', authorId: userId, limit: 60 }),
       fetchSavedPosts(client, userId),
-      client.from('posts').select('id', { count: 'exact', head: true }).eq('author_id', userId),
-      client.from('follows').select('follower_id', { count: 'exact', head: true }).eq('followed_id', userId).eq('status', 'accepted'),
-      client.from('follows').select('followed_id', { count: 'exact', head: true }).eq('follower_id', userId).eq('status', 'accepted'),
+      fetchMyStats(client),
     ]);
     setPosts(ownPosts);
     setSaved(savedPosts);
     setStats({
-      posts: postCount.count ?? ownPosts.length,
-      followers: followerCount.count ?? 0,
-      following: followingCount.count ?? 0,
+      posts: ownStats.posts,
+      followers: ownStats.followers,
+      following: ownStats.following,
     });
     setError(null);
   }, [userId]);

@@ -6,8 +6,9 @@ import * as Linking from 'expo-linking';
 import Feather from '@expo/vector-icons/Feather';
 import { TachiReelMark, TachiReelWordmark } from '../components/Brand';
 import { SemanticHeading } from '../components/SemanticHeading';
-import { ClayButton, ClayCard, ClayInput, Notice, useToast } from '../components/ui';
-import { neon } from '../lib/neon';
+import { ClayButton, ClayCard, ClayInput, Notice } from '../components/ui';
+import { getClerkInstance } from '@clerk/expo';
+import { api, backend } from '../lib/convex';
 import { useTheme } from '../theme/theme';
 
 type ConsentStatus = 'pending' | 'approved' | 'declined' | 'expired';
@@ -34,8 +35,8 @@ function withExpiry(request: ConsentRequest | null): ConsentRequest | null {
 }
 
 export default function GuardianPendingScreen() {
+  const signOutClerk = () => getClerkInstance().signOut();
   const { colors, type } = useTheme();
-  const { show } = useToast();
   const [guardianEmail, setGuardianEmail] = useState('');
   const [request, setRequest] = useState<ConsentRequest | null>(null);
   const [loading, setLoading] = useState(true);
@@ -45,18 +46,17 @@ export default function GuardianPendingScreen() {
   const [showForm, setShowForm] = useState(false);
 
   const fetchConsentState = useCallback(async (): Promise<ConsentState | null> => {
-    const client = neon;
-    if (!client) throw new Error('Neon is not configured.');
-    const { data: { user }, error: userError } = await client.auth.getUser();
-    if (userError) throw userError;
-    if (!user) return null;
-    const [{ data: profile, error: profileError }, { data: latest, error: requestError }] = await Promise.all([
-      client.from('profiles').select('account_status').eq('id', user.id).maybeSingle(),
-      client.from('guardian_consent_requests').select('token, status, guardian_email, expires_at, created_at').eq('minor_id', user.id).order('created_at', { ascending: false }).limit(1).maybeSingle(),
+    const client = backend;
+    if (!client) throw new Error('The Convex deployment is not configured.');
+    const [profile, latest] = await Promise.all([
+      client.query(api.users.me, {}),
+      client.query(api.guardian.my_request, {}),
     ]);
-    if (profileError) throw profileError;
-    if (requestError) throw requestError;
-    return { active: profile?.account_status === 'active', request: withExpiry((latest as ConsentRequest | null) ?? null) };
+    if (!profile) return null;
+    return {
+      active: profile.account_status === 'active',
+      request: withExpiry((latest as ConsentRequest | null) ?? null),
+    };
   }, []);
 
   const refreshStatus = useCallback(async () => {
@@ -78,7 +78,7 @@ export default function GuardianPendingScreen() {
   }, [fetchConsentState]);
 
   useEffect(() => {
-    if (!neon) return;
+    if (!backend) return;
     let active = true;
     void (async () => {
       try {
@@ -108,7 +108,7 @@ export default function GuardianPendingScreen() {
   }, [fetchConsentState, refreshStatus]);
 
   const sendRequest = async () => {
-    const client = neon;
+    const client = backend;
     if (!client) return;
     const email = guardianEmail.trim();
     if (!EMAIL_PATTERN.test(email)) {
@@ -119,11 +119,10 @@ export default function GuardianPendingScreen() {
     setError(null);
     setNotice(null);
     try {
-      const { data, error: rpcError } = await client.rpc('request_guardian_consent', { guardian_email_input: email });
-      if (rpcError) throw rpcError;
-      const created = (data as { request_token: string; request_expires_at: string }[] | null)?.[0];
-      if (!created) throw new Error('Could not create a consent request.');
-      setRequest({ token: created.request_token, status: 'pending', guardian_email: email, expires_at: created.request_expires_at, created_at: new Date().toISOString() });
+      const created = (await client.mutation(api.guardian.request_guardian_consent, {
+        guardian_email: email,
+      })) as { token: string; expires_at: string };
+      setRequest({ token: created.token, status: 'pending', guardian_email: email, expires_at: created.expires_at, created_at: new Date().toISOString() });
       setGuardianEmail('');
       setShowForm(false);
       setNotice('Consent request created. Share the private link with your guardian.');
@@ -159,11 +158,7 @@ export default function GuardianPendingScreen() {
   };
 
   const signOut = async () => {
-    const { error: signOutError } = await neon?.auth.signOut() ?? { error: null };
-    if (signOutError) {
-      show(`Could not log out: ${signOutError.message}`, 'error');
-      return;
-    }
+    await signOutClerk().catch(() => undefined);
     router.replace('/auth');
   };
 
@@ -187,14 +182,14 @@ export default function GuardianPendingScreen() {
             </Pressable>
           </View>
 
-          {!neon ? (
+          {!backend ? (
             <ClayCard style={{ padding: 24, alignItems: 'center', gap: 12 }}>
               <View style={{ width: 66, height: 66, borderRadius: 24, backgroundColor: colors.mintSoft, alignItems: 'center', justifyContent: 'center' }}>
                 <Feather name="shield" size={28} color={colors.success} />
               </View>
               <SemanticHeading style={[type.h2, { color: colors.ink, textAlign: 'center' }]}>Consent needs a backend.</SemanticHeading>
               <Text style={[type.small, { color: colors.muted, textAlign: 'center' }]}>
-                Set EXPO_PUBLIC_NEON_URL in the .env file to manage guardian consent requests.
+                Set EXPO_PUBLIC_CONVEX_URL in the .env file to manage guardian consent requests.
               </Text>
               <ClayButton label="Back to log in" variant="secondary" onPress={() => router.replace('/auth')} />
             </ClayCard>

@@ -1,8 +1,8 @@
-import { isNeonConfigured } from './neon';
+import { isConvexConfigured } from './convex';
 
-// Preview-only content. It is never used when Neon is configured, and every
+// Preview-only content. It is never used when Convex is configured, and every
 // demo screen labels itself so sample data cannot be mistaken for production data.
-export const isDemoMode = !isNeonConfigured;
+export const isDemoMode = !isConvexConfigured;
 
 const portrait = (id: string) => `https://images.unsplash.com/${id}?w=240&h=240&auto=format&fit=crop&q=80`;
 const photo = (id: string) => `https://images.unsplash.com/${id}?w=1000&auto=format&fit=crop&q=82`;

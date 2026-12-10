@@ -18,7 +18,7 @@ import { fetchSuggestedPeople } from '../../lib/posts';
 import { formatRelativeTime } from '../../lib/format';
 import { useSession } from '../../lib/session';
 import { readPreference, writePreference } from '../../lib/storage';
-import { neon } from '../../lib/neon';
+import { backend } from '../../lib/convex';
 import { useTheme } from '../../theme/theme';
 
 type Person = { id: string; username: string; display_name: string; avatar_url: string | null };
@@ -61,8 +61,8 @@ export default function InboxScreen() {
       setError(null);
       return;
     }
-    const client = neon;
-    if (!client) throw new Error('Connect your Neon project to load messages.');
+    const client = backend;
+    if (!client) throw new Error('Connect your Convex project to load messages.');
     if (!userId) throw new Error('Log in to see your messages.');
     const rows = await fetchConversations(client, userId);
     setConversations(rows);
@@ -121,8 +121,8 @@ export default function InboxScreen() {
     try {
       if (isDemoMode) {
         setPeople(DEMO_PEOPLE);
-      } else if (neon && userId) {
-        setPeople(await fetchSuggestedPeople(neon, userId, 12));
+      } else if (backend && userId) {
+        setPeople(await fetchSuggestedPeople(backend, userId, 12));
       }
     } catch {
       setNotice('Could not load people right now.');
@@ -161,9 +161,9 @@ export default function InboxScreen() {
       }
       return;
     }
-    if (!neon) return;
+    if (!backend) return;
     try {
-      const id = await startConversation(neon, person.id);
+      const id = await startConversation(backend, person.id);
       await load();
       setSelectedId(id);
       if (!wide) router.push({ pathname: '/(tabs)/chat/[id]', params: { id } });

@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import type { NeonClient } from './neon';
+import { api, type BackendClient } from './convex';
 import { readPreference, readPreferenceSync, writePreference } from './storage';
 import { DEFAULT_PLAYBACK_PREFS, normalizePlaybackPrefs, type PlaybackPrefs } from './playback-prefs';
 
@@ -18,7 +18,7 @@ export function readPlaybackPrefsSync(): PlaybackPrefs {
   }
 }
 
-export async function loadPlaybackPrefs(client: NeonClient | null, userId: string | null): Promise<PlaybackPrefs> {
+export async function loadPlaybackPrefs(client: BackendClient | null, userId: string | null): Promise<PlaybackPrefs> {
   const raw = await readPreference(KEY);
   let local = DEFAULT_PLAYBACK_PREFS;
   if (raw) {
@@ -28,33 +28,32 @@ export async function loadPlaybackPrefs(client: NeonClient | null, userId: strin
       local = DEFAULT_PLAYBACK_PREFS;
     }
   }
+  // Demo/preview mode (no backend or signed-out user) keeps the local preference.
   if (!client || !userId) return local;
-  const { data, error } = await client
-    .from('user_settings')
-    .select('playback_prefs')
-    .eq('user_id', userId)
-    .maybeSingle();
-  if (error) {
-    // Table may not exist yet; keep local preference functional.
-    if (error.code === '42P01' || /user_settings|playback_prefs/i.test(error.message)) return local;
+  try {
+    const result = (await client.query(api.settings.get_playback_prefs, {})) as {
+      playback_prefs: string | null;
+    };
+    if (!result?.playback_prefs) return local;
+    const remote = JSON.parse(result.playback_prefs) as Partial<PlaybackPrefs>;
+    const merged = normalizePlaybackPrefs(remote);
+    await writePreference(KEY, JSON.stringify(merged));
+    return merged;
+  } catch {
     return local;
   }
-  const remote = (data as { playback_prefs?: Partial<PlaybackPrefs> | null } | null)?.playback_prefs;
-  if (!remote) return local;
-  const merged = normalizePlaybackPrefs(remote);
-  await writePreference(KEY, JSON.stringify(merged));
-  return merged;
 }
 
-export async function savePlaybackPrefs(client: NeonClient | null, userId: string | null, prefs: PlaybackPrefs): Promise<void> {
+export async function savePlaybackPrefs(client: BackendClient | null, userId: string | null, prefs: PlaybackPrefs): Promise<void> {
   const normalized = normalizePlaybackPrefs(prefs);
   await writePreference(KEY, JSON.stringify(normalized));
   if (!client || !userId) return;
-  const { error } = await client
-    .from('user_settings')
-    .upsert({ user_id: userId, playback_prefs: normalized, updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
-  if (error && !(error.code === '42P01' || /user_settings|playback_prefs/i.test(error.message))) {
-    throw error;
+  try {
+    await client.mutation(api.settings.set_playback_prefs, {
+      prefs: JSON.stringify(normalized),
+    });
+  } catch {
+    // Settings may not be reachable yet; the local preference still saved.
   }
 }
 

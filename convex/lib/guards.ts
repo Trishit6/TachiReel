@@ -1,6 +1,5 @@
 import { ConvexError } from "convex/values";
-import { getAuthUserId } from "@convex-dev/auth/server";
-import { components } from "../_generated/api";
+import { mediaUrl } from "./r2";
 
 /**
  * Shared access-control helpers for the content core.
@@ -22,20 +21,34 @@ import { components } from "../_generated/api";
 export type UserDoc = any;
 export type PostDoc = any;
 
+/** The Clerk user id (JWT `sub`) behind the current request, if any. */
+export async function clerkUserId(ctx: any): Promise<string | null> {
+  const identity = await ctx.auth.getUserIdentity();
+  return identity?.subject ?? null;
+}
+
+/** The app user row mapped to the caller's Clerk account, if any. */
+export async function userByIdentity(ctx: any): Promise<UserDoc | null> {
+  const subject = await clerkUserId(ctx);
+  if (!subject) return null;
+  return (
+    (await ctx.db
+      .query("users")
+      .withIndex("by_clerk_user_id", (q: any) => q.eq("clerk_user_id", subject))
+      .first()) ?? null
+  );
+}
+
 /** The signed-in user document, or a ConvexError("UNAUTHENTICATED"). */
 export async function requireUser(ctx: any): Promise<UserDoc> {
-  const id = await getAuthUserId(ctx, components.auth);
-  if (!id) throw new ConvexError("UNAUTHENTICATED");
-  const doc = await ctx.db.get(id);
+  const doc = await userByIdentity(ctx);
   if (!doc) throw new ConvexError("UNAUTHENTICATED");
   return doc;
 }
 
 /** The signed-in user document, or null when there is no session. */
 export async function requireUserOrNull(ctx: any): Promise<UserDoc | null> {
-  const id = await getAuthUserId(ctx, components.auth);
-  if (!id) return null;
-  return (await ctx.db.get(id)) ?? null;
+  return await userByIdentity(ctx);
 }
 
 /** Staff re-read from the database on every check; never trust client args. */
@@ -93,6 +106,15 @@ export function canSeePost(viewer: UserDoc | null, post: PostDoc): boolean {
 export async function canViewPost(ctx: any, viewer: UserDoc | null, post: PostDoc): Promise<boolean> {
   if (!post) return false;
   if (viewer && (await areBlocked(ctx, viewer._id, post.author_id))) return false;
+  const isAuthor = Boolean(viewer && String(viewer._id) === String(post.author_id));
+  const isStaffViewer = Boolean(viewer && viewer.is_staff);
+  if (!isAuthor && !isStaffViewer) {
+    const visibility = post.visibility ?? "public";
+    if (visibility === "private") return false;
+    if (visibility === "followers" && !(viewer && await followsAccepted(ctx, viewer._id, post.author_id))) {
+      return false;
+    }
+  }
   return canSeePost(viewer, post);
 }
 
@@ -110,9 +132,10 @@ export async function profileVisibleTo(ctx: any, viewer: UserDoc | null, profile
 
 /** The resolved avatar URL for a users document (storage id first). */
 export async function avatarUrlFor(ctx: any, user: UserDoc): Promise<string | null> {
+  void ctx;
   if (!user) return null;
   if (user.avatar_storage_id) {
-    const url = await ctx.storage.getUrl(user.avatar_storage_id);
+    const url = await mediaUrl(user.avatar_storage_id);
     if (url) return url;
   }
   return user.avatar_url ?? null;

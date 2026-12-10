@@ -3,24 +3,18 @@ import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { Href, router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
-import * as Linking from 'expo-linking';
 import { SemanticHeading } from '../../components/SemanticHeading';
 import { TachiReelMark, TachiReelWordmark } from '../../components/Brand';
 import { ClayButton, ClayCard, ClayInput, IconButton, Notice } from '../../components/ui';
 import { adminApi, type AdminAccess, type AdminPermission } from '../../lib/admin';
-import { absoluteUrl } from '../../lib/site';
 import { useSession } from '../../lib/session';
-import { isNeonConfigured, neon } from '../../lib/neon';
+import { useSignIn } from '@clerk/expo/legacy';
+import { getClerkInstance } from '@clerk/expo';
+import { isConvexConfigured, backend } from '../../lib/convex';
 import { brand } from '../../theme/brand';
 import { useTheme } from '../../theme/theme';
 
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+$/;
-
-function resetRedirect(): string {
-  if (process.env.EXPO_PUBLIC_APP_URL?.trim()) return absoluteUrl('/reset-password');
-  if (Platform.OS === 'web' && typeof window !== 'undefined') return `${window.location.origin}/reset-password`;
-  return Linking.createURL('/reset-password');
-}
 
 // Staff without analytics access must not land on a restricted dashboard.
 const LANDING_ROUTES: { permission: AdminPermission; href: Href }[] = [
@@ -41,6 +35,7 @@ export default function AdminLoginScreen() {
   const { colors, type, resolved, toggleTheme } = useTheme();
   const { width } = useWindowDimensions();
   const { refresh, userId, loading: sessionLoading } = useSession();
+  const { isLoaded: signInLoaded, signIn, setActive } = useSignIn();
   const compact = width < 720;
 
   const [email, setEmail] = useState('');
@@ -69,8 +64,12 @@ export default function AdminLoginScreen() {
     setError(null);
     setNotice(null);
 
-    if (!isNeonConfigured || !neon) {
-      setError('Administrator sign in needs a connected Neon project. Preview mode never grants staff access.');
+    if (!signInLoaded || !signIn || !setActive) {
+      setError('Authentication is still loading. Try again in a moment.');
+      return;
+    }
+    if (!isConvexConfigured || !backend) {
+      setError('Administrator sign in needs a connected Convex project. Preview mode never grants staff access.');
       return;
     }
     if (!EMAIL_PATTERN.test(email.trim())) {
@@ -84,17 +83,16 @@ export default function AdminLoginScreen() {
 
     setBusy(true);
     try {
-      const { error: authError } = await neon.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
-      if (authError) throw authError;
+      if (!signInLoaded) throw new Error('Authentication is still loading.');
+      const result = await signIn.create({ identifier: email.trim(), password });
+      if (result.status !== 'complete' || !result.createdSessionId) throw new Error('invalid login credentials');
+      await setActive({ session: result.createdSessionId });
 
       // Trust only the server-side RPC: it reads the active role from Postgres.
       const [access] = await adminApi.access();
       if (!access?.role) {
         // Do not leave a valid member session behind on a failed admin login.
-        await neon.auth.signOut({ scope: 'local' });
+        await getClerkInstance().signOut();
         await refresh();
         setError('This account does not have an active administrator role. Ask a Super Admin to assign one.');
         return;
@@ -126,22 +124,7 @@ export default function AdminLoginScreen() {
       setError('Enter your administrator email first, then request a reset link.');
       return;
     }
-    if (!neon) {
-      setError('Password reset needs a connected Neon project.');
-      return;
-    }
-    setBusy(true);
-    try {
-      const { error: resetError } = await neon.auth.resetPasswordForEmail(email.trim(), {
-        redirectTo: resetRedirect(),
-      });
-      if (resetError) throw resetError;
-      setNotice('If that email belongs to a staff account, a password reset link is on its way.');
-    } catch {
-      setError('Could not send a reset link right now. Please try again shortly.');
-    } finally {
-      setBusy(false);
-    }
+    setNotice('Log in with your current password and change it from Settings → Change password.');
   };
 
   return (

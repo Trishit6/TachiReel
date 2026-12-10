@@ -158,12 +158,12 @@ export const completeProfile = mutation({
 });
 
 /**
- * Set the caller's avatar. `storageId` is a Convex file storage id from
- * `api.media.generateUploadUrl`; `url` is accepted for external images.
+ * Set the caller's avatar. `storageId` is a Cloudflare R2 object key from
+ * `api.media.createUploadUrl`; `url` is accepted for external images.
  */
 export const setAvatar = mutation({
   args: {
-    storageId: v.optional(v.id("_storage")),
+    storageId: v.optional(v.string()),
     url: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
@@ -181,6 +181,7 @@ export const setAvatar = mutation({
 /** Update the caller's own bio / display name / privacy. */
 export const update = mutation({
   args: {
+    username: v.optional(v.string()),
     display_name: v.optional(v.string()),
     bio: v.optional(v.string()),
     profile_visibility: v.optional(v.union(v.literal("public"), v.literal("followers"), v.literal("private"))),
@@ -188,9 +189,23 @@ export const update = mutation({
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
+    if (args.username !== undefined) {
+      const username = args.username.trim().toLowerCase();
+      if (username.length < 3 || username.length > 30 || !/^[a-z0-9._]+$/.test(username)) {
+        throw new Error("Usernames are 3-30 characters: letters, numbers, dots or underscores.");
+      }
+      const taken = await ctx.db
+        .query("users")
+        .withIndex("by_username", (q: any) => q.eq("username", username))
+        .first();
+      if (taken && String(taken._id) !== String(user._id)) {
+        throw new Error("That username is already taken.");
+      }
+    }
     // Safety fields (DOB, is_minor, consent, account status) are deliberately
     // not patchable here; they are derived in completeProfile / RPC flows.
     const patch: Record<string, unknown> = {};
+    if (args.username !== undefined) patch.username = args.username.trim().toLowerCase();
     if (args.display_name !== undefined) patch.display_name = args.display_name.trim();
     if (args.bio !== undefined) patch.bio = args.bio.trim();
     if (args.profile_visibility !== undefined) patch.profile_visibility = args.profile_visibility;

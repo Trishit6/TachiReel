@@ -84,17 +84,21 @@ function requireMediaClient(client: BackendClient | null): BackendClient {
   return client;
 }
 
-/** Ask the backend for a one-shot upload URL. */
+/** Ask the backend for a presigned PUT URL for one object. */
 export async function createUploadUrl(
-  client: BackendClient | null = backend,
-  _bucket?: MediaBucket,
+  client: BackendClient | null,
+  bucket: MediaBucket = 'post-media',
   _path?: string,
-  _contentType?: string,
-): Promise<{ url: string }> {
+  contentType?: string,
+): Promise<{ url: string; key: string }> {
   const active = requireMediaClient(client);
-  const url: string = await active.mutation(api.media.generateUploadUrl, {});
-  if (!url) throw new Error('Could not create an upload link.');
-  return { url };
+  const resolvedType = (contentType ?? 'application/octet-stream').toLowerCase();
+  const result = (await active.mutation(api.media.createUploadUrl, {
+    bucket,
+    contentType: resolvedType,
+  })) as { uploadUrl: string; key: string };
+  if (!result?.uploadUrl || !result?.key) throw new Error('Could not create an upload link.');
+  return { url: result.uploadUrl, key: result.key };
 }
 
 /** Resolve storage ids to readable URLs, skipping ids the caller may not see. */
@@ -146,13 +150,61 @@ export async function deleteMedia(
   );
 }
 
+export type MediaUsageBucket = { bucket: MediaBucket; objects: number; bytes: number };
+export type MediaUsageOrphan = { bucket: string; path: string; size: number; last_modified: string };
+export type MediaUsage = {
+  checked_at: string;
+  known_objects: number;
+  totals: { objects: number; bytes: number };
+  buckets: MediaUsageBucket[];
+  orphans: {
+    count: number;
+    counted: number;
+    bytes: number;
+    items: MediaUsageOrphan[];
+    truncated: boolean;
+  };
+};
+
+export type OrphanDeleteResult = {
+  deleted: number;
+  skipped: number;
+  failed: number;
+  deleted_keys: string[];
+  skipped_keys: string[];
+  failed_keys: string[];
+};
+
+/**
+ * Admin storage audit. The old media Worker backed this with bucket listing;
+ * Convex file storage exposes no listing API to the client, so the audit view
+ * needs a dedicated staff-only function on the backend before this can
+ * return live numbers. It fails loudly rather than reporting made-up totals.
+ */
+export async function fetchMediaUsage(_client: BackendClient | null): Promise<MediaUsage> {
+  throw new Error('The storage audit is not available on the Convex backend yet.');
+}
+
+/**
+ * Orphan deletion needs the same bucket listing the audit used. Individual
+ * objects can still be removed with `deleteMedia` (storage ids).
+ */
+export async function deleteOrphanedMedia(
+  _client: BackendClient | null,
+  _keys: string[],
+): Promise<OrphanDeleteResult> {
+  throw new Error('Orphan cleanup is not available on the Convex backend yet. Use deleteMedia with storage ids.');
+}
+
 /** Point the signed-in user's avatar at an uploaded storage object. */
 export async function setAvatar(
   client: BackendClient | null,
   storageId: string,
 ): Promise<{ avatar_url: string }> {
   const active = requireMediaClient(client);
-  return active.mutation(api.media.setAvatar, { storageId });
+  return active.mutation(api.media.setAvatar, {
+    storageId,
+  });
 }
 
 /**
@@ -198,7 +250,7 @@ function postObject(
 
   if (typeof XMLHttpRequest === 'undefined') {
     return fetch(url, {
-      method: 'POST',
+      method: 'PUT',
       headers: { 'content-type': contentType },
       body: body as BodyInit,
       signal: options.signal,
@@ -219,7 +271,7 @@ function postObject(
     };
     const onAbort = () => xhr.abort();
 
-    xhr.open('POST', url);
+    xhr.open('PUT', url);
     xhr.setRequestHeader('content-type', contentType);
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) {
@@ -253,16 +305,6 @@ function postObject(
   });
 }
 
-/** Parse the storage id out of a finished upload's response body. */
-function parseStorageId(body: string): string {
-  try {
-    const parsed = JSON.parse(body) as { storageId?: string };
-    if (parsed.storageId) return parsed.storageId;
-  } catch {
-    // Not JSON — fall through to the error below.
-  }
-  throw new Error('The upload finished but the storage id could not be read. Please try again.');
-}
 
 /**
  * PUT-free upload: get a one-shot URL from the backend, POST the raw body,
@@ -271,29 +313,27 @@ function parseStorageId(body: string): string {
  */
 async function uploadBody(
   client: BackendClient | null,
+  bucket: MediaBucket,
   body: Blob | ArrayBuffer,
   contentType: string,
   options: UploadOptions,
 ): Promise<{ storageId: string; contentType: string }> {
-  const { url } = await createUploadUrl(client);
-  const response = await postObject(url, body, contentType, options);
-  return { storageId: parseStorageId(response), contentType };
+  const { url, key } = await createUploadUrl(client, bucket, '', contentType);
+  await postObject(url, body, contentType, options);
+  return { storageId: key, contentType };
 }
 
 export async function uploadFile(
-  client: BackendClient | null = backend,
+  client: BackendClient | null,
   _userId: string,
   _bucket: MediaBucket = 'post-media',
   _path = '',
-  body: Blob | ArrayBuffer = new Blob(),
-  contentType = 'application/octet-stream',
+  body: Blob | ArrayBuffer,
+  contentType: string,
   options: UploadOptions = {},
 ): Promise<{ path: string; contentType: string }> {
-  const { storageId, storedContentType } = await (async () => {
-    const uploaded = await uploadBody(client, body, contentType, options);
-    return { storageId: uploaded.storageId, storedContentType: uploaded.contentType };
-  })();
-  return { path: storageId, contentType: storedContentType };
+  const uploaded = await uploadBody(client, _bucket, body, contentType, options);
+  return { path: uploaded.storageId, contentType: uploaded.contentType };
 }
 
 export async function uploadAsset(
@@ -306,11 +346,8 @@ export async function uploadAsset(
   const contentType = asset.mimeType ?? (asset.type === 'video' ? 'video/mp4' : 'image/jpeg');
   const body = await readAssetBody(asset);
   if (options.signal?.aborted) throw new UploadCancelledError();
-  const { storageId, storedContentType } = await (async () => {
-    const uploaded = await uploadBody(client, body, contentType, options);
-    return { storageId: uploaded.storageId, storedContentType: uploaded.contentType };
-  })();
-  return { path: storageId, contentType: storedContentType };
+  const uploaded = await uploadBody(client, _bucket, body, contentType, options);
+  return { path: uploaded.storageId, contentType: uploaded.contentType };
 }
 
 /**
@@ -332,7 +369,7 @@ const AVATAR_CACHE_MS = 5 * 60 * 1000;
  * Resolve the value stored on a profile to a displayable URL.
  *
  * New rows hold the Convex storage id (a bare string). Old rows may hold full
- * http(s) URLs (legacy Neon signed URLs or external demo images) — those are
+ * http(s) URLs (legacy Convex signed URLs or external demo images) — those are
  * returned as-is, local picker URIs are returned as-is too.
  */
 export function avatarStorageIdFromStored(value: string | null | undefined): string | null {

@@ -3,7 +3,7 @@ import '../lib/web-crypto-polyfill';
 import { useMemo } from 'react';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { ActivityIndicator, Platform, View, useColorScheme } from 'react-native';
+import { ActivityIndicator, Platform, View, useColorScheme , Text } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
 import { BricolageGrotesque_800ExtraBold } from '@expo-google-fonts/bricolage-grotesque/800ExtraBold';
@@ -13,7 +13,12 @@ import { PlusJakartaSans_600SemiBold } from '@expo-google-fonts/plus-jakarta-san
 import { PlusJakartaSans_700Bold } from '@expo-google-fonts/plus-jakarta-sans/700Bold';
 import { PlusJakartaSans_800ExtraBold } from '@expo-google-fonts/plus-jakarta-sans/800ExtraBold';
 import { FontDisplay, loadAsync, useFonts } from 'expo-font';
+import { ClerkProvider, useAuth } from '@clerk/expo';
+import { tokenCache } from '@clerk/expo/token-cache';
+import { ConvexProviderWithClerk } from 'convex/react-clerk';
+import { backend } from '../lib/convex';
 import { SessionProvider } from '../lib/session';
+
 import { TachiReelMark } from '../components/Brand';
 import { ToastProvider } from '../components/ui';
 import { ThemeProvider, useTheme } from '../theme/theme';
@@ -66,20 +71,44 @@ function NativeFontGate() {
   return <AppProviders />;
 }
 
+const CLERK_KEY = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY?.trim() || '';
+
 function AppProviders() {
+  if (!backend || !CLERK_KEY) return <MissingBackend />;
   return (
     <SafeAreaProvider>
       <ThemeProvider>
-        <SessionProvider>
-          <ToastProvider>
-            <RootStack />
-          </ToastProvider>
-        </SessionProvider>
+        <ClerkProvider
+          publishableKey={CLERK_KEY}
+          tokenCache={Platform.OS === 'web' ? undefined : tokenCache}
+        >
+          <ConvexProviderWithClerk client={backend} useAuth={useAuth}>
+            <SessionProvider>
+              <ToastProvider>
+                <RootStack />
+              </ToastProvider>
+            </SessionProvider>
+          </ConvexProviderWithClerk>
+        </ClerkProvider>
       </ThemeProvider>
     </SafeAreaProvider>
   );
 }
 
+function MissingBackend() {
+  const { colors, type } = useTheme();
+  return (
+    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 10, backgroundColor: colors.background }}>
+      <TachiReelMark size={56} />
+      <Text style={[type.h2, { color: colors.ink, textAlign: 'center' }]}>TachiReel needs its backend</Text>
+      <Text style={[type.body, { color: colors.muted, textAlign: 'center' }]}>
+        Set EXPO_PUBLIC_CONVEX_URL and EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY in .env, then restart the app.
+      </Text>
+    </View>
+  );
+}
+
+/** Shown when EXPO_PUBLIC_CONVEX_URL is missing; there is no offline backend. */
 function RootStack() {
   const { resolved, colors, motion, reduceMotion } = useTheme();
   return (

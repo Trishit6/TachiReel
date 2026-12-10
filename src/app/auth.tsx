@@ -13,24 +13,22 @@ import {
 import { router, useLocalSearchParams } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { LinearGradient } from 'expo-linear-gradient';
-import * as Linking from 'expo-linking';
 import { ClayHeart } from '../components/ClayIllustration';
 import { TachiReelMark, TachiReelWordmark } from '../components/Brand';
 import { SemanticHeading } from '../components/SemanticHeading';
 import { Checkbox, ClayButton, ClayCard, ClayInput, Dialog, IconButton, Notice, PasswordInput } from '../components/ui';
-import { DEMO_EMAIL, DEMO_PASSWORD, isDemoCredentials, startDemoSession } from '../lib/demo-session';
-import { isNeonConfigured, isTeen as checkIsTeen, neon } from '../lib/neon';
+import { useSignIn, useSignUp } from '@clerk/expo/legacy';
+import { api, backend , isTeen as checkIsTeen } from '../lib/convex';
+
 import { isKeyboardFocus } from '../lib/a11y';
-import { useSession } from '../lib/session';
 import { writePreference } from '../lib/storage';
 import { useTheme } from '../theme/theme';
 
 type Mode = 'signIn' | 'signUp';
-type View_ = 'form' | 'forgot' | 'verify';
-type Field = 'fullName' | 'username' | 'email' | 'password' | 'confirmPassword' | 'birthDate';
+type Step = 'form' | 'forgot' | 'code';
+type Field = 'fullName' | 'email' | 'username' | 'password' | 'confirmPassword' | 'birthDate' | 'code';
 
 const USERNAME_PATTERN = /^[A-Za-z0-9._]{3,30}$/;
-const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/;
 
 const VALUES = [
   { icon: 'lock' as const, label: 'Private by default' },
@@ -38,12 +36,6 @@ const VALUES = [
   { icon: 'users' as const, label: 'Small circles' },
 ];
 
-function resetRedirect(): string {
-  const base = process.env.EXPO_PUBLIC_APP_URL?.replace(/\/$/, '');
-  if (base) return `${base}/reset-password`;
-  if (Platform.OS === 'web' && typeof window !== 'undefined') return `${window.location.origin}/reset-password`;
-  return Linking.createURL('/reset-password');
-}
 
 export default function AuthScreen() {
   const { colors, type, radii, resolved, toggleTheme } = useTheme();
@@ -51,14 +43,16 @@ export default function AuthScreen() {
   const wide = width >= 1024;
   const gutter = width < 400 ? 16 : 20;
   const params = useLocalSearchParams<{ mode?: string }>();
-  const { refresh } = useSession();
 
   const [mode, setMode] = useState<Mode>(params.mode === 'signup' ? 'signUp' : 'signIn');
-  const [view, setView] = useState<View_>('form');
+  const [step, setStep] = useState<Step>('form');
   const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
-  const [email, setEmail] = useState(isNeonConfigured ? '' : DEMO_EMAIL);
-  const [password, setPassword] = useState(isNeonConfigured ? '' : DEMO_PASSWORD);
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [codePurpose, setCodePurpose] = useState<'signup' | 'reset'>('signup');
+
   const [confirmPassword, setConfirmPassword] = useState('');
   const [birthDate, setBirthDate] = useState('');
   const [remember, setRemember] = useState(true);
@@ -67,21 +61,27 @@ export default function AuthScreen() {
   const [success, setSuccess] = useState<string | null>(null);
   const [legal, setLegal] = useState<'terms' | 'privacy' | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<Field, string>>>({});
-  const [demoHintDismissed, setDemoHintDismissed] = useState(false);
   const [focusedControl, setFocusedControl] = useState<string | null>(null);
+  const { isLoaded: signInLoaded, signIn, setActive: setSignInActive } = useSignIn();
+  const { isLoaded: signUpLoaded, signUp, setActive: setSignUpActive } = useSignUp();
 
   const teenAccount = birthDate.length === 10 && checkIsTeen(birthDate);
+
+  const clerkMessage = (error: unknown): string => {
+    const e = error as { errors?: { longMessage?: string; message?: string }[] } | undefined;
+    return e?.errors?.[0]?.longMessage || e?.errors?.[0]?.message || (error instanceof Error ? error.message : 'Something went wrong.');
+  };
 
   const validateField = (field: Field): string | null => {
     switch (field) {
       case 'fullName':
         return fullName.trim().length >= 2 ? null : 'Add your full name so people know who they are following.';
+      case 'email':
+        return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? null : 'Enter a valid email address.';
       case 'username':
         return USERNAME_PATTERN.test(username.trim())
           ? null
           : 'Usernames are 3–30 characters using letters, numbers, dots or underscores.';
-      case 'email':
-        return EMAIL_PATTERN.test(email.trim()) ? null : 'Enter a valid email address.';
       case 'password':
         if (!password) return 'Enter your password to continue.';
         return mode === 'signUp' && password.length < 8 ? 'Use at least 8 characters for your password.' : null;
@@ -110,36 +110,18 @@ export default function AuthScreen() {
     });
   };
 
-  const validateForm = (): boolean => {
-    const fields: Field[] = mode === 'signUp'
-      ? ['fullName', 'username', 'email', 'password', 'confirmPassword', 'birthDate']
-      : ['email', 'password'];
-    const next: Partial<Record<Field, string>> = {};
-    for (const field of fields) {
-      const message = validateField(field);
-      if (message) next[field] = message;
-    }
-    setFieldErrors(next);
-    return Object.keys(next).length === 0;
-  };
 
   const switchMode = (next: Mode) => {
     setMode(next);
-    setView('form');
+    setStep('form');
     setError(null);
     setSuccess(null);
     setFieldErrors({});
   };
 
-  const finishSignIn = async (userId: string) => {
-    const client = neon;
-    if (!client) return;
-    const { data: profile, error: profileError } = await client
-      .from('profiles')
-      .select('account_status')
-      .eq('id', userId)
-      .maybeSingle();
-    if (profileError) throw profileError;
+  const finishSignIn = async () => {
+    if (!backend) throw new Error('The Convex deployment is not configured.');
+    const profile = (await backend.query(api.users.me, {})) as { account_status?: string } | null;
     if (profile?.account_status === 'pending_guardian') router.replace('/guardian-pending');
     else if (profile?.account_status === 'active') router.replace('/(tabs)/home');
     else if (profile?.account_status === 'deactivated' || profile?.account_status === 'banned') {
@@ -151,55 +133,66 @@ export default function AuthScreen() {
     setError(null);
     setSuccess(null);
 
-    if (!validateForm()) return;
+    const fields: Field[] = mode === 'signUp'
+      ? ['fullName', 'email', 'username', 'password', 'confirmPassword', 'birthDate']
+      : ['email', 'password'];
+    const next: Partial<Record<Field, string>> = {};
+    for (const field of fields) {
+      const message = validateField(field);
+      if (message) next[field] = message;
+    }
+    setFieldErrors(next);
+    if (Object.keys(next).length > 0) return;
 
-    if (!neon) {
-      if (mode === 'signIn' && isDemoCredentials(email, password)) {
-        startDemoSession();
-        await writePreference('tachireel.remember', remember ? '1' : '0');
-        await refresh();
-        router.replace('/(tabs)/home');
-        return;
-      }
-      setError('Connect a Neon project in .env to create accounts. The demo login above works without one.');
+    if (!backend) {
+      setError('The Convex deployment is not configured. Set EXPO_PUBLIC_CONVEX_URL in .env.');
       return;
     }
+    if (!signInLoaded || !signUpLoaded) {
+      setError('Authentication is still loading. Try again in a moment.');
+      return;
+    }
+    if (!signIn || !signUp || !setSignInActive || !setSignUpActive) return;
 
     setBusy(true);
     try {
       await writePreference('tachireel.remember', remember ? '1' : '0');
 
       if (mode === 'signUp') {
-        const result = await neon.auth.signUp({
-          email: email.trim(),
+        await signUp.create({
+          emailAddress: email.trim(),
           password,
-          options: {
-            data: { displayName: fullName.trim() },
-          },
+          firstName: fullName.trim().split(/\s+/)[0],
+          lastName: fullName.trim().split(/\s+/).slice(1).join(' ') || undefined,
+          username: username.trim() || undefined,
         });
-        if (result.error) throw result.error;
-        if (!result.data.session?.user) throw new Error('Sign-up succeeded without a session. Please log in.');
-        // Profiles are created server-side so age, consent, and visibility
-        // are derived from the verified signup values, not trusted input.
-        const { error: profileError } = await neon.rpc('create_profile', {
-          p_username: username.trim().toLowerCase(),
-          p_display_name: fullName.trim(),
-          p_date_of_birth: birthDate,
-          p_country: 'IN',
-          p_profile_visibility: teenAccount ? 'private' : 'public',
-          p_sensitive_content_opt_in: false,
-        });
-        if (profileError) throw profileError;
-        await finishSignIn(result.data.session.user.id);
+        if (signUp.status === 'complete' && signUp.createdSessionId) {
+          await setSignUpActive({ session: signUp.createdSessionId });
+          await backend.mutation(api.users.completeProfile, {
+            username: username.trim().toLowerCase(),
+            display_name: fullName.trim(),
+            date_of_birth: birthDate,
+          });
+          await finishSignIn();
+          return;
+        }
+        await signUp.prepareEmailAddressVerification({ strategy: 'email_code' });
+        setCode('');
+        setCodePurpose('signup');
+        setStep('code');
+        setSuccess('We sent a verification code to your email. Enter it below.');
         return;
       }
 
-      const result = await neon.auth.signInWithPassword({ email: email.trim(), password });
-      if (result.error) throw result.error;
-      if (!result.data.user) throw new Error('Sign-in succeeded without a user session.');
-      await finishSignIn(result.data.user.id);
+      await signIn.create({ identifier: email.trim(), password });
+      if (signIn.status === 'complete' && signIn.createdSessionId) {
+        await setSignInActive({ session: signIn.createdSessionId });
+        await finishSignIn();
+        return;
+      }
+      throw new Error('That email and password did not match.');
     } catch (authError) {
-      setError(authError instanceof Error ? authError.message : 'Could not continue. Please try again.');
+      setError(clerkMessage(authError));
     } finally {
       setBusy(false);
     }
@@ -208,41 +201,75 @@ export default function AuthScreen() {
   const sendReset = async () => {
     setError(null);
     setSuccess(null);
-    if (!EMAIL_PATTERN.test(email.trim())) {
-      setFieldErrors({ email: 'Enter the email address on your account.' });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setError('Enter your email address first.');
       return;
     }
-    if (!neon) {
-      setError('Password reset needs a connected Neon project.');
+    if (!signInLoaded) {
+      setError('Authentication is still loading. Try again in a moment.');
       return;
     }
+    if (!signIn || !setSignInActive) return;
     setBusy(true);
     try {
-      const { error: resetError } = await neon.auth.resetPasswordForEmail(email.trim(), { redirectTo: resetRedirect() });
-      if (resetError) throw resetError;
-      setSuccess('If that email has a TachiReel account, a secure reset link is on its way.');
-    } catch (resetError) {
-      setError(resetError instanceof Error ? resetError.message : 'Could not send the reset email.');
+      await signIn.create({ strategy: 'reset_password_email_code', identifier: email.trim() });
+      setCode('');
+      setCodePurpose('reset');
+      setStep('code');
+      setSuccess('We sent a reset code to your email. Enter it with your new password.');
+    } catch (authError) {
+      setError(clerkMessage(authError));
     } finally {
       setBusy(false);
     }
   };
 
-  const resendVerification = async () => {
+  const verifyCode = async () => {
     setError(null);
     setSuccess(null);
-    if (!neon) return;
+    if (!signIn || !signUp || !setSignInActive || !setSignUpActive) return;
+    if (!code.trim()) {
+      setError('Enter the code we sent you.');
+      return;
+    }
     setBusy(true);
     try {
-      const { error: resendError } = await neon.auth.resend({ type: 'signup', email: email.trim() });
-      if (resendError) throw resendError;
-      setSuccess('Verification email sent. Check your inbox and spam folder.');
-    } catch (resendError) {
-      setError(resendError instanceof Error ? resendError.message : 'Could not resend the email.');
+      if (codePurpose === 'signup') {
+        const result = await signUp.attemptEmailAddressVerification({ code: code.trim() });
+        if (result.status === 'complete' && result.createdSessionId) {
+          await setSignUpActive({ session: result.createdSessionId });
+          await backend!.mutation(api.users.completeProfile, {
+            username: username.trim().toLowerCase(),
+            display_name: fullName.trim(),
+            date_of_birth: birthDate,
+          });
+          await finishSignIn();
+          return;
+        }
+        throw new Error('Verification did not complete. Try again.');
+      }
+      if (!password) {
+        setError('Enter your new password.');
+        return;
+      }
+      const result = await signIn.attemptFirstFactor({
+        strategy: 'reset_password_email_code',
+        code: code.trim(),
+        password,
+      });
+      if (result.status === 'complete' && result.createdSessionId) {
+        await setSignInActive({ session: result.createdSessionId });
+        await finishSignIn();
+        return;
+      }
+      throw new Error('Reset did not complete. Try again.');
+    } catch (authError) {
+      setError(clerkMessage(authError));
     } finally {
       setBusy(false);
     }
   };
+
 
   const modeTab = (item: Mode, label: string) => {
     const active = mode === item;
@@ -297,6 +324,19 @@ export default function AuthScreen() {
         {mode === 'signUp' ? (
           <>
             <ClayInput
+              label="Email"
+              value={email}
+              onChangeText={(value) => { setEmail(value); clearFieldError('email'); }}
+              onBlur={() => validateFieldOnBlur('email')}
+              placeholder="you@example.com"
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="email"
+              keyboardType="email-address"
+              icon="mail"
+              error={field('email', undefined)}
+            />
+            <ClayInput
               label="Full name"
               value={fullName}
               onChangeText={(value) => { setFullName(value); clearFieldError('fullName'); }}
@@ -320,18 +360,24 @@ export default function AuthScreen() {
           </>
         ) : null}
 
-        <ClayInput
-          label="Email address"
-          value={email}
-          onChangeText={(value) => { setEmail(value); clearFieldError('email'); }}
-          onBlur={() => validateFieldOnBlur('email')}
-          placeholder="you@example.com"
-          autoCapitalize="none"
-          keyboardType="email-address"
-          autoComplete="email"
-          icon="mail"
-          error={field('email', undefined)}
-        />
+        {mode === 'signIn' ? (
+          <>
+            <ClayInput
+              label="Email"
+              value={email}
+              onChangeText={(value) => { setEmail(value); clearFieldError('email'); }}
+              onBlur={() => validateFieldOnBlur('email')}
+              placeholder="you@example.com"
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="email"
+              keyboardType="email-address"
+              icon="mail"
+              error={field('email', undefined)}
+            />
+          </>
+        ) : null}
+
         <PasswordInput
           label="Password"
           value={password}
@@ -380,7 +426,7 @@ export default function AuthScreen() {
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12, flexWrap: 'nowrap', gap: 4 }}>
           <Checkbox checked={remember} onToggle={() => setRemember((value) => !value)} label="Keep me signed in" />
           <Pressable
-            onPress={() => { setView('forgot'); setError(null); setSuccess(null); }}
+            onPress={() => { setStep('forgot'); setError(null); setSuccess(null); }}
             onFocus={(event) => setFocusedControl(isKeyboardFocus(event) ? 'forgot' : null)}
             onBlur={() => setFocusedControl((current) => (current === 'forgot' ? null : current))}
             accessibilityRole="link"
@@ -412,19 +458,6 @@ export default function AuthScreen() {
         />
       </View>
 
-      {__DEV__ && !isNeonConfigured && mode === 'signIn' && !demoHintDismissed ? (
-        <View style={{ marginTop: 14 }}>
-          <Notice
-            text={`Preview mode. Demo login is prefilled: ${DEMO_EMAIL} / ${DEMO_PASSWORD}`}
-            action={
-              <Pressable onPress={() => setDemoHintDismissed(true)} accessibilityLabel="Dismiss demo hint" hitSlop={10}>
-                <Feather name="x" size={14} color={colors.inkSoft} />
-              </Pressable>
-            }
-          />
-        </View>
-      ) : null}
-
       <Text style={[type.caption, { color: colors.muted, textAlign: 'center', marginTop: 14 }]}>
         By continuing, you agree to our{' '}
         <Text onPress={() => setLegal('terms')} style={{ color: colors.accent, textDecorationLine: 'underline' }}>Terms of Service</Text>
@@ -455,7 +488,7 @@ export default function AuthScreen() {
   const forgot = (
     <>
       <Pressable
-        onPress={() => { setView('form'); setError(null); setSuccess(null); }}
+        onPress={() => { setStep('form'); setError(null); setSuccess(null); }}
         style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 18, minHeight: 44 }}
         accessibilityRole="button"
         accessibilityLabel="Back to log in"
@@ -466,46 +499,88 @@ export default function AuthScreen() {
       <Text style={[type.tiny, { color: colors.accent, marginBottom: 6 }]}>Password help</Text>
       <SemanticHeading style={[type.h1, { color: colors.ink }]}>Reset your password.</SemanticHeading>
       <Text style={[type.body, { color: colors.muted, marginTop: 8, marginBottom: 18 }]}>
-        Enter the email on your account and we will send a secure link to choose a new password.
+        Enter the email on your account. We will send a one-time code you can use to choose a new password.
       </Text>
       <ClayInput
-        label="Email address"
+        label="Email"
         value={email}
-        onChangeText={(value) => { setEmail(value); clearFieldError('email'); }}
+        onChangeText={setEmail}
         placeholder="you@example.com"
         autoCapitalize="none"
-        keyboardType="email-address"
+        autoCorrect={false}
         autoComplete="email"
+        keyboardType="email-address"
         icon="mail"
-        error={fieldErrors.email ?? null}
       />
       {error ? <View style={{ marginTop: 12 }}><Notice text={error} tone="error" /></View> : null}
       {success ? <View style={{ marginTop: 12 }}><Notice text={success} tone="success" /></View> : null}
       <View style={{ marginTop: 18 }}>
-        <ClayButton label="Send reset link" size="lg" full iconRight="send" loading={busy} onPress={() => void sendReset()} />
+        <ClayButton label="Send reset code" size="lg" full iconRight="arrow-right" loading={busy} onPress={() => void sendReset()} />
       </View>
       <Text style={[type.caption, { color: colors.muted, textAlign: 'center', marginTop: 12 }]}>
-        For your safety, we do not reveal whether an email is registered.
+        TachiReel never stores a plaintext password.
       </Text>
     </>
   );
 
-  const verify = (
-    <View style={{ alignItems: 'center', paddingVertical: 4 }}>
-      <View style={{ width: 76, height: 76, borderRadius: 26, backgroundColor: colors.mintSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 16, borderWidth: 1, borderColor: colors.mint }}>
-        <Feather name="mail" size={30} color={colors.success} />
-      </View>
-      <Text style={[type.tiny, { color: colors.accent, marginBottom: 6 }]}>One small step</Text>
-      <SemanticHeading style={[type.h1, { color: colors.ink, textAlign: 'center' }]}>Check your inbox.</SemanticHeading>
-      <Text style={[type.body, { color: colors.muted, textAlign: 'center', marginTop: 8, marginBottom: 16 }]}>
-        We sent a verification link to {email.trim() || 'your email'}. Confirm it, then come back and log in.
+  const codeView = (
+    <>
+      <Pressable
+        onPress={() => { setStep('form'); setError(null); setSuccess(null); }}
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 18, minHeight: 44 }}
+        accessibilityRole="button"
+        accessibilityLabel="Back to log in"
+      >
+        <Feather name="arrow-left" size={16} color={colors.muted} />
+        <Text style={[type.smallMedium, { color: colors.muted }]}>Back to log in</Text>
+      </Pressable>
+      <Text style={[type.tiny, { color: colors.accent, marginBottom: 6 }]}>
+        {codePurpose === 'signup' ? 'One last step' : 'Password help'}
       </Text>
-      {error ? <View style={{ alignSelf: 'stretch', marginBottom: 12 }}><Notice text={error} tone="error" /></View> : null}
-      {success ? <View style={{ alignSelf: 'stretch', marginBottom: 12 }}><Notice text={success} tone="success" /></View> : null}
-      <ClayButton label="Resend verification email" variant="secondary" full loading={busy} onPress={() => void resendVerification()} />
-      <View style={{ height: 8 }} />
-      <ClayButton label="Back to log in" variant="ghost" full onPress={() => { setView('form'); setMode('signIn'); setError(null); setSuccess(null); }} />
-    </View>
+      <SemanticHeading style={[type.h1, { color: colors.ink }]}>
+        {codePurpose === 'signup' ? 'Verify your email.' : 'Choose a new password.'}
+      </SemanticHeading>
+      <Text style={[type.body, { color: colors.muted, marginTop: 8, marginBottom: 18 }]}>
+        {codePurpose === 'signup'
+          ? 'Enter the code we sent to your email to finish creating your account.'
+          : 'Enter the code we sent you, then choose a new password.'}
+      </Text>
+      <View style={{ gap: 14 }}>
+        <ClayInput
+          label="Code"
+          value={code}
+          onChangeText={(value) => { setCode(value); clearFieldError('code'); }}
+          placeholder="123456"
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="number-pad"
+          icon="key"
+          error={field('code', undefined)}
+        />
+        {codePurpose === 'reset' ? (
+          <PasswordInput
+            label="New password"
+            value={password}
+            onChangeText={(value) => { setPassword(value); clearFieldError('password'); }}
+            onBlur={() => validateFieldOnBlur('password')}
+            placeholder="At least 8 characters"
+            autoComplete="new-password"
+            error={field('password', undefined)}
+          />
+        ) : null}
+      </View>
+      {error ? <View style={{ marginTop: 12 }}><Notice text={error} tone="error" /></View> : null}
+      {success ? <View style={{ marginTop: 12 }}><Notice text={success} tone="success" /></View> : null}
+      <View style={{ marginTop: 18 }}>
+        <ClayButton
+          label={codePurpose === 'signup' ? 'Verify email' : 'Update password'}
+          size="lg"
+          full
+          loading={busy}
+          onPress={() => void verifyCode()}
+        />
+      </View>
+    </>
   );
 
   const brandPanel = (
@@ -609,14 +684,12 @@ export default function AuthScreen() {
                 </View>
 
                 <ClayCard style={{ padding: wide ? 32 : width < 400 ? 18 : 22 }} radius={28} elevated="lifted">
-                  {view === 'form' ? form : view === 'forgot' ? forgot : verify}
+                  {step === 'form' ? form : step === 'forgot' ? forgot : codeView}
                 </ClayCard>
 
-                {isNeonConfigured ? (
-                  <Text style={[type.caption, { color: colors.muted, textAlign: 'center', marginTop: 12 }]}>
-                    Protected by Neon Auth · Your data stays yours.
-                  </Text>
-                ) : null}
+                <Text style={[type.caption, { color: colors.muted, textAlign: 'center', marginTop: 12 }]}>
+                  Protected by Clerk · Your data stays yours.
+                </Text>
 
                 {!wide ? brandNote : null}
               </View>

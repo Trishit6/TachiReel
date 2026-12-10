@@ -18,6 +18,15 @@
 // Agent Definition and Utility Types
 // ============================================================================
 
+import type { ToolName, GetToolParams } from './tools'
+import type {
+  Message,
+  ToolResultOutput,
+  JsonObjectSchema,
+  MCPConfig,
+  Logger,
+} from './util-types'
+
 export interface AgentDefinition {
   /** Unique identifier for this agent. Must contain only lowercase letters, numbers, and hyphens, e.g. 'code-reviewer' */
   id: string
@@ -89,8 +98,7 @@ export interface AgentDefinition {
     /**
      * List of quantization levels to filter by (e.g. ["int4", "int8"])
      */
-    quantizations?: Array<
-      | 'int4'
+    quantizations?: (| 'int4'
       | 'int8'
       | 'fp4'
       | 'fp6'
@@ -98,8 +106,7 @@ export interface AgentDefinition {
       | 'fp16'
       | 'bf16'
       | 'fp32'
-      | 'unknown'
-    >
+      | 'unknown')[]
     /**
      * Sort providers by price, throughput, or latency
      */
@@ -520,14 +527,5 @@ export type ModelName =
   | 'minimax/minimax-m2.5'
   | 'minimax/minimax-m3'
   | (string & {})
-
-import type { ToolName, GetToolParams } from './tools'
-import type {
-  Message,
-  ToolResultOutput,
-  JsonObjectSchema,
-  MCPConfig,
-  Logger,
-} from './util-types'
 
 export type { ToolName, GetToolParams }

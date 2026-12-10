@@ -14,7 +14,7 @@ import {
   type AdminPermission,
 } from '../../lib/admin';
 import { useSession } from '../../lib/session';
-import { neon } from '../../lib/neon';
+import { api, backend } from '../../lib/convex';
 import { uploadAsset, validateAsset } from '../../lib/upload';
 import { useTheme } from '../../theme/theme';
 
@@ -53,24 +53,22 @@ export default function AdminProfileScreen() {
       setError('Usernames are 3–30 characters using letters, numbers, dots or underscores.'); return;
     }
     if (bio.length > 160) { setError('Your bio can be up to 160 characters.'); return; }
-    const client = neon;
-    if (!client || !userId) { setError('A connected Neon account is required to save.'); return; }
+    const client = backend;
+    if (!client || !userId) { setError('A connected Convex account is required to save.'); return; }
 
     setBusy(true);
     try {
-      let avatarPath: string | undefined;
       if (avatar) {
         const uploaded = await uploadAsset(client, userId, avatar, 'avatars');
-        avatarPath = uploaded.path;
+        await client.mutation(api.profiles.setAvatar, {
+          storageId: uploaded.path,
+        });
       }
-      const { error: updateError } = await client.from('profiles').update({
-        display_name: displayName.trim(), username: username.trim().toLowerCase(), bio: bio.trim(),
-        ...(avatarPath ? { avatar_url: avatarPath } : {}),
-      }).eq('id', userId);
-      if (updateError) {
-        if (updateError.code === '23505') throw new Error('That username is already taken.');
-        throw updateError;
-      }
+      await client.mutation(api.profiles.update, {
+        display_name: displayName.trim(),
+        username: username.trim().toLowerCase(),
+        bio: bio.trim(),
+      });
       await refresh();
       setAvatar(null);
       toast.show('Admin profile updated.', 'success');

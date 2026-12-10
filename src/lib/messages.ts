@@ -1,3 +1,4 @@
+import type { Id } from '../../convex/_generated/dataModel';
 import { api, type BackendClient, requireBackend } from './convex';
 import { formatRelativeTime } from './format';
 
@@ -57,8 +58,8 @@ export async function fetchConversation(client: BackendClient | null, userId: st
 export async function fetchMessages(client: BackendClient | null, conversationId: string): Promise<Message[]> {
   const backend = requireBackend(client);
   const result = (await backend.query(api.messages.fetch_messages, {
-    conversation_id: conversationId,
-    limit: 200,
+    conversation_id: conversationId as Id<'conversations'>,
+    limit: 300,
   })) as { messages: Message[]; next_cursor: number | null };
   return result.messages ?? [];
 }
@@ -67,7 +68,7 @@ export async function sendMessage(client: BackendClient | null, conversationId: 
   const backend = requireBackend(client);
   void senderId; // the server derives the sender from the auth session
   return (await backend.mutation(api.messages.send_message, {
-    conversation_id: conversationId,
+    conversation_id: conversationId as Id<'conversations'>,
     body,
   })) as Message;
 }
@@ -75,7 +76,7 @@ export async function sendMessage(client: BackendClient | null, conversationId: 
 export async function startConversation(client: BackendClient | null, peerId: string): Promise<string> {
   const backend = requireBackend(client);
   return (await backend.mutation(api.messages.start_conversation, {
-    peer_profile_id: peerId,
+    peer_profile_id: peerId as Id<'users'>,
   })) as string;
 }
 

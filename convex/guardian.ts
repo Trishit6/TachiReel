@@ -1,6 +1,8 @@
 import { mutation, query } from "./_generated/server";
 import { v, ConvexError } from "convex/values";
-import { requireUser } from "./lib/guards";
+import { requireUser, avatarUrlFor, iso } from "./lib/guards";
+import { internal } from "./_generated/api";
+import { appUrl, renderEmail } from "./email";
 
 /**
  * Guardian consent for minors. The token is possession-based (the minor can
@@ -39,11 +41,47 @@ export const request_guardian_consent = mutation({
       guardian_email: args.guardian_email,
       expires_at,
     });
+    if (args.guardian_email) {
+      const link = appUrl(`/guardian-consent?token=${encodeURIComponent(token)}`);
+      await ctx.scheduler.runAfter(0, internal.email.send, {
+        to: args.guardian_email,
+        subject: "Approve a TachiReel guardian consent request",
+        html: renderEmail({
+          heading: "A guardian consent request",
+          body: `<p>${(user.display_name ?? user.username ?? "A minor").replace(/</g, "&lt;")} is asking you to approve their TachiReel account.</p>${link ? `<p><a href="${link}">Review the request</a></p>` : ""}`,
+          ctaLabel: link ? "Review request" : undefined,
+          ctaUrl: link ?? undefined,
+        }),
+      });
+    }
     return {
       id,
       token,
       status: "pending",
       expires_at: new Date(expires_at).toISOString(),
+    };
+  },
+});
+
+/** The caller's most recent consent request (minor screen). */
+export const my_request = query({
+  args: {},
+  handler: async (ctx) => {
+    const user = await requireUser(ctx);
+    const rows = await ctx.db
+      .query("guardian_consent_requests")
+      .withIndex("by_minor", (q: any) => q.eq("minor_id", user._id))
+      .collect();
+    if (rows.length === 0) return null;
+    rows.sort((a: any, b: any) => b._creationTime - a._creationTime);
+    const request = rows[0];
+    return {
+      id: request._id,
+      token: request.token,
+      status: Date.now() > request.expires_at && request.status === "pending" ? "expired" : request.status,
+      guardian_email: request.guardian_email ?? null,
+      expires_at: new Date(request.expires_at).toISOString(),
+      created_at: iso(request._creationTime),
     };
   },
 });
@@ -61,12 +99,12 @@ export const get_guardian_consent = query({
       minor_id: request.minor_id,
       status: expired && request.status === "pending" ? "expired" : request.status,
       minor: {
-        display_name: minor?.display_name ?? null,
-        username: minor?.username ?? null,
-        avatar_url: minor?.avatar_url ?? null,
+        display_name: (minor as any)?.display_name ?? null,
+        username: (minor as any)?.username ?? null,
+        avatar_url: minor ? await avatarUrlFor(ctx, minor) : null,
       },
-      guardian_consent_status: minor?.guardian_consent_status ?? null,
-      account_status: minor?.account_status ?? null,
+      guardian_consent_status: (minor as any)?.guardian_consent_status ?? null,
+      account_status: (minor as any)?.account_status ?? null,
       expires_at: new Date(request.expires_at).toISOString(),
       expired,
     };

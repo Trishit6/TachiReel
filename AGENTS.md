@@ -9,9 +9,10 @@ entrypoint is `expo-router/entry`; all routes live in `src/app/` (root layout:
 `Stack`). `App.tsx` and `index.ts` are unused template leftovers — do not add
 code there.
 
-The backend is **Neon** (Data API + Neon Auth) with **Neon Object Storage** for media.
-No Supabase runtime dependency remains; the only trace is the one-off
-`scripts/migrate-supabase-to-neon.ts` migration.
+**Current backend: Convex** (`dev:colorful-bear-5`) with `@convex-dev/auth`
+username-password sign-in and Convex file storage. Neon/PostgREST/Supabase are
+removed from `src/`; the Neon-era sections below are historical. Migration
+status and remaining gaps: `docs/CONVEX-MIGRATION.md`.
 
 ## Commands
 
@@ -145,11 +146,11 @@ dependency — use `npx eas-cli`.
 
 ## Backend and auth
 
-- Neon is optional at runtime. `src/lib/neon.ts` exports `neon = null` unless
-  `EXPO_PUBLIC_NEON_URL` is set; guard calls (`neon?.…` / `isNeonConfigured`)
-  and keep the "Preview mode" labeling. The client uses
-  `@neon/neon-js/supabase`, whose Supabase-compatible adapter keeps the
-  `signInWithPassword`/`getUser`/`onAuthStateChange`/`from` call shapes.
+- Authentication is Clerk (`@clerk/expo` + `ConvexProviderWithClerk`); Convex
+  functions read the Clerk JWT via `ctx.auth.getUserIdentity()`. Media storage is
+  Cloudflare R2, presigned server-side in Convex (`convex/lib/r2.ts`); mail is
+  Resend (`convex/email.ts`). The Convex deployment URL is required at runtime
+  (`EXPO_PUBLIC_CONVEX_URL`); when it is unset the app boots in Preview mode.
 - Better Auth keeps its session in cookies; React Native has no cookie jar, so
   `src/lib/neon.ts` persists cookies in SecureStore via a custom fetch.
 - Without Neon, demo login is `admin@admin.com` / `password`. The demo session is
@@ -183,9 +184,9 @@ dependency — use `npx eas-cli`.
   permission matrix in `src/lib/admin.ts` must stay in sync with
   `private.admin_permissions_for_role()`; every admin RPC rechecks permissions in
   Postgres.
-- Auth call shapes are Supabase-compatible except `updateUser({ password })`
-  (unsupported). Use `src/lib/auth.ts` (`changePassword`, `resetPassword`); the
-  reset screen reads the `token` query param from the Better Auth email link.
+- Password changes run through Clerk (`user.updatePassword`); resets use Clerk's
+  emailed code flow on the sign-in screen. `src/lib/auth.ts` keeps
+  `changePassword`/`revokeAllSessions` for settings.
 - `functions/tachireel-support-chat/` is a Deno function, deployed separately,
   and requires `DATABASE_URL`, `NEON_AUTH_JWKS_URL`, and server-only
   `SUPPORT_AI_API_KEY` (optional `SUPPORT_AI_MODEL`); never use `EXPO_PUBLIC_*`
@@ -263,3 +264,21 @@ dependency — use `npx eas-cli`.
 - `functions/tachireel-support-chat/README.md` covers the support assistant.
 - `knowledge.md` has the full route-by-route and schema notes; this file
   condenses them. Trust the code and config over either file.
+
+<!-- BEGIN:convex-agent-rules -->
+
+## This is NOT the Convex you know
+
+<!-- prettier-ignore -->
+This version of Convex may differ from your training data: APIs, conventions and
+recommended components may all have changed. Before writing any Convex code,
+read `node_modules/convex/docs/what-to-use-when.md` first, then the relevant
+guide in `node_modules/convex/docs/`. They match the installed version.
+
+`node_modules/convex/docs/index.md` lists every page.
+
+`npx convex dev` adds this block back if it's removed, so commit it with your
+work.
+
+<!-- To turn this off, run npx convex ai-files disable. -->
+<!-- END:convex-agent-rules -->

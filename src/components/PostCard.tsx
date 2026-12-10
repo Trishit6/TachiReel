@@ -8,7 +8,7 @@ import { ClayCard } from './ClayCard';
 import { Avatar, ClayButton, ClayInput, Chip, Dialog, Notice, PressableScale, type IconName } from './ui';
 import { formatRelativeTime } from '../lib/format';
 import { postLink, shareLink } from '../lib/share';
-import { neon } from '../lib/neon';
+import { api, backend } from '../lib/convex';
 import { useSession } from '../lib/session';
 import { useTheme } from '../theme/theme';
 
@@ -76,19 +76,19 @@ export function PostCard({
       setReportError('Tell us briefly what is wrong with this post.');
       return;
     }
-    if (!neon || !userId) {
+    if (!backend || !userId) {
       setReportError('Reporting needs a connected account.');
       return;
     }
     setReporting(true);
     setReportError(null);
     try {
-      const { error } = await neon.from('reports').insert({
-        reporter_id: userId,
-        post_id: post.id,
-        reason: reason.trim(),
+      await backend.mutation(api.moderation.report_user, {
+        kind: 'post',
+        target_id: post.id,
+        category: 'inappropriate',
+        details: reason.trim(),
       });
-      if (error) throw error;
       setReportOpen(false);
       setReason('');
       onNotice?.('Report sent. Thank you for helping keep TachiReel safe.', 'success');
@@ -225,7 +225,7 @@ export function PostCard({
         <View style={{ gap: 8 }}>
           <ClayButton label="Copy link" variant="secondary" icon="link" onPress={() => { setMenuOpen(false); void doShare(); }} />
           <ClayButton label="Report post" variant="danger" icon="flag" onPress={() => { setMenuOpen(false); setReportOpen(true); }} />
-          {isDemo ? <Notice text="Preview mode: reports are only sent to a connected Neon project." /> : null}
+          {isDemo ? <Notice text="Preview mode: reports are only sent to a connected Convex project." /> : null}
         </View>
       </Dialog>
 

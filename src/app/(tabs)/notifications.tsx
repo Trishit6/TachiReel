@@ -9,7 +9,8 @@ import { formatRelativeTime } from '../../lib/format';
 import { signPaths } from '../../lib/posts';
 import { useSession } from '../../lib/session';
 import { readPreference, writePreference } from '../../lib/storage';
-import { neon, type NeonClient } from '../../lib/neon';
+import type { Id } from '../../../convex/_generated/dataModel';
+import { api, backend } from '../../lib/convex';
 import { fetchMyNotices, markNoticeRead } from '../../lib/lifecycle';
 import { ROUTES } from '../../lib/routes';
 import { useTheme } from '../../theme/theme';
@@ -31,41 +32,37 @@ type Notification = {
   read: boolean;
 };
 
-type Row = {
-  notification_id: string;
-  notification_type: NotificationType;
-  notification_title: string | null;
-  notification_body: string | null;
-  actor_id: string | null;
-  actor_display_name: string | null;
-  actor_username: string | null;
-  actor_avatar_url: string | null;
-  post_id: string | null;
-  post_caption: string | null;
-  post_media_key: string | null;
+type ServerNotification = {
+  id: string;
+  type: string;
+  body: string | null;
+  actor: {
+    id: string;
+    username: string | null;
+    display_name: string | null;
+    avatar_url: string | null;
+  } | null;
+  target_id: string | null;
+  read: boolean;
   created_at: string;
-  is_read?: boolean;
-  total_count?: number | string;
 };
 
 const CATEGORIES: Category[] = ['All', 'Likes', 'Comments', 'Followers', 'Announcements', 'Mentions'];
 const PAGE_SIZE = 50;
 
-async function mapRows(client: NeonClient, rows: Row[]): Promise<Notification[]> {
-  const media = await signPaths(client, rows.map((row) => row.post_media_key));
-  return rows.map((row, index) => ({
-    id: row.notification_id ?? `${row.notification_type}-${row.actor_id ?? 'system'}-${row.post_id ?? 'follow'}-${index}`,
-    type: row.notification_type,
-    actorName: row.actor_display_name ?? 'TachiReel',
-    actorUsername: row.actor_username,
-    actorAvatar: row.actor_avatar_url,
-    title: row.notification_title,
-    body: row.notification_body,
-    postId: row.post_id,
-    postCaption: row.post_caption,
-    postMediaUrl: row.post_media_key ? media[row.post_media_key] : undefined,
+function mapServerRows(rows: ServerNotification[]): Notification[] {
+  return rows.map((row) => ({
+    id: row.id,
+    type: row.type as NotificationType,
+    actorName: row.actor?.display_name ?? 'TachiReel',
+    actorUsername: row.actor?.username ?? null,
+    actorAvatar: row.actor?.avatar_url ?? null,
+    title: null,
+    body: row.body,
+    postId: row.target_id,
+    postCaption: null,
     createdAt: row.created_at,
-    read: Boolean(row.is_read),
+    read: row.read,
   }));
 }
 
@@ -100,19 +97,16 @@ export default function NotificationsScreen() {
       setError(null);
       return;
     }
-    const client = neon;
-    if (!client) throw new Error('Connect your Neon project to see notifications.');
+    const client = backend;
+    if (!client) throw new Error('Connect your Convex project to see notifications.');
     if (!userId) throw new Error('Log in to see notifications.');
 
-    const { data, error: rpcError } = await client.rpc('get_my_notifications', { p_limit: PAGE_SIZE, p_offset: 0 });
-    if (rpcError) {
-      if (rpcError.code === '42883' || /get_my_notifications/i.test(rpcError.message)) {
-        throw new Error('Notifications need the latest Neon migrations (get_my_notifications RPC).');
-      }
-      throw rpcError;
-    }
-    const rows = (data ?? []) as Row[];
-    const activity = await mapRows(client, rows);
+    const result = (await client.query(api.notifications.get_my_notifications, {})) as {
+      notifications: ServerNotification[];
+      unread_count: number;
+    };
+    const rows = result.notifications ?? [];
+    const activity = mapServerRows(rows);
     // Account and moderation notices are delivered separately from activity
     // notifications. Missing lifecycle_v9 simply yields no notices.
     let notices: Notification[] = [];
@@ -134,7 +128,7 @@ export default function NotificationsScreen() {
       notices = [];
     }
     setItems([...notices, ...activity]);
-    setTotalCount(Number(rows[0]?.total_count ?? rows.length) + notices.length);
+    setTotalCount(rows.length + notices.length);
     setError(null);
   }, [userId]);
 
@@ -157,26 +151,9 @@ export default function NotificationsScreen() {
   }, [load, readKey]);
 
   const loadMore = async () => {
-    if (!neon || loadingMore || items.length >= totalCount) return;
-    setLoadingMore(true);
-    try {
-      const { data, error: pageError } = await neon.rpc('get_my_notifications', {
-        p_limit: PAGE_SIZE,
-        p_offset: items.length,
-      });
-      if (pageError) throw pageError;
-      const rows = (data ?? []) as Row[];
-      const next = await mapRows(neon, rows);
-      setItems((current) => {
-        const seen = new Set(current.map((item) => item.id));
-        return [...current, ...next.filter((item) => !seen.has(item.id))];
-      });
-      if (rows[0]?.total_count != null) setTotalCount(Number(rows[0].total_count));
-    } catch (pageError) {
-      setError(pageError instanceof Error ? pageError.message : 'Could not load older notifications.');
-    } finally {
-      setLoadingMore(false);
-    }
+    // The Convex query returns the caller's full notification list, so there is
+    // nothing left to page in.
+    void loadingMore;
   };
 
   const isUnread = (item: Notification) => {
@@ -191,41 +168,39 @@ export default function NotificationsScreen() {
   const markOne = (item: Notification) => {
     if (item.read) return;
     setItems((current) => current.map((currentItem) => currentItem.id === item.id ? { ...currentItem, read: true } : currentItem));
-    if (!isDemoMode && neon && item.id.startsWith('notice:')) {
-      void markNoticeRead(neon, item.id.slice('notice:'.length)).catch(() => undefined);
+    if (!isDemoMode && backend && item.id.startsWith('notice:')) {
+      void markNoticeRead(backend, item.id.slice('notice:'.length)).catch(() => undefined);
       return;
     }
-    if (!isDemoMode && neon) {
-      void (async () => {
-        try {
-          await neon.rpc('mark_notifications_read', { p_keys: [item.id] });
-        } catch {
-          // Older databases fall back to the local timestamp below.
-        }
-      })();
+    if (!isDemoMode && backend && !item.id.startsWith('notice:')) {
+      void backend
+        .mutation(api.notifications.mark_notifications_read, {
+          notification_ids: [item.id as Id<'notifications'>],
+        })
+        .catch(() => undefined);
     }
   };
 
   const markAll = () => {
     const now = new Date().toISOString();
-    if (!isDemoMode && neon) {
+    if (!isDemoMode && backend) {
       for (const item of items) {
         if (item.id.startsWith('notice:') && !item.read) {
-          void markNoticeRead(neon, item.id.slice('notice:'.length)).catch(() => undefined);
+          void markNoticeRead(backend, item.id.slice('notice:'.length)).catch(() => undefined);
         }
       }
     }
     setLastRead(now);
     setItems((current) => current.map((item) => ({ ...item, read: true })));
     void writePreference(readKey, now);
-    if (!isDemoMode && neon) {
-      void (async () => {
-        try {
-          await neon.rpc('mark_notifications_read', { p_keys: items.map((item) => item.id) });
-        } catch {
-          // Older databases fall back to the local timestamp below.
-        }
-      })();
+    if (!isDemoMode && backend) {
+      void backend
+        .mutation(api.notifications.mark_notifications_read, {
+          notification_ids: items
+            .filter((item) => !item.id.startsWith('notice:'))
+            .map((item) => item.id as Id<'notifications'>),
+        })
+        .catch(() => undefined);
     }
   };
 
@@ -391,7 +366,7 @@ export default function NotificationsScreen() {
         </View>
       )}
 
-      {isDemo ? <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, textAlign: 'center' }]}>Preview notifications. Connect Neon for live activity.</Text> : null}
+      {isDemo ? <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, textAlign: 'center' }]}>Preview notifications. Connect Convex for live activity.</Text> : null}
     </ScrollView>
   );
 }

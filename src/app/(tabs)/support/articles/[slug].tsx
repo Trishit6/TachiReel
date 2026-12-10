@@ -6,7 +6,7 @@ import { SemanticHeading } from '../../../../components/SemanticHeading';
 import { ClayButton, ClayCard, EmptyState, LoadingState, PageHeader } from '../../../../components/ui';
 import { privatePageMetadata, publicPageMetadata } from '../../../../lib/seo';
 import { allSupportArticles, getSupportArticle, loadPublishedHelpContent, SUPPORT_ARTICLES } from '../../../../lib/support-content';
-import { neon } from '../../../../lib/neon';
+import { backend } from '../../../../lib/convex';
 import { useTheme } from '../../../../theme/theme';
 
 export function generateStaticParams() {
@@ -36,11 +36,11 @@ export function generateMetadata(_request: unknown, params: Record<string, strin
 export default function SupportArticleScreen() {
   const { colors, type } = useTheme();
   const { slug } = useLocalSearchParams<{ slug?: string }>();
-  const [helpReady, setHelpReady] = useState(!neon);
+  const [helpReady, setHelpReady] = useState(!backend);
 
   useEffect(() => {
-    if (!neon || helpReady) return;
-    void loadPublishedHelpContent(neon).finally(() => setHelpReady(true));
+    if (!backend || helpReady) return;
+    void loadPublishedHelpContent(backend).finally(() => setHelpReady(true));
   }, [helpReady]);
 
   if (!helpReady) {

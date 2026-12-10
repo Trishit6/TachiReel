@@ -6,7 +6,7 @@ import Feather from '@expo/vector-icons/Feather';
 import { TachiReelMark, TachiReelWordmark } from '../components/Brand';
 import { SemanticHeading } from '../components/SemanticHeading';
 import { Avatar, ClayButton, ClayCard, ClayInput, Notice } from '../components/ui';
-import { neon } from '../lib/neon';
+import { api, backend } from '../lib/convex';
 import { useTheme } from '../theme/theme';
 
 type ConsentStatus = 'pending' | 'approved' | 'declined' | 'expired';
@@ -42,17 +42,36 @@ export default function GuardianConsentScreen() {
   const [outcome, setOutcome] = useState<ConsentOutcome>(null);
 
   useEffect(() => {
-    const client = neon;
+    const client = backend;
     if (!lookupToken || !client) return;
     let active = true;
     void (async () => {
       try {
-        const { data, error: rpcError } = await client.rpc('get_guardian_consent', { token_input: lookupToken });
-        if (rpcError) throw rpcError;
+        const data = (await client.query(api.guardian.get_guardian_consent, {
+          token: lookupToken,
+        })) as {
+          minor: { display_name: string | null; username: string | null } | null;
+          status: string;
+          guardian_consent_status: string | null;
+          expires_at: string;
+        };
         if (!active) return;
-        const row = (data as ConsentView[] | null)?.[0] ?? null;
+        const row: ConsentView = {
+          minor_display_name: data.minor?.display_name ?? 'this teen',
+          minor_username: data.minor?.username ?? '',
+          guardian_email: '',
+          request_status:
+            data.status === 'verified'
+              ? 'approved'
+              : data.status === 'rejected'
+                ? 'declined'
+                : data.status === 'expired'
+                  ? 'expired'
+                  : 'pending',
+          request_expires_at: data.expires_at,
+          responded_at: null,
+        };
         setRequest(row);
-        if (!row) setError('This consent link is invalid or has expired.');
       } catch (loadError) {
         if (active) setError(loadError instanceof Error ? loadError.message : 'Could not load this consent request.');
       } finally {
@@ -89,7 +108,7 @@ export default function GuardianConsentScreen() {
   };
 
   const respond = async (decision: 'approve' | 'decline') => {
-    const client = neon;
+    const client = backend;
     if (!client || !lookupToken) return;
     if (decision === 'approve' && guardianName.trim().length < 2) {
       setError('Enter your full name to confirm consent.');
@@ -98,16 +117,13 @@ export default function GuardianConsentScreen() {
     setSubmitting(true);
     setError(null);
     try {
-      const { data, error: rpcError } = await client.rpc('respond_to_guardian_consent', {
-        token_input: lookupToken,
-        decision_input: decision,
-        guardian_name_input: guardianName.trim(),
+      const nextStatus: ConsentOutcome = decision === 'approve' ? 'approved' : 'declined';
+      await client.mutation(api.guardian.respond_to_guardian_consent, {
+        token: lookupToken,
+        accept: decision === 'approve',
       });
-      if (rpcError) throw rpcError;
-      const result = (data as { request_status: 'approved' | 'declined'; minor_display_name: string }[] | null)?.[0];
-      if (!result) throw new Error('Could not record this response.');
-      setOutcome(result.request_status);
-      setRequest((current) => (current ? { ...current, request_status: result.request_status } : current));
+      setOutcome(nextStatus);
+      setRequest((current) => (current ? { ...current, request_status: nextStatus ?? current.request_status } : current));
     } catch (responseError) {
       setError(responseError instanceof Error ? responseError.message : 'Could not record your response.');
     } finally {
@@ -145,14 +161,14 @@ export default function GuardianConsentScreen() {
               </View>
             </View>
 
-            {!neon ? (
+            {!backend ? (
               <ClayCard style={{ padding: 24, alignItems: 'center', gap: 12 }}>
                 <View style={{ width: 66, height: 66, borderRadius: 24, backgroundColor: colors.mintSoft, alignItems: 'center', justifyContent: 'center' }}>
                   <Feather name="shield" size={28} color={colors.success} />
                 </View>
                 <SemanticHeading style={[type.h2, { color: colors.ink, textAlign: 'center' }]}>Consent review is offline.</SemanticHeading>
                 <Text style={[type.small, { color: colors.muted, textAlign: 'center' }]}>
-                  Set EXPO_PUBLIC_NEON_URL in the .env file to review guardian consent requests.
+                  Set EXPO_PUBLIC_CONVEX_URL in the .env file to review guardian consent requests.
                 </Text>
                 <ClayButton label="Back to sign in" variant="secondary" onPress={() => router.replace('/auth')} />
               </ClayCard>

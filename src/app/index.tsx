@@ -6,9 +6,8 @@ import Feather from '@expo/vector-icons/Feather';
 import { TachiReelMark, TachiReelWordmark } from '../components/Brand';
 import { HeroSection } from '../components/hero/HeroSection';
 import { ClayButton, ClayCard } from '../components/ui';
-import { hasDemoSession } from '../lib/demo-session';
-import { readPreference } from '../lib/storage';
-import { neon } from '../lib/neon';
+import { useConvexAuth, useQuery } from 'convex/react';
+import { api } from '../lib/convex';
 import { useTheme } from '../theme/theme';
 
 const FEATURES = [
@@ -45,46 +44,17 @@ export default function IndexScreen() {
   const wide = width >= 960;
   const scrollRef = useRef<ScrollViewInstance | null>(null);
   const sectionY = useRef<Record<string, number>>({});
+  const { isAuthenticated, isLoading } = useConvexAuth();
+  const me = useQuery(api.users.me, {});
 
   useEffect(() => {
-    let active = true;
-    void (async () => {
-      try {
-        if (hasDemoSession()) {
-          router.replace('/(tabs)/home');
-          return;
-        }
-        if (!neon) return;
-        const { data } = await neon.auth.getSession();
-        if (!active || !data.session) return;
-
-        const remembered = await readPreference('tachireel.remember');
-        if (remembered === '0') {
-          await neon.auth.signOut();
-          return;
-        }
-
-        const { data: profile } = await neon
-          .from('profiles')
-          .select('account_status')
-          .eq('id', data.session.user.id)
-          .maybeSingle();
-        if (!active) return;
-        if (profile?.account_status === 'pending_guardian') router.replace('/guardian-pending');
-        else if (profile?.account_status === 'active') router.replace('/(tabs)/home');
-        else if (profile?.account_status === 'deactivated' || profile?.account_status === 'banned') {
-          router.replace('/(tabs)/settings');
-        } else {
-          await neon.auth.signOut();
-        }
-      } catch {
-        // Keep the public landing page available when the session check fails.
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, []);
+    if (isLoading || !isAuthenticated || !me) return;
+    if (me.account_status === 'pending_guardian') router.replace('/guardian-pending');
+    else if (me.account_status === 'active') router.replace('/(tabs)/home');
+    else if (me.account_status === 'deactivated' || me.account_status === 'banned') {
+      router.replace('/(tabs)/settings');
+    }
+  }, [isAuthenticated, isLoading, me]);
 
   const jump = (key: string) => {
     scrollRef.current?.scrollTo({ y: sectionY.current[key] ?? 0, animated: true });

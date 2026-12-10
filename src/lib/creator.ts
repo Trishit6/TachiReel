@@ -1,4 +1,5 @@
-import type { NeonClient } from './neon';
+import type { Id } from '../../convex/_generated/dataModel';
+import { api, type BackendClient } from './convex';
 
 export type CreatorStats = {
   followers: number | null;
@@ -23,80 +24,91 @@ export type CreatorPost = {
   like_count: number;
   comment_count: number;
   view_count: number | null;
+  is_pinned?: boolean;
 };
 
-function n(v: unknown): number { return typeof v === 'number' && Number.isFinite(v) ? v : 0; }
-
-export async function fetchCreatorStats(client: NeonClient, userId: string): Promise<CreatorStats> {
-  const unavailable: string[] = [];
-  const [followers, following, posts, reelyx, likes, comments] = await Promise.all([
-    client.from('follows').select('follower_id', { count: 'exact', head: true }).eq('followed_id', userId).eq('status', 'accepted'),
-    client.from('follows').select('followed_id', { count: 'exact', head: true }).eq('follower_id', userId).eq('status', 'accepted'),
-    client.from('posts').select('id', { count: 'exact', head: true }).eq('author_id', userId).neq('media_type', 'video'),
-    client.from('posts').select('id', { count: 'exact', head: true }).eq('author_id', userId).eq('media_type', 'video'),
-    client.from('post_likes').select('post_id', { count: 'exact', head: true }).in('post_id',
-      (await client.from('posts').select('id').eq('author_id', userId)).data?.map((r: {id:string})=>r.id) ?? ['00000000-0000-0000-0000-000000000000']
-    ),
-    client.from('comments').select('id', { count: 'exact', head: true }).in('post_id',
-      (await client.from('posts').select('id').eq('author_id', userId)).data?.map((r: {id:string})=>r.id) ?? ['00000000-0000-0000-0000-000000000000']
-    ),
-  ]);
-
-  let views: number | null = null;
-  const viewRes = await client.from('post_views').select('post_id', { count: 'exact', head: true }).limit(1);
-  if (viewRes.error) {
-    if (viewRes.error.code === '42P01') unavailable.push('Post views tracking is not available on this database yet.');
-    else unavailable.push('Post views could not be loaded.');
-  } else {
-    // Per-creator totals need a dedicated aggregate/RPC; don't show misleading global totals.
-    unavailable.push('Per-creator view totals are unavailable until a creator analytics RPC/migration is added.');
-    views = null;
-  }
-
+export async function fetchCreatorStats(client: BackendClient, _userId: string): Promise<CreatorStats> {
+  const stats = (await client.query(api.posts.myStats, {})) as {
+    followers: number;
+    following: number;
+    posts: number;
+    reelyx: number;
+    likes: number;
+    comments: number;
+    views: number;
+  };
   return {
-    followers: followers.error ? null : n(followers.count),
-    following: following.error ? null : n(following.count),
-    posts: posts.error ? null : n(posts.count),
-    reelyx: reelyx.error ? null : n(reelyx.count),
-    likes: likes.error ? null : n(likes.count),
-    comments: comments.error ? null : n(comments.count),
-    views,
-    unavailable,
+    followers: stats.followers,
+    following: stats.following,
+    posts: stats.posts,
+    reelyx: stats.reelyx,
+    likes: stats.likes,
+    comments: stats.comments,
+    views: stats.views,
+    unavailable: [],
   };
 }
 
-export async function fetchMyCreatorPosts(client: NeonClient, userId: string): Promise<CreatorPost[]> {
-  const select = 'id,caption,media_type,visibility,publish_status,created_at,scheduled_for,published_at,likes:post_likes(count),comments:comments(count)';
-  let res = await client.from('posts').select(select).eq('author_id', userId).order('created_at', { ascending: false }).limit(100);
-  let rows: Record<string, unknown>[] = ((res.data ?? []) as Record<string, unknown>[]);
-  if (res.error && /publish_status|scheduled_for|published_at/i.test(res.error.message)) {
-    const legacy = await client.from('posts').select('id,caption,media_type,visibility,created_at,likes:post_likes(count),comments:comments(count)').eq('author_id', userId).order('created_at', { ascending: false }).limit(100);
-    if (legacy.error) throw legacy.error;
-    rows = ((legacy.data ?? []) as Record<string, unknown>[]);
-  } else if (res.error) {
-    throw res.error;
-  }
+export async function fetchMyCreatorPosts(client: BackendClient, _userId: string): Promise<CreatorPost[]> {
+  const rows = (await client.query(api.posts.myPosts, { limit: 100 })) as {
+    id: string;
+    caption: string;
+    media_type: 'image' | 'video';
+    visibility: 'public' | 'followers' | 'private';
+    publish_status: 'draft' | 'scheduled' | 'published' | 'failed';
+    created_at: string;
+    scheduled_for: string | null;
+    published_at: string | null;
+    like_count: number;
+    comment_count: number;
+    view_count: number;
+  }[];
   return rows.map((row) => ({
-    id: String(row.id),
-    caption: String(row.caption ?? ''),
+    id: row.id,
+    caption: row.caption,
     media_type: row.media_type === 'video' ? 'video' : 'photo',
-    visibility: (row.visibility as CreatorPost['visibility']) ?? 'private',
-    publish_status: (row.publish_status as CreatorPost['publish_status']) ?? 'published',
-    created_at: String(row.created_at ?? ''),
-    scheduled_for: (row.scheduled_for as string | null) ?? null,
-    published_at: (row.published_at as string | null) ?? null,
-    like_count: Array.isArray(row.likes) ? n((row.likes[0] as {count?:number}|undefined)?.count) : 0,
-    comment_count: Array.isArray(row.comments) ? n((row.comments[0] as {count?:number}|undefined)?.count) : 0,
-    view_count: null,
+    visibility: row.visibility ?? 'public',
+    publish_status: row.publish_status ?? 'published',
+    created_at: row.created_at,
+    scheduled_for: row.scheduled_for,
+    published_at: row.published_at,
+    like_count: row.like_count,
+    comment_count: row.comment_count,
+    view_count: row.view_count,
+    is_pinned: Boolean((row as { is_pinned?: boolean }).is_pinned),
   }));
 }
 
-export async function updateMyPost(client: NeonClient, postId: string, patch: { caption?: string; description?: string; visibility?: 'public'|'followers'|'private'; scheduled_for?: string | null; publish_status?: 'draft'|'scheduled'|'published'|'failed' }) {
-  const { error } = await client.from('posts').update(patch).eq('id', postId);
-  if (error) throw error;
+export async function updateMyPost(
+  client: BackendClient,
+  postId: string,
+  patch: {
+    caption?: string;
+    description?: string;
+    visibility?: 'public' | 'followers' | 'private';
+    scheduled_for?: string | null;
+    publish_status?: 'draft' | 'scheduled' | 'published' | 'failed';
+    is_pinned?: boolean;
+  },
+): Promise<void> {
+  const scheduled = patch.scheduled_for === undefined
+    ? undefined
+    : patch.scheduled_for === null
+      ? null
+      : Date.parse(patch.scheduled_for);
+  if (scheduled !== undefined && scheduled !== null && Number.isNaN(scheduled)) {
+    throw new Error('That schedule date is not valid.');
+  }
+  await client.mutation(api.posts.updateMine, {
+    postId: postId as Id<'posts'>,
+    ...(patch.caption !== undefined ? { caption: patch.caption } : {}),
+    ...(patch.visibility !== undefined ? { visibility: patch.visibility } : {}),
+    ...(patch.publish_status !== undefined ? { publish_status: patch.publish_status } : {}),
+    ...(scheduled !== undefined ? { scheduled_for: scheduled } : {}),
+    ...(patch.is_pinned !== undefined ? { is_pinned: patch.is_pinned } : {}),
+  });
 }
 
-export async function deleteMyPost(client: NeonClient, postId: string) {
-  const { error } = await client.from('posts').delete().eq('id', postId);
-  if (error) throw error;
+export async function deleteMyPost(client: BackendClient, postId: string): Promise<void> {
+  await client.mutation(api.posts.deleteMine, { postId: postId as Id<'posts'> });
 }
