@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { ClayButton, ClayCard, EmptyState, ErrorState, LoadingState, Notice, PageHeader, PressableScale } from '../../components/ui';
 import { useSession } from '../../lib/session';
-import { backend } from '../../lib/convex';
+import { neon } from '../../lib/neon';
 import { deleteMyPost, fetchCreatorStats, fetchMyCreatorPosts, updateMyPost, type CreatorPost, type CreatorStats } from '../../lib/creator';
 import { formatRelativeTime } from '../../lib/format';
 import { useTheme } from '../../theme/theme';
@@ -31,7 +31,7 @@ export default function CreatorStudioScreen() {
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    if (isDemo || !backend || !userId) {
+    if (isDemo || !neon || !userId) {
       setStats(null);
       setPosts([]);
       setError(null);
@@ -40,7 +40,7 @@ export default function CreatorStudioScreen() {
       return;
     }
     try {
-      const [s, p] = await Promise.all([fetchCreatorStats(backend, userId), fetchMyCreatorPosts(backend, userId)]);
+      const [s, p] = await Promise.all([fetchCreatorStats(neon, userId), fetchMyCreatorPosts(neon, userId)]);
       setStats(s);
       setPosts(p);
       setError(null);
@@ -62,10 +62,10 @@ export default function CreatorStudioScreen() {
   const drafts = useMemo(() => posts.filter((p) => p.publish_status === 'draft' || p.publish_status === 'scheduled' || p.publish_status === 'failed'), [posts]);
 
   const onDelete = async (post: CreatorPost) => {
-    if (!backend) return;
+    if (!neon) return;
     setBusyId(post.id);
     try {
-      await deleteMyPost(backend, post.id);
+      await deleteMyPost(neon, post.id);
       setPosts((current) => current.filter((p) => p.id !== post.id));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not delete content.');
@@ -75,13 +75,13 @@ export default function CreatorStudioScreen() {
   };
 
   const onTogglePin = async (post: CreatorPost) => {
-    if (!backend) return;
+    if (!neon) return;
     setBusyId(post.id);
     try {
       const nextPinned = !(post as CreatorPost & { is_pinned?: boolean }).is_pinned;
-      await updateMyPost(backend, post.id, { publish_status: post.publish_status } as never); // no-op safe update fallback avoided
+      await updateMyPost(neon, post.id, { publish_status: post.publish_status } as never); // no-op safe update fallback avoided
       // Use direct update; if column missing server will reject and we show message.
-      const { error: pinError } = await backend.from('posts').update({ is_pinned: nextPinned, pinned_at: nextPinned ? new Date().toISOString() : null }).eq('id', post.id).eq('author_id', userId);
+      const { error: pinError } = await neon.from('posts').update({ is_pinned: nextPinned, pinned_at: nextPinned ? new Date().toISOString() : null }).eq('id', post.id).eq('author_id', userId);
       if (pinError) throw pinError;
       await load();
     } catch (e) {
@@ -109,9 +109,9 @@ export default function CreatorStudioScreen() {
         actions={<ClayButton label="Create" icon="plus" onPress={() => router.push('/(tabs)/create')} />}
       />
 
-      {isDemo || !backend ? <Notice tone="info" text="Creator Studio needs a connected backend account. Preview mode does not fabricate creator analytics." /> : null}
+      {isDemo || !neon ? <Notice tone="info" text="Creator Studio needs a connected Neon account. Preview mode does not fabricate creator analytics." /> : null}
       {error ? <ErrorState message={error} onRetry={() => void load()} /> : null}
-      {loading ? <LoadingState label="Loading your creator dataâ€¦" /> : null}
+      {loading ? <LoadingState label="Loading your creator data…" /> : null}
 
       {stats ? (
         <>
@@ -130,7 +130,7 @@ export default function CreatorStudioScreen() {
 
       <ClayCard style={{ padding: 18, gap: 12 }}>
         <Text style={[type.h3, { color: colors.ink }]}>Published content</Text>
-        {published.length === 0 ? <EmptyState icon="image" title="No published content yet" description="When you publish posts or Reelyx videos, theyâ€™ll appear here with real counts." /> : (
+        {published.length === 0 ? <EmptyState icon="image" title="No published content yet" description="When you publish posts or Reelyx videos, they’ll appear here with real counts." /> : (
           <View style={{ gap: 10 }}>
             {published.map((post) => (
               <View key={post.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}>
@@ -139,7 +139,7 @@ export default function CreatorStudioScreen() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[type.body, { color: colors.ink }]} numberOfLines={1}>{post.caption || 'Untitled post'}</Text>
-                  <Text style={[type.small, { color: colors.muted, fontSize: 10 }]}>{post.media_type} Â· {post.visibility} Â· {formatRelativeTime(post.created_at)} Â· {post.like_count} likes Â· {post.comment_count} comments{post.view_count == null ? '' : ` Â· ${post.view_count} views`}</Text>
+                  <Text style={[type.small, { color: colors.muted, fontSize: 10 }]}>{post.media_type} · {post.visibility} · {formatRelativeTime(post.created_at)} · {post.like_count} likes · {post.comment_count} comments{post.view_count == null ? '' : ` · ${post.view_count} views`}</Text>
                 </View>
                 <PressableScale onPress={() => void onTogglePin(post)} disabled={busyId === post.id}><View style={{ paddingHorizontal: 10, paddingVertical: 8 }}><Feather name="bookmark" size={15} color={colors.muted} /></View></PressableScale>
                 <PressableScale onPress={() => void onDelete(post)} disabled={busyId === post.id}><View style={{ paddingHorizontal: 10, paddingVertical: 8 }}><Feather name="trash-2" size={15} color={colors.danger} /></View></PressableScale>
@@ -157,7 +157,7 @@ export default function CreatorStudioScreen() {
               <View key={post.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}>
                 <View style={{ flex: 1 }}>
                   <Text style={[type.body, { color: colors.ink }]} numberOfLines={1}>{post.caption || 'Untitled draft'}</Text>
-                  <Text style={[type.small, { color: colors.muted, fontSize: 10 }]}>{post.publish_status}{post.scheduled_for ? ` Â· ${new Date(post.scheduled_for).toLocaleString()}` : ''}</Text>
+                  <Text style={[type.small, { color: colors.muted, fontSize: 10 }]}>{post.publish_status}{post.scheduled_for ? ` · ${new Date(post.scheduled_for).toLocaleString()}` : ''}</Text>
                 </View>
                 <PressableScale onPress={() => void onDelete(post)} disabled={busyId === post.id}><View style={{ paddingHorizontal: 10, paddingVertical: 8 }}><Feather name="trash-2" size={15} color={colors.danger} /></View></PressableScale>
               </View>

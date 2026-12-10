@@ -13,7 +13,7 @@ import {
   type FollowListPerson,
   type FollowState,
 } from '../lib/posts';
-import { backend } from '../lib/convex';
+import { neon } from '../lib/neon';
 import { profileHref } from '../lib/routes';
 import { useSession } from '../lib/session';
 import { useTheme } from '../theme/theme';
@@ -67,12 +67,12 @@ export function FollowListScreen({ mode }: { mode: Mode }) {
       setError(null);
       return;
     }
-    if (!backend) throw new Error('Connect your backend project to view this list.');
+    if (!neon) throw new Error('Connect your Neon project to view this list.');
     if (!userId) throw new Error('Log in to view this list.');
     if (!profileId) throw new Error('Missing profile.');
     const next = mode === 'followers'
-      ? await fetchProfileFollowers(backend, profileId, { limit: PAGE, offset })
-      : await fetchProfileFollowing(backend, profileId, { limit: PAGE, offset });
+      ? await fetchProfileFollowers(neon, profileId, { limit: PAGE, offset })
+      : await fetchProfileFollowing(neon, profileId, { limit: PAGE, offset });
     setTotal((prev) => next[0]?.total_count ?? (offset === 0 ? 0 : prev ?? 0));
     setRows((current) => (offset === 0 || opts?.reset ? next : mergeRows(current, next)));
     setError(null);
@@ -127,7 +127,7 @@ export function FollowListScreen({ mode }: { mode: Mode }) {
       }));
       return;
     }
-    if (!backend) return;
+    if (!neon) return;
     const before = person.viewer_follow_state;
     const optimistic: FollowState = before === 'following' ? 'none' : before === 'requested' ? 'none' : 'requested';
     setBusyId(person.user_id);
@@ -135,14 +135,14 @@ export function FollowListScreen({ mode }: { mode: Mode }) {
     try {
       let next: FollowState = 'none';
       if (before === 'following') {
-        await unfollowUser(backend, person.user_id);
+        await unfollowUser(neon, person.user_id);
         next = 'none';
       } else if (before === 'requested') {
-        await cancelFollowRequest(backend, person.user_id);
+        await cancelFollowRequest(neon, person.user_id);
         next = 'none';
         setNotice('Follow request cancelled.');
       } else {
-        const result = await followUser(backend, person.user_id);
+        const result = await followUser(neon, person.user_id);
         next = result === 'following' ? 'following' : 'requested';
         if (next === 'requested') setNotice('Follow request sent.');
       }

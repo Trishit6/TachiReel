@@ -18,7 +18,7 @@ import { fetchSuggestedPeople } from '../../lib/posts';
 import { formatRelativeTime } from '../../lib/format';
 import { useSession } from '../../lib/session';
 import { readPreference, writePreference } from '../../lib/storage';
-import { backend } from '../../lib/convex';
+import { neon } from '../../lib/neon';
 import { useTheme } from '../../theme/theme';
 
 type Person = { id: string; username: string; display_name: string; avatar_url: string | null };
@@ -61,8 +61,8 @@ export default function InboxScreen() {
       setError(null);
       return;
     }
-    const client = backend;
-    if (!client) throw new Error('Connect your backend project to load messages.');
+    const client = neon;
+    if (!client) throw new Error('Connect your Neon project to load messages.');
     if (!userId) throw new Error('Log in to see your messages.');
     const rows = await fetchConversations(client, userId);
     setConversations(rows);
@@ -121,8 +121,8 @@ export default function InboxScreen() {
     try {
       if (isDemoMode) {
         setPeople(DEMO_PEOPLE);
-      } else if (backend && userId) {
-        setPeople(await fetchSuggestedPeople(backend, userId, 12));
+      } else if (neon && userId) {
+        setPeople(await fetchSuggestedPeople(neon, userId, 12));
       }
     } catch {
       setNotice('Could not load people right now.');
@@ -161,9 +161,9 @@ export default function InboxScreen() {
       }
       return;
     }
-    if (!backend) return;
+    if (!neon) return;
     try {
-      const id = await startConversation(backend, person.id);
+      const id = await startConversation(neon, person.id);
       await load();
       setSelectedId(id);
       if (!wide) router.push({ pathname: '/(tabs)/chat/[id]', params: { id } });
@@ -200,14 +200,14 @@ export default function InboxScreen() {
         ) : null}
       </View>
       {loading ? (
-        <LoadingState label="Loading conversationsâ€¦" />
+        <LoadingState label="Loading conversations…" />
       ) : error ? (
         <ErrorState message={error} onRetry={() => void refresh()} />
       ) : filtered.length === 0 ? (
         <EmptyState
           icon="message-circle"
           title={conversations.length === 0 ? 'No conversations yet.' : 'No matches.'}
-          description={conversations.length === 0 ? 'Start one from someoneâ€™s profile and it will appear here.' : 'Try a different name or message.'}
+          description={conversations.length === 0 ? 'Start one from someone’s profile and it will appear here.' : 'Try a different name or message.'}
         />
       ) : (
         <ScrollView showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={colors.accent} />}>
@@ -359,7 +359,7 @@ function ComposeDialog({
     <Dialog visible={visible} title="Start a conversation" message="Choose someone to message. Keep it kind." cancelLabel="Close" onCancel={onClose}>
       <ClayInput value={query} onChangeText={onQuery} placeholder="Search people" icon="search" />
       <ScrollView style={{ maxHeight: 300 }} contentContainerStyle={{ gap: 4 }}>
-        {loading ? <LoadingState label="Finding peopleâ€¦" /> : filtered.length === 0 ? (
+        {loading ? <LoadingState label="Finding people…" /> : filtered.length === 0 ? (
           <Text style={[type.small, { color: colors.muted, padding: 12 }]}>No people found.</Text>
         ) : filtered.map((person) => (
           <Pressable

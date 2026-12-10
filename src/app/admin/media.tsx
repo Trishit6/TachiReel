@@ -148,7 +148,7 @@ export default function AdminMediaScreen() {
         <AdminCard>
           <Text style={[type.body, { color: colors.danger }]}>{error}</Text>
           <Text style={[type.small, { color: colors.muted }]}>
-            The media audit needs the updated workers/media deployment with a server-only DATABASE_URL secret. Apply the latest Convex deployment, then try again.
+            The media audit needs the updated workers/media deployment with a server-only DATABASE_URL secret. Apply neon/oversight_v10.sql, redeploy the Worker, then try again.
           </Text>
         </AdminCard>
       ) : null}
@@ -207,12 +207,12 @@ export default function AdminMediaScreen() {
                 { key: 'path', label: 'Object key', width: 420, render: (row) => <Text style={[type.small, { color: colors.ink }]} numberOfLines={1}>{row.path}</Text> },
                 { key: 'bucket', label: 'Prefix', width: 170, render: (row) => <StatusBadge status={row.bucket} /> },
                 { key: 'size', label: 'Size', width: 110, render: (row) => <Text style={[type.small, { color: colors.inkSoft }]}>{formatBytes(row.size)}</Text> },
-                { key: 'modified', label: 'Last modified', width: 190, render: (row) => <Text style={[type.small, { color: colors.muted }]}>{row.last_modified ? new Date(row.last_modified).toLocaleString() : 'â€”'}</Text> },
+                { key: 'modified', label: 'Last modified', width: 190, render: (row) => <Text style={[type.small, { color: colors.muted }]}>{row.last_modified ? new Date(row.last_modified).toLocaleString() : '—'}</Text> },
                 {
                   key: 'actions', label: 'Actions', width: 110,
                   render: (row) => canDelete ? (
                     <ClayButton label="Delete" size="sm" variant="outline" icon="trash-2" onPress={() => openDelete([row])} />
-                  ) : <Text style={[type.small, { color: colors.muted }]}>â€”</Text>,
+                  ) : <Text style={[type.small, { color: colors.muted }]}>—</Text>,
                 },
               ]}
               rows={usage.orphans.items}
@@ -228,7 +228,7 @@ export default function AdminMediaScreen() {
         visible={Boolean(deleteTargets)}
         title={deleteTargets && deleteTargets.length > 1 ? `Delete ${deleteTargets.length} orphaned objects?` : 'Delete this orphaned object?'}
         message="The media Worker re-checks every key against the database first and refuses any object still referenced by a profile, post or support attachment. This cannot be undone."
-        confirmLabel={deleting ? 'Deletingâ€¦' : 'Delete objects'}
+        confirmLabel={deleting ? 'Deleting…' : 'Delete objects'}
         cancelLabel="Keep them"
         onConfirm={deleteConfirm.trim().toUpperCase() === 'DELETE' && !deleting ? () => void confirmDelete() : undefined}
         onCancel={() => { setDeleteTargets(null); setDeleteConfirm(''); }}
@@ -237,7 +237,7 @@ export default function AdminMediaScreen() {
       >
         <Text style={[type.small, { color: colors.muted }]}>
           {deleteTargets?.slice(0, 3).map((item) => `${item.bucket}/${item.path}`).join('\n')}
-          {deleteTargets && deleteTargets.length > 3 ? `\nâ€¦and ${deleteTargets.length - 3} more` : ''}
+          {deleteTargets && deleteTargets.length > 3 ? `\n…and ${deleteTargets.length - 3} more` : ''}
         </Text>
         <ClayInput
           label="Confirmation"

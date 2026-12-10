@@ -24,7 +24,7 @@ import {
   validateTicketInput,
   type SupportCategory,
 } from '../../../lib/support';
-import { backend } from '../../../lib/convex';
+import { neon } from '../../../lib/neon';
 import { useTheme } from '../../../theme/theme';
 
 const CATEGORIES: { label: string; value: SupportCategory; icon: IconName }[] = [
@@ -40,7 +40,7 @@ type PendingFile = { name: string; size: number; file?: File; asset?: ImagePicke
 export default function NewSupportTicketScreen() {
   const { colors, type } = useTheme();
   const { userId } = useSession();
-  const canUseBackend = !isDemoMode && Boolean(backend && userId);
+  const canUseBackend = !isDemoMode && Boolean(neon && userId);
 
   const [category, setCategory] = useState<SupportCategory>('account');
   const [subject, setSubject] = useState('');
@@ -72,19 +72,19 @@ export default function NewSupportTicketScreen() {
       setError(invalid);
       return;
     }
-    if (!canUseBackend || !backend || !userId) {
-      setError('Tickets need a connected backend project. You are currently in Preview mode.');
+    if (!canUseBackend || !neon || !userId) {
+      setError('Tickets need a connected Neon project. You are currently in Preview mode.');
       return;
     }
 
     setSaving(true);
     try {
-      const ticket = await createSupportTicket({ client: backend, userId, subject, category, body });
+      const ticket = await createSupportTicket({ client: neon, userId, subject, category, body });
       const uploadFailures: string[] = [];
       for (const item of files) {
         try {
-          if (item.file) await uploadSupportFile({ client: backend, userId, ticketId: ticket.id, file: item.file });
-          else if (item.asset) await uploadSupportImageAsset({ client: backend, userId, ticketId: ticket.id, asset: item.asset });
+          if (item.file) await uploadSupportFile({ client: neon, userId, ticketId: ticket.id, file: item.file });
+          else if (item.asset) await uploadSupportImageAsset({ client: neon, userId, ticketId: ticket.id, asset: item.asset });
         } catch (uploadError) {
           uploadFailures.push(uploadError instanceof Error ? uploadError.message : `${item.name} could not be attached.`);
         }
@@ -111,7 +111,7 @@ export default function NewSupportTicketScreen() {
       />
 
       {isDemoMode ? (
-        <Notice tone="info" text="Preview mode: this form is ready, but tickets are not stored until backend is connected and the support schema is applied." />
+        <Notice tone="info" text="Preview mode: this form is ready, but tickets are not stored until Neon is connected and the support schema is applied." />
       ) : null}
       {error ? <Notice tone="error" text={error} /> : null}
 
@@ -156,7 +156,7 @@ export default function NewSupportTicketScreen() {
         </Text>
         <FileUpload
           label={Platform.OS === 'web' ? 'Choose a screenshot or file' : 'Choose a photo'}
-          description="Up to 10 MB Â· private to your ticket"
+          description="Up to 10 MB · private to your ticket"
           accept="image/jpeg,image/png,image/webp,application/pdf,text/plain"
           disabled={saving}
           onFiles={onWebFiles}
@@ -177,7 +177,7 @@ export default function NewSupportTicketScreen() {
       </ClayCard>
 
       <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-        <ClayButton label={saving ? 'Opening ticketâ€¦' : 'Submit ticket'} icon="send" full loading={saving} onPress={() => void submit()} />
+        <ClayButton label={saving ? 'Opening ticket…' : 'Submit ticket'} icon="send" full loading={saving} onPress={() => void submit()} />
       </View>
     </ScrollView>
   );

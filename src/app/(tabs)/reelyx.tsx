@@ -13,7 +13,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import type { BackendClient } from '../../lib/convex';
+import type { NeonClient } from '../../lib/neon';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -59,7 +59,7 @@ import {
 import { reelyxLink, shareLink } from '../../lib/share';
 import { normalizeReelyxId, publicReelyxId, reelyxHref, ROUTES } from '../../lib/routes';
 import { useSession } from '../../lib/session';
-import { backend } from '../../lib/convex';
+import { neon } from '../../lib/neon';
 import { useLikeAction } from '../../lib/use-like-action';
 import { DEFAULT_PLAYBACK_PREFS, loadPlaybackPrefs, normalizePlaybackPrefs, savePlaybackPrefs, shouldAutoplayVideo, webAutoplayMuted, type PlaybackPrefs } from '../../lib/playback';
 import { clampVolume } from '../../lib/playback-prefs';
@@ -86,7 +86,7 @@ export default function ReelyxScreen() {
   const [videos, setVideos] = useState<ReelyxVideo[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [saved, setSaved] = useState<Set<string>>(new Set());
-  const likes = useLikeAction({ client: backend, userId });
+  const likes = useLikeAction({ client: neon, userId });
   const [followed, setFollowed] = useState<Set<string>>(new Set());
   const [requested, setRequested] = useState<Set<string>>(new Set());
   const [creatorStats, setCreatorStats] = useState<Record<string, ReelyxCreatorStats>>({});
@@ -163,7 +163,7 @@ export default function ReelyxScreen() {
     videosRef.current = videos;
   }, [videos]);
 
-  const hydrateEngagement = useCallback(async (items: ReelyxVideo[], client: BackendClient | null, viewerId: string | null) => {
+  const hydrateEngagement = useCallback(async (items: ReelyxVideo[], client: NeonClient | null, viewerId: string | null) => {
     const ids = items.map((item) => item.id);
     const authorIds = items.map((item) => item.author.id);
     if (isDemoMode || !client || !viewerId) {
@@ -213,8 +213,8 @@ export default function ReelyxScreen() {
       setNotFoundId(false);
       setCreatorStats({});
       try {
-        const client = isDemoMode ? null : backend;
-        if (!isDemoMode && !client) throw new Error('Connect your backend project to watch Reelyx.');
+        const client = isDemoMode ? null : neon;
+        if (!isDemoMode && !client) throw new Error('Connect your Neon project to watch Reelyx.');
         if (!isDemoMode && !userId) throw new Error('Log in to watch Reelyx.');
 
         const page = await fetchReelyxPage({ client, offset: 0 });
@@ -252,14 +252,14 @@ export default function ReelyxScreen() {
     loadingMoreRef.current = true;
     setLoadingMore(true);
     try {
-      const client = isDemoMode ? null : backend;
+      const client = isDemoMode ? null : neon;
       const page = await fetchReelyxPage({ client, offset: nextOffset });
       setVideos((previous) => {
         const known = new Set(previous.map((item) => item.id));
         return [...previous, ...page.items.filter((item) => !known.has(item.id))];
       });
       setNextOffset(page.nextOffset);
-      if (!isDemoMode && backend && userId) await hydrateEngagement(page.items, backend, userId);
+      if (!isDemoMode && neon && userId) await hydrateEngagement(page.items, neon, userId);
     } catch {
       setNextOffset(null);
       show('Could not load more Reelyx right now.', 'error');
@@ -307,9 +307,9 @@ export default function ReelyxScreen() {
   // viewer per day, so remounting the screen cannot inflate the counter.
   useEffect(() => {
     const videoId = activeVideo?.id;
-    if (!videoId || isDemoMode || !backend || !userId || viewedRef.current.has(videoId)) return;
+    if (!videoId || isDemoMode || !neon || !userId || viewedRef.current.has(videoId)) return;
     viewedRef.current.add(videoId);
-    void recordReelyxView(backend, videoId).catch(() => viewedRef.current.delete(videoId));
+    void recordReelyxView(neon, videoId).catch(() => viewedRef.current.delete(videoId));
   }, [activeVideo?.id, userId]);
 
   // Keep the address bar video-specific without re-running the loader. Demo
@@ -340,7 +340,7 @@ export default function ReelyxScreen() {
         setCurrentId(known.id);
         return;
       }
-      void fetchReelyxVideoById({ client: isDemoMode ? null : backend, id: target })
+      void fetchReelyxVideoById({ client: isDemoMode ? null : neon, id: target })
         .then((exact) => {
           if (!active) return;
           if (!exact) {
@@ -384,7 +384,7 @@ export default function ReelyxScreen() {
 
   useEffect(() => {
     let active = true;
-    void loadPlaybackPrefs(isDemoMode ? null : backend, isDemoMode ? null : userId).then((prefs) => {
+    void loadPlaybackPrefs(isDemoMode ? null : neon, isDemoMode ? null : userId).then((prefs) => {
       if (!active) return;
       const next = { ...prefs, muted: webAutoplayMuted() ? true : prefs.muted };
       setPlayback(next);
@@ -398,7 +398,7 @@ export default function ReelyxScreen() {
     playbackRef.current = next;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
-      void savePlaybackPrefs(isDemoMode ? null : backend, isDemoMode ? null : userId, next).catch(() => undefined);
+      void savePlaybackPrefs(isDemoMode ? null : neon, isDemoMode ? null : userId, next).catch(() => undefined);
     }, 250);
   }, [userId]);
 
@@ -521,9 +521,9 @@ export default function ReelyxScreen() {
       show(wasSaved ? 'Removed from saved.' : 'Saved for later.', 'success');
       return;
     }
-    if (!backend || !userId) return;
+    if (!neon || !userId) return;
     try {
-      await toggleReelyxSave(backend, userId, video.id, !wasSaved);
+      await toggleReelyxSave(neon, userId, video.id, !wasSaved);
       show(wasSaved ? 'Removed from saved.' : 'Saved for later.', 'success');
     } catch (saveError) {
       setSaved((previous) => {
@@ -547,8 +547,8 @@ export default function ReelyxScreen() {
     setFollowBusy(true);
     try {
       if (next) {
-        const result = !isDemoMode && backend && userId
-          ? await followReelyxCreator(backend, creatorId)
+        const result = !isDemoMode && neon && userId
+          ? await followReelyxCreator(neon, creatorId)
           : 'following';
         setRequested((previous) => {
           const updated = new Set(previous);
@@ -567,7 +567,7 @@ export default function ReelyxScreen() {
           show(`Follow request sent to ${creator.display_name}.`, 'success');
         }
       } else if (requested.has(creatorId)) {
-        if (!isDemoMode && backend && userId) await cancelReelyxFollowRequest(backend, creatorId);
+        if (!isDemoMode && neon && userId) await cancelReelyxFollowRequest(neon, creatorId);
         setRequested((previous) => {
           const updated = new Set(previous);
           updated.delete(creatorId);
@@ -575,7 +575,7 @@ export default function ReelyxScreen() {
         });
         show('Follow request cancelled.', 'success');
       } else {
-        if (!isDemoMode && backend && userId) await unfollowReelyxCreator(backend, creatorId);
+        if (!isDemoMode && neon && userId) await unfollowReelyxCreator(neon, creatorId);
         setFollowed((previous) => {
           const updated = new Set(previous);
           updated.delete(creatorId);
@@ -605,9 +605,9 @@ export default function ReelyxScreen() {
       return;
     }
     show(result === 'copied' ? 'Link copied to your clipboard.' : 'Shared.', 'success');
-    if (isDemoMode || !backend || !userId) return;
+    if (isDemoMode || !neon || !userId) return;
     try {
-      await recordReelyxShare(backend, video.id);
+      await recordReelyxShare(neon, video.id);
       setVideos((items) => items.map((item) => item.id === video.id
         ? { ...item, share_count: (item.share_count ?? 0) + 1 }
         : item));
@@ -645,7 +645,7 @@ export default function ReelyxScreen() {
     return (
       <View style={{ flex: 1, backgroundColor: colors.background }}>
         <SemanticHeading visuallyHidden>Reelyx</SemanticHeading>
-        <LoadingState label="Finding your Reelyxâ€¦" />
+        <LoadingState label="Finding your Reelyx…" />
       </View>
     );
   }
@@ -728,7 +728,7 @@ export default function ReelyxScreen() {
             <Feather name="chevron-left" size={21} color="#F5F1E9" />
           </Pressable>
           <View style={{ backgroundColor: colors.mediaOverlay, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 7, borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)' }}>
-            <Text style={[type.tiny, { color: colors.white, fontSize: 8 }]}>REELYX Â· swipe up</Text>
+            <Text style={[type.tiny, { color: colors.white, fontSize: 8 }]}>REELYX · swipe up</Text>
           </View>
           <View style={{ width: 40 }} />
         </View>
@@ -738,10 +738,10 @@ export default function ReelyxScreen() {
         <View style={{ width: '100%', maxWidth: 1180, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 22 }}>
           {introWidth > 0 ? (
             <View style={{ width: introWidth, gap: 14, alignItems: 'flex-start' }}>
-              <Badge label="REELYX Â· short videos" tone="sage" />
+              <Badge label="REELYX · short videos" tone="sage" />
               <SemanticHeading style={{ fontFamily: 'PlusJakartaSans_800ExtraBold', fontSize: 42, letterSpacing: -1.8, color: colors.ink }}>Reelyx.</SemanticHeading>
               <Text style={{ fontFamily: 'PlusJakartaSans_400Regular', fontSize: 14, color: colors.muted }}>
-                Small stories in motion. Watch a moment, then keep scrolling â€” or create your own.
+                Small stories in motion. Watch a moment, then keep scrolling — or create your own.
               </Text>
               <ClayButton label="Create a Reelyx" size="sm" icon="video" onPress={() => router.push({ pathname: '/(tabs)/create', params: { type: 'video' } })} />
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 4, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -751,7 +751,7 @@ export default function ReelyxScreen() {
                   {currentIndex + 1} of {videos.length}
                 </Text>
               </View>
-              {loadingMore ? <Text style={[type.small, { color: colors.accent, fontSize: 10 }]}>Loading more Reelyxâ€¦</Text> : null}
+              {loadingMore ? <Text style={[type.small, { color: colors.accent, fontSize: 10 }]}>Loading more Reelyx…</Text> : null}
             </View>
           ) : null}
 
@@ -850,7 +850,7 @@ export default function ReelyxScreen() {
           </View>
           {loadingMore ? (
             <View style={{ position: 'absolute', top: insets.top + 62, alignSelf: 'center', backgroundColor: colors.mediaOverlay, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 7 }}>
-              <Text style={[type.small, { color: colors.white, fontSize: 10 }]}>Loading more Reelyxâ€¦</Text>
+              <Text style={[type.small, { color: colors.white, fontSize: 10 }]}>Loading more Reelyx…</Text>
             </View>
           ) : null}
           <ReelyxMobileNav />
@@ -861,7 +861,7 @@ export default function ReelyxScreen() {
         visible={Boolean(unfollowTarget)}
         title={`Unfollow ${unfollowTarget?.display_name ?? 'creator'}?`}
         message="You will stop seeing their posts and Reelyx in your Following feed."
-        confirmLabel={followBusy ? 'Unfollowingâ€¦' : 'Unfollow'}
+        confirmLabel={followBusy ? 'Unfollowing…' : 'Unfollow'}
         cancelLabel="Keep following"
         destructive
         loading={followBusy}
@@ -1089,7 +1089,7 @@ function ReelStage({
           }}
         >
           <ActivityIndicator size="small" color="#F5F1E9" />
-          <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, color: '#F5F1E9' }}>Loading clipâ€¦</Text>
+          <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, color: '#F5F1E9' }}>Loading clip…</Text>
         </View>
       ) : null}
       {status === 'error' ? (
@@ -1113,7 +1113,7 @@ function ReelStage({
           }}
         >
           <Feather name="refresh-cw" size={12} color="#F5F1E9" />
-          <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, color: '#F5F1E9' }}>Couldnâ€™t play this clip Â· retry</Text>
+          <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, color: '#F5F1E9' }}>Couldn’t play this clip · retry</Text>
         </Pressable>
       ) : null}
       {paused ? (
@@ -1221,7 +1221,7 @@ function ReelOverlay({
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 13, color: colors.white }} numberOfLines={1}>{reelyx.author.display_name}</Text>
           <Text style={{ fontFamily: 'PlusJakartaSans_400Regular', fontSize: 10, color: 'rgba(255,255,255,0.74)' }} numberOfLines={1}>
-            @{reelyx.author.username} Â· {formatFollowers(followerCount)}
+            @{reelyx.author.username} · {formatFollowers(followerCount)}
           </Text>
         </View>
         {!isSelf ? (
@@ -1247,7 +1247,7 @@ function ReelOverlay({
         <Text style={{ fontFamily: 'PlusJakartaSans_400Regular', fontSize: 10, color: 'rgba(255,255,255,0.82)', flexShrink: 1 }} numberOfLines={1}>{reelyx.audio}</Text>
         {viewCount > 0 ? (
           <>
-            <Text style={{ fontFamily: 'PlusJakartaSans_400Regular', fontSize: 10, color: 'rgba(255,255,255,0.55)' }}>Â·</Text>
+            <Text style={{ fontFamily: 'PlusJakartaSans_400Regular', fontSize: 10, color: 'rgba(255,255,255,0.55)' }}>·</Text>
             <Text style={{ fontFamily: 'PlusJakartaSans_400Regular', fontSize: 10, color: 'rgba(255,255,255,0.82)' }}>
               {viewCount.toLocaleString()} {viewCount === 1 ? 'view' : 'views'}
             </Text>

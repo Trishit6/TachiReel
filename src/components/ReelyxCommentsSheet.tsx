@@ -7,7 +7,7 @@ import { useTheme } from '../theme/theme';
 import { formatRelativeTime } from '../lib/format';
 import { addReelyxComment, fetchReelyxComments, type ReelyxComment, type ReelyxVideo } from '../lib/reelyx';
 import { useSession } from '../lib/session';
-import { backend } from '../lib/convex';
+import { neon } from '../lib/neon';
 
 type Props = {
   visible: boolean;
@@ -44,7 +44,7 @@ export function ReelyxCommentsSheet({ visible, video, onClose, onCommentAdded }:
       setBody('');
       setComments([]);
       try {
-        const rows = await fetchReelyxComments({ client: backend, videoId });
+        const rows = await fetchReelyxComments({ client: neon, videoId });
         if (active) setComments(rows);
       } catch (loadError) {
         if (active) setError(loadError instanceof Error ? loadError.message : 'Could not load comments.');
@@ -102,7 +102,7 @@ export function ReelyxCommentsSheet({ visible, video, onClose, onCommentAdded }:
     setError(null);
     try {
       const saved = await addReelyxComment({
-        client: backend,
+        client: neon,
         videoId,
         userId,
         profile: optimistic.author,
@@ -188,7 +188,7 @@ export function ReelyxCommentsSheet({ visible, video, onClose, onCommentAdded }:
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={[type.smallMedium, { color: colors.ink }]} numberOfLines={1}>Comments</Text>
                 <Text style={[type.tiny, { color: colors.muted }]} numberOfLines={1}>
-                  {video?.author.display_name ?? 'Reelyx'} Â· {video?.comment_count ?? comments.length} comments
+                  {video?.author.display_name ?? 'Reelyx'} · {video?.comment_count ?? comments.length} comments
                 </Text>
               </View>
               <Pressable
@@ -202,7 +202,7 @@ export function ReelyxCommentsSheet({ visible, video, onClose, onCommentAdded }:
           </View>
 
           <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={{ padding: 18, gap: 14, paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
-            {loading ? <Text style={[type.small, { color: colors.muted }]}>Loading commentsâ€¦</Text> : null}
+            {loading ? <Text style={[type.small, { color: colors.muted }]}>Loading comments…</Text> : null}
             {!loading && comments.length === 0 ? (
               <View style={{ alignItems: 'center', paddingVertical: 20, gap: 8 }}>
                 <Feather name="message-circle" size={28} color={colors.mutedLight} />
@@ -229,7 +229,7 @@ export function ReelyxCommentsSheet({ visible, video, onClose, onCommentAdded }:
             <ClayInput
               value={body}
               onChangeText={setBody}
-              placeholder="Add a thoughtful commentâ€¦"
+              placeholder="Add a thoughtful comment…"
               accessibilityLabel="Comment text"
               multiline
               maxLength={1000}

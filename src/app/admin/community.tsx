@@ -65,7 +65,7 @@ export default function AdminCommunityScreen() {
         <AdminCard>
           <Text style={[type.body, { color: colors.danger }]}>{error}</Text>
           <Text style={[type.small, { color: colors.muted, marginTop: 8 }]}>
-            Community Management needs the v3 migration. Apply the latest Convex deployment.
+            Community Management needs the v3 migration. Apply neon/features_v3.sql after neon/admin_rbac_v2.sql.
           </Text>
         </AdminCard>
       ) : null}

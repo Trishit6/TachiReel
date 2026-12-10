@@ -9,7 +9,7 @@ import { formatRelativeTime } from '../../lib/format';
 import { signPaths } from '../../lib/posts';
 import { useSession } from '../../lib/session';
 import { readPreference, writePreference } from '../../lib/storage';
-import { backend, type BackendClient } from '../../lib/convex';
+import { neon, type NeonClient } from '../../lib/neon';
 import { fetchMyNotices, markNoticeRead } from '../../lib/lifecycle';
 import { ROUTES } from '../../lib/routes';
 import { useTheme } from '../../theme/theme';
@@ -51,7 +51,7 @@ type Row = {
 const CATEGORIES: Category[] = ['All', 'Likes', 'Comments', 'Followers', 'Announcements', 'Mentions'];
 const PAGE_SIZE = 50;
 
-async function mapRows(client: BackendClient, rows: Row[]): Promise<Notification[]> {
+async function mapRows(client: NeonClient, rows: Row[]): Promise<Notification[]> {
   const media = await signPaths(client, rows.map((row) => row.post_media_key));
   return rows.map((row, index) => ({
     id: row.notification_id ?? `${row.notification_type}-${row.actor_id ?? 'system'}-${row.post_id ?? 'follow'}-${index}`,
@@ -100,14 +100,14 @@ export default function NotificationsScreen() {
       setError(null);
       return;
     }
-    const client = backend;
-    if (!client) throw new Error('Connect your backend project to see notifications.');
+    const client = neon;
+    if (!client) throw new Error('Connect your Neon project to see notifications.');
     if (!userId) throw new Error('Log in to see notifications.');
 
     const { data, error: rpcError } = await client.rpc('get_my_notifications', { p_limit: PAGE_SIZE, p_offset: 0 });
     if (rpcError) {
       if (rpcError.code === '42883' || /get_my_notifications/i.test(rpcError.message)) {
-        throw new Error('Notifications need the latest backend migrations (get_my_notifications RPC).');
+        throw new Error('Notifications need the latest Neon migrations (get_my_notifications RPC).');
       }
       throw rpcError;
     }
@@ -157,16 +157,16 @@ export default function NotificationsScreen() {
   }, [load, readKey]);
 
   const loadMore = async () => {
-    if (!backend || loadingMore || items.length >= totalCount) return;
+    if (!neon || loadingMore || items.length >= totalCount) return;
     setLoadingMore(true);
     try {
-      const { data, error: pageError } = await backend.rpc('get_my_notifications', {
+      const { data, error: pageError } = await neon.rpc('get_my_notifications', {
         p_limit: PAGE_SIZE,
         p_offset: items.length,
       });
       if (pageError) throw pageError;
       const rows = (data ?? []) as Row[];
-      const next = await mapRows(backend, rows);
+      const next = await mapRows(neon, rows);
       setItems((current) => {
         const seen = new Set(current.map((item) => item.id));
         return [...current, ...next.filter((item) => !seen.has(item.id))];
@@ -191,14 +191,14 @@ export default function NotificationsScreen() {
   const markOne = (item: Notification) => {
     if (item.read) return;
     setItems((current) => current.map((currentItem) => currentItem.id === item.id ? { ...currentItem, read: true } : currentItem));
-    if (!isDemoMode && backend && item.id.startsWith('notice:')) {
-      void markNoticeRead(backend, item.id.slice('notice:'.length)).catch(() => undefined);
+    if (!isDemoMode && neon && item.id.startsWith('notice:')) {
+      void markNoticeRead(neon, item.id.slice('notice:'.length)).catch(() => undefined);
       return;
     }
-    if (!isDemoMode && backend) {
+    if (!isDemoMode && neon) {
       void (async () => {
         try {
-          await backend.rpc('mark_notifications_read', { p_keys: [item.id] });
+          await neon.rpc('mark_notifications_read', { p_keys: [item.id] });
         } catch {
           // Older databases fall back to the local timestamp below.
         }
@@ -208,20 +208,20 @@ export default function NotificationsScreen() {
 
   const markAll = () => {
     const now = new Date().toISOString();
-    if (!isDemoMode && backend) {
+    if (!isDemoMode && neon) {
       for (const item of items) {
         if (item.id.startsWith('notice:') && !item.read) {
-          void markNoticeRead(backend, item.id.slice('notice:'.length)).catch(() => undefined);
+          void markNoticeRead(neon, item.id.slice('notice:'.length)).catch(() => undefined);
         }
       }
     }
     setLastRead(now);
     setItems((current) => current.map((item) => ({ ...item, read: true })));
     void writePreference(readKey, now);
-    if (!isDemoMode && backend) {
+    if (!isDemoMode && neon) {
       void (async () => {
         try {
-          await backend.rpc('mark_notifications_read', { p_keys: items.map((item) => item.id) });
+          await neon.rpc('mark_notifications_read', { p_keys: items.map((item) => item.id) });
         } catch {
           // Older databases fall back to the local timestamp below.
         }
@@ -274,7 +274,7 @@ export default function NotificationsScreen() {
           />
         </ClayCard>
       ) : loading ? (
-        <LoadingState label="Gathering the good stuffâ€¦" />
+        <LoadingState label="Gathering the good stuff…" />
       ) : error ? (
         <ClayCard><ErrorState message={error} onRetry={() => { setLoading(true); void load().finally(() => setLoading(false)); }} /></ClayCard>
       ) : filtered.length === 0 ? (
@@ -380,7 +380,7 @@ export default function NotificationsScreen() {
           {items.length < totalCount ? (
             <View style={{ alignItems: 'center', marginTop: 6 }}>
               <ClayButton
-                label={loadingMore ? 'Loadingâ€¦' : `Load older notifications (${items.length}/${totalCount})`}
+                label={loadingMore ? 'Loading…' : `Load older notifications (${items.length}/${totalCount})`}
                 size="sm"
                 variant="secondary"
                 loading={loadingMore}
@@ -391,7 +391,7 @@ export default function NotificationsScreen() {
         </View>
       )}
 
-      {isDemo ? <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, textAlign: 'center' }]}>Preview notifications. Connect backend for live activity.</Text> : null}
+      {isDemo ? <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, textAlign: 'center' }]}>Preview notifications. Connect Neon for live activity.</Text> : null}
     </ScrollView>
   );
 }

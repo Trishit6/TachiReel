@@ -14,7 +14,7 @@ import {
   type AdminPermission,
 } from '../../lib/admin';
 import { useSession } from '../../lib/session';
-import { backend } from '../../lib/convex';
+import { neon } from '../../lib/neon';
 import { uploadAsset, validateAsset } from '../../lib/upload';
 import { useTheme } from '../../theme/theme';
 
@@ -50,11 +50,11 @@ export default function AdminProfileScreen() {
       setError('Display names must be between 1 and 60 characters.'); return;
     }
     if (!USERNAME_PATTERN.test(username.trim())) {
-      setError('Usernames are 3â€“30 characters using letters, numbers, dots or underscores.'); return;
+      setError('Usernames are 3–30 characters using letters, numbers, dots or underscores.'); return;
     }
     if (bio.length > 160) { setError('Your bio can be up to 160 characters.'); return; }
-    const client = backend;
-    if (!client || !userId) { setError('A connected backend account is required to save.'); return; }
+    const client = neon;
+    if (!client || !userId) { setError('A connected Neon account is required to save.'); return; }
 
     setBusy(true);
     try {
@@ -104,7 +104,7 @@ export default function AdminProfileScreen() {
               <Avatar uri={avatarUri ?? profile?.avatar_url ?? null} name={displayName || email || 'Admin'} size={72} />
               <ClayButton label="Change photo" size="sm" variant="outline" icon="camera" onPress={() => void chooseAvatar()} />
               <Text style={[type.h3, { color: colors.ink }]}>{profile?.display_name ?? 'Administrator'}</Text>
-              <Text style={[type.small, { color: colors.muted }]}>@{profile?.username ?? 'unknown'} Â· {email ?? 'No email'}</Text>
+              <Text style={[type.small, { color: colors.muted }]}>@{profile?.username ?? 'unknown'} · {email ?? 'No email'}</Text>
               {access ? <StatusBadge status={access.role} /> : null}
             </View>
             <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 8 }} />
@@ -120,8 +120,8 @@ export default function AdminProfileScreen() {
           <AdminCard>
             <Text style={[type.h3, { color: colors.ink }]}>Staff access</Text>
             <KeyValue label="Role" value={access ? ROLE_LABELS[access.role] : 'Not assigned'} />
-            <KeyValue label="User ID" value={userId ?? 'â€”'} />
-            <KeyValue label="Account status" value={profile?.account_status ? <StatusBadge status={profile.account_status} /> : 'â€”'} />
+            <KeyValue label="User ID" value={userId ?? '—'} />
+            <KeyValue label="Account status" value={profile?.account_status ? <StatusBadge status={profile.account_status} /> : '—'} />
             <KeyValue label="Age classification" value={profile?.is_minor ? 'Minor' : 'Adult'} />
             <KeyValue label="Joined" value={formatDateTime(profile?.created_at)} />
             <Notice text="Role changes can only be made by a Super Admin in Roles & Permissions. There is no public admin registration." tone="info" />

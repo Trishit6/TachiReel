@@ -28,7 +28,7 @@ const ACTIVITY_TABS = [
 ];
 
 function text(value: unknown): string {
-  if (value === null || value === undefined || value === '') return 'â€”';
+  if (value === null || value === undefined || value === '') return '—';
   return String(value);
 }
 
@@ -73,7 +73,7 @@ export default function AdminDashboardScreen() {
   return (
     <AdminPage
       title="Dashboard"
-      subtitle="A live view of the TachiReel community. Every number is read from backend for the selected range."
+      subtitle="A live view of the TachiReel community. Every number is read from Neon for the selected range."
       actions={
         <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           <ClayButton label="Refresh" variant="secondary" size="sm" icon="refresh-cw" loading={loading} onPress={() => void load()} />

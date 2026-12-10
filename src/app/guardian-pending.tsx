@@ -7,7 +7,7 @@ import Feather from '@expo/vector-icons/Feather';
 import { TachiReelMark, TachiReelWordmark } from '../components/Brand';
 import { SemanticHeading } from '../components/SemanticHeading';
 import { ClayButton, ClayCard, ClayInput, Notice, useToast } from '../components/ui';
-import { backend } from '../lib/convex';
+import { neon } from '../lib/neon';
 import { useTheme } from '../theme/theme';
 
 type ConsentStatus = 'pending' | 'approved' | 'declined' | 'expired';
@@ -45,8 +45,8 @@ export default function GuardianPendingScreen() {
   const [showForm, setShowForm] = useState(false);
 
   const fetchConsentState = useCallback(async (): Promise<ConsentState | null> => {
-    const client = backend;
-    if (!client) throw new Error('backend is not configured.');
+    const client = neon;
+    if (!client) throw new Error('Neon is not configured.');
     const { data: { user }, error: userError } = await client.auth.getUser();
     if (userError) throw userError;
     if (!user) return null;
@@ -78,7 +78,7 @@ export default function GuardianPendingScreen() {
   }, [fetchConsentState]);
 
   useEffect(() => {
-    if (!backend) return;
+    if (!neon) return;
     let active = true;
     void (async () => {
       try {
@@ -108,7 +108,7 @@ export default function GuardianPendingScreen() {
   }, [fetchConsentState, refreshStatus]);
 
   const sendRequest = async () => {
-    const client = backend;
+    const client = neon;
     if (!client) return;
     const email = guardianEmail.trim();
     if (!EMAIL_PATTERN.test(email)) {
@@ -159,7 +159,7 @@ export default function GuardianPendingScreen() {
   };
 
   const signOut = async () => {
-    const { error: signOutError } = await backend?.auth.signOut() ?? { error: null };
+    const { error: signOutError } = await neon?.auth.signOut() ?? { error: null };
     if (signOutError) {
       show(`Could not log out: ${signOutError.message}`, 'error');
       return;
@@ -187,14 +187,14 @@ export default function GuardianPendingScreen() {
             </Pressable>
           </View>
 
-          {!backend ? (
+          {!neon ? (
             <ClayCard style={{ padding: 24, alignItems: 'center', gap: 12 }}>
               <View style={{ width: 66, height: 66, borderRadius: 24, backgroundColor: colors.mintSoft, alignItems: 'center', justifyContent: 'center' }}>
                 <Feather name="shield" size={28} color={colors.success} />
               </View>
               <SemanticHeading style={[type.h2, { color: colors.ink, textAlign: 'center' }]}>Consent needs a backend.</SemanticHeading>
               <Text style={[type.small, { color: colors.muted, textAlign: 'center' }]}>
-                Set EXPO_PUBLIC_CONVEX_URL in the .env file to manage guardian consent requests.
+                Set EXPO_PUBLIC_NEON_URL in the .env file to manage guardian consent requests.
               </Text>
               <ClayButton label="Back to log in" variant="secondary" onPress={() => router.replace('/auth')} />
             </ClayCard>
@@ -202,7 +202,7 @@ export default function GuardianPendingScreen() {
             <ClayCard style={{ padding: 24, alignItems: 'center', gap: 10 }}>
               <SemanticHeading visuallyHidden>Guardian consent status</SemanticHeading>
               <ActivityIndicator color={colors.accent} />
-              <Text style={[type.small, { color: colors.muted }]}>Checking your consent statusâ€¦</Text>
+              <Text style={[type.small, { color: colors.muted }]}>Checking your consent status…</Text>
             </ClayCard>
           ) : (
             <>
@@ -241,7 +241,7 @@ export default function GuardianPendingScreen() {
                     <View style={{ flex: 1 }}>
                       <Text style={[type.smallMedium, { color: colors.ink }]}>Consent requested</Text>
                       <Text style={[type.small, { color: colors.muted, fontSize: 10 }]}>
-                        For {request.guardian_email}{formatExpiry(request.expires_at) ? ` Â· expires ${formatExpiry(request.expires_at)}` : ''}
+                        For {request.guardian_email}{formatExpiry(request.expires_at) ? ` · expires ${formatExpiry(request.expires_at)}` : ''}
                       </Text>
                     </View>
                   </View>
@@ -274,7 +274,7 @@ export default function GuardianPendingScreen() {
                     icon="mail"
                   />
                   <View style={{ marginTop: 12 }}>
-                    <ClayButton label={submitting ? 'Creating requestâ€¦' : 'Create consent link'} full iconRight="arrow-right" loading={submitting} onPress={() => void sendRequest()} />
+                    <ClayButton label={submitting ? 'Creating request…' : 'Create consent link'} full iconRight="arrow-right" loading={submitting} onPress={() => void sendRequest()} />
                   </View>
                   <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, marginTop: 12, textAlign: 'center' }]}>
                     Your account stays private, keeps sensitive content off, and cannot be used until consent is recorded.

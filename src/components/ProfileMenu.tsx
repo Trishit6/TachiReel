@@ -12,7 +12,7 @@ import {
 import { useRouter, type Href } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { Avatar, Divider } from './ui';
-import { backend } from '../lib/convex';
+import { neon } from '../lib/neon';
 import { useSession } from '../lib/session';
 import { ROUTES } from '../lib/routes';
 import { useTheme } from '../theme/theme';
@@ -109,11 +109,11 @@ export function ProfileMenu({
   }, [closeMenu, measure, open]);
 
   useEffect(() => {
-    if (isDemo || !backend) return;
+    if (isDemo || !neon) return;
     let active = true;
     void (async () => {
       try {
-        const { data, error } = await backend.rpc('get_my_follow_requests');
+        const { data, error } = await neon.rpc('get_my_follow_requests');
         if (active && !error && Array.isArray(data)) setPendingRequests(data.length);
       } catch {
         if (active) setPendingRequests(0);

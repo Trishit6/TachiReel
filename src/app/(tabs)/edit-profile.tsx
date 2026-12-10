@@ -10,7 +10,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Avatar, ClayButton, ClayCard, ClayInput, EmptyState, Notice, PageHeader, PressableScale } from '../../components/ui';
 import { isDemoMode } from '../../lib/demo-data';
 import { useSession } from '../../lib/session';
-import { backend } from '../../lib/convex';
+import { neon } from '../../lib/neon';
 import { uploadAsset, validateAsset } from '../../lib/upload';
 import { useTheme } from '../../theme/theme';
 
@@ -78,7 +78,7 @@ export default function EditProfileScreen() {
       return;
     }
     if (!USERNAME_PATTERN.test(username.trim())) {
-      setError('Usernames are 3â€“30 characters using letters, numbers, dots or underscores.');
+      setError('Usernames are 3–30 characters using letters, numbers, dots or underscores.');
       return;
     }
     if (bio.length > 160) {
@@ -87,10 +87,10 @@ export default function EditProfileScreen() {
     }
 
     if (isDemoMode) {
-      setSuccess('Preview mode: your edits are validated but need a connected backend project to save.');
+      setSuccess('Preview mode: your edits are validated but need a connected Neon project to save.');
       return;
     }
-    const client = backend;
+    const client = neon;
     if (!client || !userId) {
       setError('Log in to save your profile.');
       return;
@@ -136,16 +136,16 @@ export default function EditProfileScreen() {
     }
     if (isDemoMode) {
       setPrivacyChoice(next);
-      setSuccess('Preview mode: your privacy choice is validated but needs a connected backend project to save.');
+      setSuccess('Preview mode: your privacy choice is validated but needs a connected Neon project to save.');
       return;
     }
-    if (!backend || !userId) {
+    if (!neon || !userId) {
       setError('Log in to change your account privacy.');
       return;
     }
     setPrivacyBusy(true);
     try {
-      const { error: privacyError } = await backend.rpc('set_my_privacy', { p_private: next });
+      const { error: privacyError } = await neon.rpc('set_my_privacy', { p_private: next });
       if (privacyError) throw privacyError;
       await refresh();
       setPrivacyChoice(next);

@@ -16,10 +16,10 @@ import { Avatar, EmptyState, ErrorState, Notice, PressableScale } from './ui';
 import { isKeyboardFocus } from '../lib/a11y';
 import { activeRecently, fetchMessages, messageDay, messageTime, sendMessage, type Message } from '../lib/messages';
 import { useSession } from '../lib/session';
-import { backend } from '../lib/convex';
+import { neon } from '../lib/neon';
 import { surfaceTransition, useTheme } from '../theme/theme';
 
-const EMOJIS = ['ðŸ˜Š', 'ðŸŒ¿', 'âœ¨', 'ðŸ’›', 'â˜•', 'ðŸŒ™', 'ðŸ«¶', 'ðŸŒ¼'];
+const EMOJIS = ['😊', '🌿', '✨', '💛', '☕', '🌙', '🫶', '🌼'];
 
 export type DemoChatMessage = { id: string; sender: 'me' | 'peer'; body: string; created_at: string };
 
@@ -54,7 +54,7 @@ export function ChatWindow({
     : [];
 
   const [messages, setMessages] = useState<Message[]>(initial);
-  const [loading, setLoading] = useState(!demoMessages && Boolean(backend));
+  const [loading, setLoading] = useState(!demoMessages && Boolean(neon));
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
@@ -76,18 +76,18 @@ export function ChatWindow({
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    if (!backend || isDemo) return;
-    const next = await fetchMessages(backend, conversationId);
+    if (!neon || isDemo) return;
+    const next = await fetchMessages(neon, conversationId);
     setMessages(next);
     setError(null);
   }, [conversationId, isDemo]);
 
   useEffect(() => {
-    if (!backend || demoMessages) return;
+    if (!neon || demoMessages) return;
     let active = true;
     void (async () => {
       try {
-        const next = await fetchMessages(backend, conversationId);
+        const next = await fetchMessages(neon, conversationId);
         if (!active) return;
         setMessages(next);
         setError(null);
@@ -124,7 +124,7 @@ export function ChatWindow({
     sendingRef.current = true;
     const createdAt = new Date().toISOString();
 
-    if (isDemo || !backend) {
+    if (isDemo || !neon) {
       setMessages((current) => [...current, { id: `demo-${Date.now()}`, sender_id: me, body, created_at: createdAt }]);
       onSent?.(body);
       sendingRef.current = false;
@@ -135,7 +135,7 @@ export function ChatWindow({
     setMessages((current) => [...current, { id: tempId, sender_id: me, body, created_at: createdAt }]);
     setSending(true);
     try {
-      const saved = await sendMessage(backend, conversationId, me, body);
+      const saved = await sendMessage(neon, conversationId, me, body);
       setMessages((current) => current.map((message) => (message.id === tempId ? saved : message)));
       onSent?.(body);
     } catch (sendError) {
@@ -176,7 +176,7 @@ export function ChatWindow({
             {lastActivity && activeRecently(lastActivity) ? <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: colors.success }} /> : null}
             <Text numberOfLines={1} style={[type.small, { color: colors.muted, fontSize: 10 }]}>
               {peer.username ? `@${peer.username}` : 'Conversation'}
-              {lastActivity && activeRecently(lastActivity) ? ' Â· active recently' : ''}
+              {lastActivity && activeRecently(lastActivity) ? ' · active recently' : ''}
             </Text>
           </View>
         </View>
@@ -186,7 +186,7 @@ export function ChatWindow({
       {loading ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 }}>
           <ActivityIndicator color={colors.accent} />
-          <Text style={[type.small, { color: colors.muted }]}>Loading messagesâ€¦</Text>
+          <Text style={[type.small, { color: colors.muted }]}>Loading messages…</Text>
         </View>
       ) : error ? (
         <ErrorState message={error} onRetry={() => void again()} />
@@ -285,7 +285,7 @@ export function ChatWindow({
           {...compositionProps}
           value={text}
           onChangeText={(value) => { setText(value); if (notice) setNotice(null); }}
-          placeholder="Write a messageâ€¦"
+          placeholder="Write a message…"
           placeholderTextColor={colors.mutedLight}
           multiline
           maxLength={4000}
