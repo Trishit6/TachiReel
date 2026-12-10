@@ -760,7 +760,7 @@ export function FeedPostSkeleton() {
           <Skeleton width={54} height={30} radius={15} />
           <Skeleton width={54} height={30} radius={15} />
         </View>
-        <SkeletonText lines={2} lineHeight={10} />
+        <SkeletonText lines={2} barHeight={10} />
       </View>
     </SkeletonCard>
   );
@@ -923,11 +923,11 @@ export function Skeleton({
   );
 }
 
-export function SkeletonText({ lines = 1, lineHeight = 10, gap = 8, lastLineWidth = '72%', style }: { lines?: number; lineHeight?: number; gap?: number; lastLineWidth?: number | string; style?: StyleProp<ViewStyle> }) {
+export function SkeletonText({ lines = 1, barHeight = 10, gap = 8, lastLineWidth = '72%', style }: { lines?: number; barHeight?: number; gap?: number; lastLineWidth?: number | string; style?: StyleProp<ViewStyle> }) {
   return (
     <View style={[{ gap }, style]}>
       {Array.from({ length: lines }).map((_, i) => (
-        <Skeleton key={i} width={i === lines - 1 && lines > 1 ? lastLineWidth : '100%'} height={lineHeight} radius={lineHeight / 2} />
+        <Skeleton key={i} width={i === lines - 1 && lines > 1 ? lastLineWidth : '100%'} height={barHeight} radius={barHeight / 2} />
       ))}
     </View>
   );

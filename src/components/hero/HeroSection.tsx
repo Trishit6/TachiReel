@@ -10,6 +10,7 @@ import { HERO } from './heroTheme';
 
 type HeroSectionProps = {
   wide: boolean;
+  isAuthenticated?: boolean;
 };
 
 /**
@@ -20,7 +21,7 @@ type HeroSectionProps = {
  * The section is full-bleed dark so the composition reads as one editorial
  * canvas, while the navbar and the rest of the page keep their existing theme.
  */
-export function HeroSection({ wide }: HeroSectionProps) {
+export function HeroSection({ wide, isAuthenticated = false }: HeroSectionProps) {
   const { type } = useTheme();
   const { height } = useWindowDimensions();
   const shortViewport = height > 0 && height < 820;
@@ -110,17 +111,28 @@ export function HeroSection({ wide }: HeroSectionProps) {
             </Text>
 
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 24, flexWrap: 'wrap' }}>
-              <HeroCta
-                label="Create your corner"
-                variant="primary"
-                icon="arrow-right"
-                onPress={() => router.push('/auth')}
-              />
-              <HeroCta
-                label="I already have an account"
-                variant="secondary"
-                onPress={() => router.push('/auth')}
-              />
+              {isAuthenticated ? (
+                <HeroCta
+                  label="Go to your dashboard"
+                  variant="primary"
+                  icon="arrow-right"
+                  onPress={() => router.replace('/(tabs)/home')}
+                />
+              ) : (
+                <>
+                  <HeroCta
+                    label="Create your corner"
+                    variant="primary"
+                    icon="arrow-right"
+                    onPress={() => router.push('/auth')}
+                  />
+                  <HeroCta
+                    label="I already have an account"
+                    variant="secondary"
+                    onPress={() => router.push('/auth')}
+                  />
+                </>
+              )}
             </View>
 
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 18, marginTop: 22, flexWrap: 'wrap' }}>

@@ -255,7 +255,7 @@ export function ProfileMenu({
                 <Pressable
                   onPress={() => {
                     closeMenu();
-                    void signOut();
+                    void signOut().catch(() => undefined);
                   }}
                   accessibilityRole="menuitem"
                   accessibilityLabel="Log out"

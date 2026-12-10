@@ -41,43 +41,44 @@ const fontFamily = {
 const typography = {
   display: {
     fontFamily: fontFamily.display,
-    fontSize: 42,
-    letterSpacing: -1.1,
-    fontWeight: 800,
+    fontSize: 20,
+    letterSpacing: -0.02,
+    fontWeight: 600,
   },
   displaySm: {
     fontFamily: fontFamily.display,
-    fontSize: 26,
-    letterSpacing: -0.6,
-    fontWeight: 800,
+    fontSize: 16,
+    letterSpacing: -0.02,
+    fontWeight: 600,
   },
   h1: {
     fontFamily: fontFamily.display,
-    fontSize: 34,
-    letterSpacing: -0.8,
-    fontWeight: 800,
+    fontSize: 20,
+    letterSpacing: -0.02,
+    fontWeight: 600,
   },
   h2: {
     fontFamily: fontFamily.semiBold,
-    fontSize: 24,
-    letterSpacing: -0.4,
+    fontSize: 16,
+    letterSpacing: -0.02,
     fontWeight: 600,
   },
   h3: {
     fontFamily: fontFamily.semiBold,
-    fontSize: 19,
-    letterSpacing: -0.25,
+    fontSize: 14,
+    letterSpacing: -0.02,
     fontWeight: 600,
   },
   body: {
     fontFamily: fontFamily.regular,
-    fontSize: 16,
+    fontSize: 14,
     letterSpacing: 0.15,
     fontWeight: 400,
+    lineHeight: 1.45,
   },
   bodySmall: {
     fontFamily: fontFamily.regular,
-    fontSize: 14,
+    fontSize: 12,
     letterSpacing: 0.1,
     fontWeight: 400,
   },
@@ -119,13 +120,13 @@ const typography = {
   },
   buttonLarge: {
     fontFamily: fontFamily.medium,
-    fontSize: 16,
+    fontSize: 13,
     letterSpacing: 0.3,
     fontWeight: 600,
   },
   buttonMedium: {
     fontFamily: fontFamily.medium,
-    fontSize: 14,
+    fontSize: 13,
     letterSpacing: 0.3,
     fontWeight: 600,
   },
@@ -137,7 +138,7 @@ const typography = {
   },
   button: {
     fontFamily: fontFamily.medium,
-    fontSize: 14,
+    fontSize: 13,
     letterSpacing: 0.3,
     fontWeight: 600,
   },
@@ -221,6 +222,9 @@ type ThemeValue = {
 };
 
 const spacing = { xs: 4, sm: 8, md: 16, lg: 24, xl: 32, xxl: 48 } as const;
+
+// Compact scaled values (applied via useTheme().spacing)
+export const COMPACT_SPACING = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24 } as const;
 
 const shadows = {
   none: {},

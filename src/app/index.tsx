@@ -8,6 +8,7 @@ import { HeroSection } from '../components/hero/HeroSection';
 import { ClayButton, ClayCard } from '../components/ui';
 import { useConvexAuth, useQuery } from 'convex/react';
 import { api } from '../lib/convex';
+import { useSession } from '../lib/session';
 import { useTheme } from '../theme/theme';
 
 const FEATURES = [
@@ -45,7 +46,8 @@ export default function IndexScreen() {
   const scrollRef = useRef<ScrollViewInstance | null>(null);
   const sectionY = useRef<Record<string, number>>({});
   const { isAuthenticated, isLoading } = useConvexAuth();
-  const me = useQuery(api.users.me, {});
+  const me = useQuery(api.users.me, isAuthenticated ? {} : 'skip');
+  const { signOut } = useSession();
 
   useEffect(() => {
     if (isLoading || !isAuthenticated || !me) return;
@@ -55,6 +57,11 @@ export default function IndexScreen() {
       router.replace('/(tabs)/settings');
     }
   }, [isAuthenticated, isLoading, me]);
+
+  const handleLogout = async () => {
+    // SessionProvider owns the single success/error notification and redirect.
+    await signOut().catch(() => undefined);
+  };
 
   const jump = (key: string) => {
     scrollRef.current?.scrollTo({ y: sectionY.current[key] ?? 0, animated: true });
@@ -108,17 +115,35 @@ export default function IndexScreen() {
             >
               <Feather name={resolved === 'dark' ? 'sun' : 'moon'} size={18} color={colors.inkSoft} />
             </Pressable>
-            {wide ? (
-              <Pressable onPress={() => router.push('/auth')} style={{ paddingHorizontal: 14, paddingVertical: 9 }}>
-                <Text style={[type.buttonSmall, { color: colors.inkSoft }]}>Log in</Text>
-              </Pressable>
+            {!isLoading ? (
+              isAuthenticated ? (
+                <>
+                  <Pressable
+                    onPress={() => router.replace('/(tabs)/home')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open your dashboard"
+                    style={{ paddingHorizontal: 14, paddingVertical: 9 }}
+                  >
+                    <Text style={[type.buttonSmall, { color: colors.inkSoft }]}>Open app</Text>
+                  </Pressable>
+                  <ClayButton label="Log out" variant="secondary" size="sm" icon="log-out" onPress={() => void handleLogout()} />
+                </>
+              ) : (
+                <>
+                  {wide ? (
+                    <Pressable onPress={() => router.push('/auth')} style={{ paddingHorizontal: 14, paddingVertical: 9 }}>
+                      <Text style={[type.buttonSmall, { color: colors.inkSoft }]}>Log in</Text>
+                    </Pressable>
+                  ) : null}
+                  <ClayButton label={wide ? 'Get started' : 'Join'} size="sm" onPress={() => router.push('/auth')} />
+                </>
+              )
             ) : null}
-            <ClayButton label={wide ? 'Get started' : 'Join'} size="sm" onPress={() => router.push('/auth')} />
           </View>
 
         </View>
 
-        <HeroSection wide={wide} />
+        <HeroSection wide={wide} isAuthenticated={isAuthenticated} />
 
         <View
           onLayout={(event) => { sectionY.current.discover = event.nativeEvent.layout.y; }}
@@ -161,8 +186,14 @@ export default function IndexScreen() {
                   Follow thoughtfully, comment kindly, and message privately. TachiReel is built around small circles and real connection.
                 </Text>
                 <View style={{ flexDirection: 'row', gap: 10, marginTop: 24, flexWrap: 'wrap' }}>
-                  <ClayButton label="Join TachiReel" icon="heart" onPress={() => router.push('/auth')} />
-                  <ClayButton label="Explore the app" variant="secondary" icon="compass" onPress={() => router.push('/auth')} />
+                  {isAuthenticated ? (
+                    <ClayButton label="Open your dashboard" icon="home" onPress={() => router.replace('/(tabs)/home')} />
+                  ) : (
+                    <>
+                      <ClayButton label="Join TachiReel" icon="heart" onPress={() => router.push('/auth')} />
+                      <ClayButton label="Explore the app" variant="secondary" icon="compass" onPress={() => router.push('/auth')} />
+                    </>
+                  )}
                 </View>
               </View>
               <View style={{ flex: 1, gap: 12 }}>
@@ -224,7 +255,11 @@ export default function IndexScreen() {
               Bring the moments that matter. Leave the noise behind.
             </Text>
             <View style={{ marginTop: 22 }}>
-              <ClayButton label="Get started — it's free" size="lg" iconRight="arrow-right" onPress={() => router.push('/auth')} />
+              {isAuthenticated ? (
+                <ClayButton label="Go to your dashboard" size="lg" iconRight="arrow-right" onPress={() => router.replace('/(tabs)/home')} />
+              ) : (
+                <ClayButton label="Get started — it's free" size="lg" iconRight="arrow-right" onPress={() => router.push('/auth')} />
+              )}
             </View>
           </ClayCard>
         </View>
@@ -269,11 +304,17 @@ export default function IndexScreen() {
               </View>
               <View style={{ gap: 7 }}>
                 <Text style={[type.tiny, { color: colors.mutedLight }]}>Account</Text>
-                {([
-                  { label: 'Log in', href: '/auth' },
-                  { label: 'Get started', href: '/auth' },
-                  { label: 'Guardian review', href: '/guardian-consent' },
-                ] as const).map((item) => (
+                {(isAuthenticated
+                  ? ([
+                      { label: 'Your dashboard', href: '/(tabs)/home' },
+                      { label: 'Settings', href: '/(tabs)/settings' },
+                    ] as const)
+                  : ([
+                      { label: 'Log in', href: '/auth' },
+                      { label: 'Get started', href: '/auth' },
+                      { label: 'Guardian review', href: '/guardian-consent' },
+                    ] as const)
+                ).map((item) => (
                   <Link key={item.label} href={item.href} asChild>
                     <Pressable accessibilityLabel={`Open ${item.label}`}>
                       <Text style={[type.small, { color: colors.muted }]}>{item.label}</Text>

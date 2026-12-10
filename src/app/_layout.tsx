@@ -18,6 +18,7 @@ import { tokenCache } from '@clerk/expo/token-cache';
 import { ConvexProviderWithClerk } from 'convex/react-clerk';
 import { backend } from '../lib/convex';
 import { SessionProvider } from '../lib/session';
+import { AuthRouter } from '../components/AuthRouter';
 
 import { TachiReelMark } from '../components/Brand';
 import { ToastProvider } from '../components/ui';
@@ -83,11 +84,13 @@ function AppProviders() {
           tokenCache={Platform.OS === 'web' ? undefined : tokenCache}
         >
           <ConvexProviderWithClerk client={backend} useAuth={useAuth}>
-            <SessionProvider>
-              <ToastProvider>
-                <RootStack />
-              </ToastProvider>
-            </SessionProvider>
+            <ToastProvider>
+              <SessionProvider>
+                <AuthRouter>
+                  <RootStack />
+                </AuthRouter>
+              </SessionProvider>
+            </ToastProvider>
           </ConvexProviderWithClerk>
         </ClerkProvider>
       </ThemeProvider>

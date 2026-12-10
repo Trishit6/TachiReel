@@ -12,9 +12,9 @@ import { isDemoMode } from '../../lib/demo-data';
 import { useSession } from '../../lib/session';
 import { api, backend } from '../../lib/convex';
 import { uploadAsset, validateAsset } from '../../lib/upload';
+import { usernameProblem } from '../../lib/username';
 import { useTheme } from '../../theme/theme';
 
-const USERNAME_PATTERN = /^[A-Za-z0-9._]{3,30}$/;
 
 export default function EditProfileScreen() {
   const { colors, type } = useTheme();
@@ -77,8 +77,9 @@ export default function EditProfileScreen() {
       setError('Display names can be up to 60 characters.');
       return;
     }
-    if (!USERNAME_PATTERN.test(username.trim())) {
-      setError('Usernames are 3–30 characters using letters, numbers, dots or underscores.');
+    const usernameIssue = usernameProblem(username);
+    if (usernameIssue) {
+      setError(usernameIssue);
       return;
     }
     if (bio.length > 160) {

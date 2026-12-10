@@ -7,6 +7,7 @@ import {
   avatarUrlFor,
   iso,
 } from "./lib/guards";
+import { normalizeUsername, RESERVED_USERNAMES, USERNAME_PATTERN } from "./lib/usernames";
 
 /**
  * Profile reads and completion. The `users` table is the profile: reads are
@@ -190,9 +191,12 @@ export const update = mutation({
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
     if (args.username !== undefined) {
-      const username = args.username.trim().toLowerCase();
-      if (username.length < 3 || username.length > 30 || !/^[a-z0-9._]+$/.test(username)) {
+      const username = normalizeUsername(args.username);
+      if (!USERNAME_PATTERN.test(username)) {
         throw new Error("Usernames are 3-30 characters: letters, numbers, dots or underscores.");
+      }
+      if (RESERVED_USERNAMES.has(username)) {
+        throw new Error("That username is reserved. Please choose another one.");
       }
       const taken = await ctx.db
         .query("users")
@@ -205,7 +209,7 @@ export const update = mutation({
     // Safety fields (DOB, is_minor, consent, account status) are deliberately
     // not patchable here; they are derived in completeProfile / RPC flows.
     const patch: Record<string, unknown> = {};
-    if (args.username !== undefined) patch.username = args.username.trim().toLowerCase();
+    if (args.username !== undefined) patch.username = normalizeUsername(args.username);
     if (args.display_name !== undefined) patch.display_name = args.display_name.trim();
     if (args.bio !== undefined) patch.bio = args.bio.trim();
     if (args.profile_visibility !== undefined) patch.profile_visibility = args.profile_visibility;

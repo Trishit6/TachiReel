@@ -1,10 +1,32 @@
 import { mutation, query } from "./_generated/server";
 import { ConvexError, v } from "convex/values";
 import { avatarUrlFor, clerkUserId, requireUser, userByIdentity } from "./lib/guards";
+import { normalizeUsername, RESERVED_USERNAMES, USERNAME_PATTERN } from "./lib/usernames";
+import { internal } from "./_generated/api";
+import { appUrl, renderEmail } from "./email";
 
-/** Same format the auth screen enforces client-side. */
-const USERNAME_PATTERN = /^[A-Za-z0-9._]{3,30}$/;
 const DOB_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Public availability lookup used by the sign-up form before Clerk sign-up. */
+export const usernameAvailable = query({
+  args: { username: v.string() },
+  handler: async (ctx, args) => {
+    const username = normalizeUsername(args.username);
+    if (!USERNAME_PATTERN.test(username)) {
+      return { available: false, reason: "invalid" as const };
+    }
+    if (RESERVED_USERNAMES.has(username)) {
+      return { available: false, reason: "reserved" as const };
+    }
+    const existing = await ctx.db
+      .query("users")
+      .withIndex("by_username", (q: any) => q.eq("username", username))
+      .first();
+    return existing
+      ? { available: false, reason: "taken" as const }
+      : { available: true, reason: null };
+  },
+});
 
 /**
  * The profile projection the client's `Profile` type has always used: the
@@ -50,6 +72,29 @@ export const me = query({
   },
 });
 
+/**
+ * Auth readiness probe for the client.
+ *
+ * `users.me` returns `null` when there is no session, so it cannot tell
+ * "signed out" from "profile not created yet". This query throws
+ * `UNAUTHENTICATED` unless Convex accepted the caller's Clerk JWT, which lets
+ * the sign-up screen poll until the session token has actually propagated
+ * before calling `completeProfile`.
+ */
+export const authCheck = query({
+  args: {},
+  handler: async (ctx) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new ConvexError("UNAUTHENTICATED");
+    const doc = await userByIdentity(ctx);
+    return {
+      subject: identity.subject,
+      email: identity.email ?? null,
+      hasProfile: Boolean(doc?.date_of_birth),
+    };
+  },
+});
+
 /** Age check shared with the old Postgres `create_profile` derivation. */
 function isMinor(dateOfBirth: string, now = Date.now()): boolean {
   const birthDate = new Date(`${dateOfBirth}T00:00:00`);
@@ -88,11 +133,14 @@ export const completeProfile = mutation({
     const identity = await ctx.auth.getUserIdentity();
     const email = identity?.email?.trim().toLowerCase() || undefined;
 
-    const username = args.username.trim();
+    const username = normalizeUsername(args.username);
     if (!USERNAME_PATTERN.test(username)) {
       throw new ConvexError(
         "Usernames are 3–30 characters using letters, numbers, dots or underscores.",
       );
+    }
+    if (RESERVED_USERNAMES.has(username)) {
+      throw new ConvexError("That username is reserved. Please choose another one.");
     }
 
     const existing = await userByIdentity(ctx);
@@ -105,7 +153,7 @@ export const completeProfile = mutation({
         .withIndex("by_username", (q: any) => q.eq("username", username))
         .first();
       if (taken && String(taken._id) !== String(existing._id)) {
-        throw new ConvexError("USERNAME_TAKEN");
+        throw new ConvexError("That username is already taken. Please choose another one.");
       }
       await ctx.db.patch(existing._id, {
         username,
@@ -129,7 +177,7 @@ export const completeProfile = mutation({
       .withIndex("by_username", (q: any) => q.eq("username", username))
       .first();
     if (taken && String(taken._id) !== String(existing?._id)) {
-      throw new ConvexError("USERNAME_TAKEN");
+      throw new ConvexError("That username is already taken. Please choose another one.");
     }
 
     const minor = isMinor(args.date_of_birth);
@@ -156,6 +204,23 @@ export const completeProfile = mutation({
     }
 
     const id = await ctx.db.insert("users", fields);
+    if (email) {
+      const link = appUrl("/(tabs)/home");
+      await ctx.scheduler.runAfter(0, internal.email.send, {
+        to: email,
+        subject: minor ? "Welcome to TachiReel — guardian approval next" : "Welcome to TachiReel!",
+        html: renderEmail({
+          heading: "Welcome to TachiReel!",
+          body: `<p>Hi ${args.display_name.trim().replace(/</g, "&lt;")}, your account is ready.</p>${
+            minor
+              ? "<p>Because you are a teen, a parent or guardian still needs to approve your account before it becomes active.</p>"
+              : "<p>Your corner is ready. Share a little life, keep the noise out.</p>"
+          }`,
+          ctaLabel: link ? "Open TachiReel" : undefined,
+          ctaUrl: link ?? undefined,
+        }),
+      });
+    }
     return toProfile((await ctx.db.get(id))!);
   },
 });

@@ -1,5 +1,6 @@
-import { internalAction } from "./_generated/server";
+import { internalAction, internalMutation } from "./_generated/server";
 import { v } from "convex/values";
+import { internal } from "./_generated/api";
 
 /**
  * Transactional email through Resend.
@@ -20,6 +21,68 @@ export type EmailPayload = {
   replyTo?: string;
 };
 
+/** Per-recipient window to stop runaway mail loops. */
+const RATE_WINDOW_MS = 60 * 60 * 1000;
+const RATE_MAX_PER_WINDOW = 20;
+const MAX_ATTEMPTS = 3;
+
+export const reserveSlot = internalMutation({
+  args: { key: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    const existing = await ctx.db
+      .query("email_throttle")
+      .withIndex("by_key", (q: any) => q.eq("key", args.key))
+      .first();
+    if (!existing) {
+      await ctx.db.insert("email_throttle", { key: args.key, window_start: now, count: 1 });
+      return true;
+    }
+    if (now - existing.window_start >= RATE_WINDOW_MS) {
+      await ctx.db.patch(existing._id, { window_start: now, count: 1 });
+      return true;
+    }
+    if (existing.count >= RATE_MAX_PER_WINDOW) return false;
+    await ctx.db.patch(existing._id, { count: existing.count + 1 });
+    return true;
+  },
+});
+
+async function postToResend(apiKey: string, body: string): Promise<boolean> {
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const response = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body,
+        signal: controller.signal,
+      });
+      if (response.ok) return true;
+      // Retry transient throttling/server errors; never dump the response body
+      // (it can echo the recipient address).
+      if ((response.status === 429 || response.status >= 500) && attempt < MAX_ATTEMPTS) {
+        console.warn(`[email] Resend transient failure (${response.status}), retrying.`);
+      } else {
+        console.error(`[email] Resend rejected the message (${response.status}).`);
+        return false;
+      }
+    } catch (error) {
+      console.warn(`[email] Resend request failed (attempt ${attempt}).`, error instanceof Error ? error.message : "");
+      if (attempt >= MAX_ATTEMPTS) return false;
+    } finally {
+      clearTimeout(timeout);
+    }
+    await new Promise((resolve) => setTimeout(resolve, attempt * 400));
+  }
+  return false;
+}
+
 export const send = internalAction({
   args: {
     to: v.string(),
@@ -29,7 +92,7 @@ export const send = internalAction({
     replyTo: v.optional(v.string()),
   },
   returns: v.object({ sent: v.boolean() }),
-  handler: async (_ctx, args) => {
+  handler: async (ctx, args) => {
     const apiKey = process.env.RESEND_API_KEY;
     const from = process.env.EMAIL_FROM;
     if (!apiKey || !from) {
@@ -37,29 +100,28 @@ export const send = internalAction({
       return { sent: false };
     }
 
-    const response = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from,
-        to: [args.to],
-        subject: args.subject,
-        html: args.html,
-        ...(args.text ? { text: args.text } : {}),
-        ...(args.replyTo ?? process.env.EMAIL_REPLY_TO
-          ? { reply_to: args.replyTo ?? process.env.EMAIL_REPLY_TO }
-          : {}),
-      }),
-    });
+    const recipient = args.to.trim().toLowerCase();
+    if (!recipient) return { sent: false };
 
-    if (!response.ok) {
-      console.error("[email] Resend rejected the message", response.status, await response.text());
+    const allowed = await ctx.runMutation(internal.email.reserveSlot, { key: recipient });
+    if (!allowed) {
+      console.warn(`[email] Rate limit reached for one recipient; skipped "${args.subject}".`);
       return { sent: false };
     }
-    return { sent: true };
+
+    const body = JSON.stringify({
+      from,
+      to: [recipient],
+      subject: args.subject,
+      html: args.html,
+      ...(args.text ? { text: args.text } : {}),
+      ...(args.replyTo ?? process.env.EMAIL_REPLY_TO
+        ? { reply_to: args.replyTo ?? process.env.EMAIL_REPLY_TO }
+        : {}),
+    });
+
+    const sent = await postToResend(apiKey, body);
+    return { sent };
   },
 });
 
@@ -71,7 +133,10 @@ function escapeHtml(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
-/** Shared, intentionally plain layout for app email. */
+/**
+ * Shared, intentionally plain layout for app email. The explicit `line-height`
+ * is a scoped exception for email clients, which do not use app typography.
+ */
 export function renderEmail(input: { heading: string; body: string; ctaLabel?: string; ctaUrl?: string }) {
   const cta =
     input.ctaLabel && input.ctaUrl

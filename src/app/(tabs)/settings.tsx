@@ -184,8 +184,8 @@ export default function SettingsScreen() {
       setNotice({ tone: 'error', text: 'Enter your current password first.' });
       return;
     }
-    if (newPassword.length < 8) {
-      setNotice({ tone: 'error', text: 'Use at least 8 characters for your new password.' });
+    if (newPassword.length < 15) {
+      setNotice({ tone: 'error', text: 'Use at least 15 characters for your new password.' });
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -214,7 +214,7 @@ export default function SettingsScreen() {
   const signOutEverywhere = async () => {
     setGlobalOpen(false);
     if (backend) await revokeAllSessions().catch(() => undefined);
-    await signOut();
+    await signOut().catch(() => undefined);
   };
 
   useEffect(() => {
@@ -458,7 +458,7 @@ export default function SettingsScreen() {
                 label="New password"
                 value={newPassword}
                 onChangeText={setNewPassword}
-                placeholder="At least 8 characters"
+                placeholder="At least 15 characters"
                 secureTextEntry={!showPassword}
                 autoComplete="new-password"
                 icon="lock"
@@ -697,7 +697,7 @@ export default function SettingsScreen() {
         message="Your drafts and preferences stay on this device. You can log back in any time."
         confirmLabel="Log out"
         cancelLabel="Stay"
-        onConfirm={() => { setLogoutOpen(false); void signOut(); }}
+        onConfirm={() => { setLogoutOpen(false); void signOut().catch(() => undefined); }}
         onCancel={() => setLogoutOpen(false)}
         destructive
       />

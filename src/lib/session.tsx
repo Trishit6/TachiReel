@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useMemo, type PropsWithChildren
 import { useRouter } from 'expo-router';
 import { useQuery } from 'convex/react';
 import { useAuth, useClerk, useUser } from '@clerk/expo';
+import { useToast } from '../components/ui';
 import { api } from './convex';
 
 export type Profile = {
@@ -42,15 +43,24 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const { isLoaded, isSignedIn } = useAuth();
   const { signOut: clerkSignOut } = useClerk();
   const { user } = useUser();
+  const toast = useToast();
   const me = useQuery(api.users.me, isSignedIn ? {} : 'skip');
 
   const profile = (me ?? null) as Profile | null;
   const loading = !isLoaded || (Boolean(isSignedIn) && me === undefined);
 
   const signOut = useCallback(async () => {
-    await clerkSignOut();
+    try {
+      await clerkSignOut();
+    } catch (error) {
+      // Never report success for a failed sign-out. Convex queries are
+      // auth-scoped and stop returning data as soon as Clerk clears the token.
+      toast.show('Could not sign out. Please try again.', 'error');
+      throw error;
+    }
+    toast.show('You have been signed out.', 'success');
     router.replace('/');
-  }, [clerkSignOut, router]);
+  }, [clerkSignOut, router, toast]);
 
   const refresh = useCallback(async () => undefined, []);
 

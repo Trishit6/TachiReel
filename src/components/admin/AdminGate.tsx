@@ -60,7 +60,7 @@ export function AdminGate({ children }: { children: ReactNode }) {
           action={
             <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
               <ClayButton label="Back to app" variant="secondary" size="sm" icon="arrow-left" onPress={() => router.replace('/(tabs)/home')} />
-              <ClayButton label="Sign out" variant="outline" size="sm" onPress={() => void signOut()} />
+              <ClayButton label="Sign out" variant="outline" size="sm" onPress={() => void signOut().catch(() => undefined)} />
             </View>
           }
         />

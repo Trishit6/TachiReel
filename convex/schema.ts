@@ -241,4 +241,11 @@ export default defineSchema({
     author_id: v.id("users"),
     body: v.string(),
   }).index("by_user", ["user_id"]),
+
+  // Per-recipient transactional email throttle (see convex/email.ts).
+  email_throttle: defineTable({
+    key: v.string(),
+    window_start: v.number(),
+    count: v.number(),
+  }).index("by_key", ["key"]),
 });

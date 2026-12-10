@@ -337,7 +337,28 @@ export const mutateUser = mutation({
       if (!can(actor, "users.suspend") && args.action !== "activate") {
         throw new ConvexError("You do not have permission to do that.");
       }
-      await ctx.db.patch(args.userId, { account_status: statuses[args.action] });
+      const nextStatus = statuses[args.action];
+      await ctx.db.patch(args.userId, { account_status: nextStatus });
+      if (target.email) {
+        const label =
+          nextStatus === "suspended"
+            ? "suspended"
+            : nextStatus === "banned"
+              ? "banned"
+              : nextStatus === "deactivated"
+                ? "deactivated"
+                : "reactivated";
+        await ctx.scheduler.runAfter(0, internal.email.send, {
+          to: target.email,
+          subject: `Your TachiReel account was ${label}`,
+          html: renderEmail({
+            heading: `Account ${label}`,
+            body: `<p>An administrator ${label} your TachiReel account.</p>${
+              args.reason ? `<p>Reason: ${args.reason.replace(/</g, "&lt;")}</p>` : ""
+            }<p>If you believe this was a mistake, reply to this email or contact support.</p>`,
+          }),
+        });
+      }
     } else if (args.action === "verify_minor") {
       if (!can(actor, "users.verify_minor")) throw new ConvexError("You do not have permission to do that.");
       await ctx.db.patch(args.userId, { guardian_consent_status: "verified", account_status: "active" });

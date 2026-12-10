@@ -15,6 +15,7 @@ import type * as follows from "../follows.js";
 import type * as guardian from "../guardian.js";
 import type * as lib_guards from "../lib/guards.js";
 import type * as lib_r2 from "../lib/r2.js";
+import type * as lib_usernames from "../lib/usernames.js";
 import type * as lifecycle from "../lifecycle.js";
 import type * as media from "../media.js";
 import type * as messages from "../messages.js";
@@ -43,6 +44,7 @@ declare const fullApi: ApiFromModules<{
   guardian: typeof guardian;
   "lib/guards": typeof lib_guards;
   "lib/r2": typeof lib_r2;
+  "lib/usernames": typeof lib_usernames;
   lifecycle: typeof lifecycle;
   media: typeof media;
   messages: typeof messages;
