@@ -1,6 +1,14 @@
 {
+  "buildCommand": "npx expo export --platform web",
+  "outputDirectory": "dist",
   "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
+    {
+      "source": "/(.*)",
+      "has": [
+        { "type": "header", "key": "accept", "value": "text/html.*" }
+      ],
+      "destination": "/index.html"
+    }
   ],
   "headers": [
     {
