@@ -113,7 +113,7 @@ export default function AdminRolesScreen() {
       <AdminCard>
         <Text style={[type.h3, { color: colors.ink }]}>Permission matrix</Text>
         <Text style={[type.small, { color: colors.muted }]}>
-          Mirrors private.admin_permissions_for_role() in neon/admin_rbac_v2.sql. Every admin RPC rechecks these permissions in Postgres.
+          Mirrors the admin permission roles in Convex. Every admin function rechecks these permissions server-side.
         </Text>
         <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ minWidth: 1120 }}>
           <View>
@@ -138,7 +138,7 @@ export default function AdminRolesScreen() {
                     {ADMIN_ROLES.map((role) => (
                       <View key={role} style={{ width: 118 }}>
                         <Text style={[type.small, { color: ROLE_PERMISSIONS[role].includes(permission) ? colors.accent : colors.muted }]}>
-                          {ROLE_PERMISSIONS[role].includes(permission) ? 'Allowed' : '—'}
+                          {ROLE_PERMISSIONS[role].includes(permission) ? 'Allowed' : 'â€”'}
                         </Text>
                       </View>
                     ))}
@@ -173,7 +173,7 @@ export default function AdminRolesScreen() {
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                     <View style={{ flex: 1, minWidth: 180 }}>
                       <Text style={[type.smallMedium, { color: colors.ink }]}>{role.label}</Text>
-                      <Text style={[type.tiny, { color: colors.muted }]}>{role.key} · {role.assigned_count} assigned · {role.permissions.length} permissions</Text>
+                      <Text style={[type.tiny, { color: colors.muted }]}>{role.key} Â· {role.assigned_count} assigned Â· {role.permissions.length} permissions</Text>
                     </View>
                     <View style={{ flexDirection: 'row', gap: 6 }}>
                       {canEditRole ? (
@@ -185,7 +185,7 @@ export default function AdminRolesScreen() {
                     </View>
                   </View>
                   <Text style={[type.small, { color: colors.muted }]} numberOfLines={2}>
-                    {role.permissions.length ? role.permissions.map((permission) => PERMISSION_LABELS[permission] ?? titleCase(permission)).join(' · ') : 'No extra permissions yet.'}
+                    {role.permissions.length ? role.permissions.map((permission) => PERMISSION_LABELS[permission] ?? titleCase(permission)).join(' Â· ') : 'No extra permissions yet.'}
                   </Text>
                 </View>
               ))}

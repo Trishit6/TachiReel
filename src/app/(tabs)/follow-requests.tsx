@@ -15,7 +15,7 @@ import {
   useToast,
 } from '../../components/ui';
 import { isDemoMode } from '../../lib/demo-data';
-import { neon } from '../../lib/neon';
+import { backend } from '../../lib/convex';
 import {
   fetchFollowers,
   fetchFollowRequests,
@@ -48,11 +48,11 @@ export default function FollowRequestsScreen() {
       setError(null);
       return;
     }
-    if (!neon) throw new Error('Connect your Neon project to manage follow requests.');
+    if (!backend) throw new Error('Connect your backend project to manage follow requests.');
     if (!userId) throw new Error('Log in to manage follow requests.');
     const [requestRows, followerRows] = await Promise.all([
-      fetchFollowRequests(neon),
-      fetchFollowers(neon),
+      fetchFollowRequests(backend),
+      fetchFollowers(backend),
     ]);
     setRequests(requestRows);
     setFollowers(followerRows);
@@ -76,10 +76,10 @@ export default function FollowRequestsScreen() {
   }, [load]);
 
   const respond = async (request: FollowRequest, accept: boolean) => {
-    if (!neon || isDemoMode) return;
+    if (!backend || isDemoMode) return;
     setBusyId(request.follower_id);
     try {
-      await respondToFollowRequest(neon, request.follower_id, accept);
+      await respondToFollowRequest(backend, request.follower_id, accept);
       show(accept ? `You accepted @${request.username}.` : `You declined @${request.username}.`, 'success');
       await load();
     } catch (respondError) {
@@ -90,10 +90,10 @@ export default function FollowRequestsScreen() {
   };
 
   const remove = async (follower: Follower) => {
-    if (!neon || isDemoMode) return;
+    if (!backend || isDemoMode) return;
     setBusyId(follower.follower_id);
     try {
-      await removeFollower(neon, follower.follower_id);
+      await removeFollower(backend, follower.follower_id);
       setFollowers((current) => current.filter((item) => item.follower_id !== follower.follower_id));
       show(`Removed @${follower.username} from your followers.`, 'success');
     } catch (removeError) {
@@ -106,7 +106,7 @@ export default function FollowRequestsScreen() {
   if (sessionLoading) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.background, justifyContent: 'center' }}>
-        <LoadingState label="Opening your circle…" />
+        <LoadingState label="Opening your circleâ€¦" />
       </View>
     );
   }
@@ -157,7 +157,7 @@ export default function FollowRequestsScreen() {
       </View>
 
       {loading ? (
-        <ClayCard style={{ padding: 16 }}><LoadingState label="Loading your circle…" /></ClayCard>
+        <ClayCard style={{ padding: 16 }}><LoadingState label="Loading your circleâ€¦" /></ClayCard>
       ) : error ? (
         <ClayCard>
           <ErrorState
@@ -173,7 +173,7 @@ export default function FollowRequestsScreen() {
           <EmptyState
             icon="lock"
             title="Preview mode has no follow requests."
-            description="Connect Neon and sign in to review real requests, accept followers, and manage your circle."
+            description="Connect backend and sign in to review real requests, accept followers, and manage your circle."
           />
         </ClayCard>
       ) : tab === 'requests' ? (
@@ -199,7 +199,7 @@ export default function FollowRequestsScreen() {
                   </Pressable>
                   <View style={{ flexDirection: 'row', gap: 7 }}>
                     <ClayButton
-                      label={busyId === request.follower_id ? 'Working…' : 'Accept'}
+                      label={busyId === request.follower_id ? 'Workingâ€¦' : 'Accept'}
                       size="sm"
                       icon="check"
                       loading={busyId === request.follower_id}
@@ -239,7 +239,7 @@ export default function FollowRequestsScreen() {
                   </View>
                 </Pressable>
                 <ClayButton
-                  label={busyId === follower.follower_id ? 'Removing…' : 'Remove'}
+                  label={busyId === follower.follower_id ? 'Removingâ€¦' : 'Remove'}
                   size="sm"
                   variant="ghost"
                   icon="user-minus"

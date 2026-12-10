@@ -1,0 +1,202 @@
+import { query, mutation } from "./_generated/server";
+import { v } from "convex/values";
+import {
+  requireUser,
+  requireUserOrNull,
+  profileVisibleTo,
+  avatarUrlFor,
+  iso,
+} from "./lib/guards";
+
+/**
+ * Profile reads and completion. The `users` table is the profile: reads are
+ * privacy-aware (private/followers-only profiles return a limited stub unless
+ * the viewer is the owner, staff, or an accepted follower).
+ */
+
+const DOB_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function ageAt(dob: string, now: number): number {
+  const birth = new Date(`${dob}T00:00:00`);
+  if (Number.isNaN(birth.getTime())) return -1;
+  const nowDate = new Date(now);
+  let age = nowDate.getFullYear() - birth.getFullYear();
+  const monthDiff = nowDate.getMonth() - birth.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && nowDate.getDate() < birth.getDate())) age -= 1;
+  return age;
+}
+
+function fullProfile(user: any, avatarUrl: string | null) {
+  return {
+    id: user._id,
+    username: user.username ?? "",
+    display_name: user.display_name ?? "",
+    avatar_url: avatarUrl,
+    bio: user.bio ?? null,
+    is_minor: Boolean(user.is_minor),
+    account_status: user.account_status ?? "active",
+    profile_visibility: user.profile_visibility ?? "public",
+    guardian_consent_status: user.guardian_consent_status ?? "not_required",
+    sensitive_content_opt_in: Boolean(user.sensitive_content_opt_in),
+    sensitive_content_reviewed: Boolean(user.sensitive_content_reviewed),
+    date_of_birth: user.date_of_birth ?? null,
+    created_at: iso(user._creationTime),
+  };
+}
+
+/** A profile the viewer may not open: identity only, no bio or status fields. */
+function limitedProfile(user: any, avatarUrl: string | null) {
+  return {
+    id: user._id,
+    username: user.username ?? "",
+    display_name: user.display_name ?? "",
+    avatar_url: avatarUrl,
+    bio: null,
+    is_minor: false,
+    account_status: "active" as const,
+    profile_visibility: user.profile_visibility ?? "private",
+    guardian_consent_status: "not_required" as const,
+    sensitive_content_opt_in: false,
+    sensitive_content_reviewed: false,
+    date_of_birth: null,
+    created_at: iso(user._creationTime),
+    limited: true as const,
+  };
+}
+
+/** Profile by id, privacy-aware. `limited: true` marks hidden profiles. */
+export const get = query({
+  args: { id: v.id("users") },
+  handler: async (ctx, args) => {
+    const viewer = await requireUserOrNull(ctx);
+    const user = await ctx.db.get(args.id);
+    if (!user) return null;
+    const avatarUrl = await avatarUrlFor(ctx, user);
+    const visible = await profileVisibleTo(ctx, viewer, user);
+    return visible ? fullProfile(user, avatarUrl) : limitedProfile(user, avatarUrl);
+  },
+});
+
+/** Profile by username, privacy-aware. Same shape as `get`. */
+export const getByUsername = query({
+  args: { username: v.string() },
+  handler: async (ctx, args) => {
+    const viewer = await requireUserOrNull(ctx);
+    const user = await ctx.db
+      .query("users")
+      .withIndex("by_username", (q: any) => q.eq("username", args.username))
+      .first();
+    if (!user) return null;
+    const avatarUrl = await avatarUrlFor(ctx, user);
+    const visible = await profileVisibleTo(ctx, viewer, user);
+    return visible ? fullProfile(user, avatarUrl) : limitedProfile(user, avatarUrl);
+  },
+});
+
+/**
+ * The caller's own full profile (never limited).
+ *
+ * Kept as a query so screens can hydrate the signed-in user without a round
+ * trip through the session state.
+ */
+export const me = query({
+  args: {},
+  handler: async (ctx) => {
+    const user = await requireUser(ctx);
+    return fullProfile(user, await avatarUrlFor(ctx, user));
+  },
+});
+
+/**
+ * Complete the profile after sign-up: username/display name/bio and the
+ * date of birth. DOB is mandatory and derives `is_minor`; minors start with
+ * `account_status: "pending_guardian"` and `guardian_consent_status:
+ * "required"` until the guardian flow verifies them.
+ */
+export const completeProfile = mutation({
+  args: {
+    username: v.string(),
+    display_name: v.optional(v.string()),
+    bio: v.optional(v.string()),
+    date_of_birth: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+
+    const username = args.username.trim().toLowerCase();
+    if (username.length < 3 || username.length > 30 || !/^[a-z0-9._]+$/.test(username)) {
+      throw new Error("Usernames are 3-30 characters: letters, numbers, dots or underscores.");
+    }
+    if (!DOB_RE.test(args.date_of_birth) || ageAt(args.date_of_birth, Date.now()) < 0) {
+      throw new Error("A valid date of birth is required.");
+    }
+    const age = ageAt(args.date_of_birth, Date.now());
+    if (age < 13) throw new Error("You must be at least 13 to join TachiReel.");
+
+    const taken = await ctx.db
+      .query("users")
+      .withIndex("by_username", (q: any) => q.eq("username", username))
+      .first();
+    if (taken && String(taken._id) !== String(user._id)) {
+      throw new Error("That username is already taken.");
+    }
+
+    const isMinor = age < 18;
+    await ctx.db.patch(user._id, {
+      username,
+      display_name: args.display_name?.trim() || username,
+      bio: args.bio?.trim() ?? "",
+      date_of_birth: args.date_of_birth,
+      is_minor: isMinor,
+      guardian_consent_status: isMinor ? "required" : "not_required",
+      account_status: isMinor ? "pending_guardian" : "active",
+    });
+
+    const updated = await ctx.db.get(user._id);
+    return fullProfile(updated, await avatarUrlFor(ctx, updated));
+  },
+});
+
+/**
+ * Set the caller's avatar. `storageId` is a Convex file storage id from
+ * `api.media.generateUploadUrl`; `url` is accepted for external images.
+ */
+export const setAvatar = mutation({
+  args: {
+    storageId: v.optional(v.id("_storage")),
+    url: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+    if (!args.storageId && !args.url) throw new Error("Choose an image first.");
+    await ctx.db.patch(user._id, {
+      avatar_storage_id: args.storageId ?? undefined,
+      avatar_url: args.storageId ? undefined : args.url,
+    });
+    const updated = await ctx.db.get(user._id);
+    return fullProfile(updated, await avatarUrlFor(ctx, updated));
+  },
+});
+
+/** Update the caller's own bio / display name / privacy. */
+export const update = mutation({
+  args: {
+    display_name: v.optional(v.string()),
+    bio: v.optional(v.string()),
+    profile_visibility: v.optional(v.union(v.literal("public"), v.literal("followers"), v.literal("private"))),
+    sensitive_content_opt_in: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+    // Safety fields (DOB, is_minor, consent, account status) are deliberately
+    // not patchable here; they are derived in completeProfile / RPC flows.
+    const patch: Record<string, unknown> = {};
+    if (args.display_name !== undefined) patch.display_name = args.display_name.trim();
+    if (args.bio !== undefined) patch.bio = args.bio.trim();
+    if (args.profile_visibility !== undefined) patch.profile_visibility = args.profile_visibility;
+    if (args.sensitive_content_opt_in !== undefined) patch.sensitive_content_opt_in = args.sensitive_content_opt_in;
+    if (Object.keys(patch).length > 0) await ctx.db.patch(user._id, patch);
+    const updated = await ctx.db.get(user._id);
+    return fullProfile(updated, await avatarUrlFor(ctx, updated));
+  },
+});

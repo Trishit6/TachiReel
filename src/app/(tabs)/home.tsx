@@ -24,7 +24,7 @@ import {
 } from '../../lib/posts';
 import { useLikeAction } from '../../lib/use-like-action';
 import { useSession } from '../../lib/session';
-import { neon } from '../../lib/neon';
+import { backend } from '../../lib/convex';
 import { reelyxHref } from '../../lib/routes';
 import { useTheme } from '../../theme/theme';
 
@@ -41,7 +41,7 @@ export default function HomeScreen() {
   const [circle, setCircle] = useState<Person[]>([]);
   const [suggested, setSuggested] = useState<Person[]>([]);
   const [saved, setSaved] = useState<Set<string>>(new Set());
-  const likes = useLikeAction({ client: neon, userId });
+  const likes = useLikeAction({ client: backend, userId });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -81,8 +81,8 @@ export default function HomeScreen() {
       return;
     }
 
-    const client = neon;
-    if (!client) throw new Error('Connect your Neon project to load the live feed.');
+    const client = backend;
+    if (!client) throw new Error('Connect your backend project to load the live feed.');
     if (!userId) throw new Error('Log in to see your feed.');
 
     const [feed, followsResult, suggestions] = await Promise.all([
@@ -177,9 +177,9 @@ export default function HomeScreen() {
       setNotice({ text: wasSaved ? 'Removed from your saved posts.' : 'Saved for later.', tone: 'success' });
       return;
     }
-    if (!neon || !userId) return;
+    if (!backend || !userId) return;
     try {
-      await toggleSaved(neon, userId, post.id, !wasSaved);
+      await toggleSaved(backend, userId, post.id, !wasSaved);
       setNotice({ text: wasSaved ? 'Removed from your saved posts.' : 'Saved for later.', tone: 'success' });
     } catch (saveError) {
       setSaved((current) => {
@@ -198,9 +198,9 @@ export default function HomeScreen() {
       setNotice({ text: `Following ${person.display_name}.`, tone: 'success' });
       return;
     }
-    if (!neon || !userId) return;
+    if (!backend || !userId) return;
     try {
-      const state = await followUser(neon, person.id);
+      const state = await followUser(backend, person.id);
       setSuggested((current) => current.filter((item) => item.id !== person.id));
       setNotice({
         text: state === 'following' ? `Following ${person.display_name}.` : `Follow request sent to ${person.display_name}.`,
@@ -462,7 +462,7 @@ export default function HomeScreen() {
 
       {isDemo ? (
         <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, textAlign: 'center' }]}>
-          Preview mode uses sample content. Connect Neon for live data.
+          Preview mode uses sample content. Connect backend for live data.
         </Text>
       ) : null}
     </View>

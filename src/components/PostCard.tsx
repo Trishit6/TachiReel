@@ -8,7 +8,7 @@ import { ClayCard } from './ClayCard';
 import { Avatar, ClayButton, ClayInput, Chip, Dialog, Notice, PressableScale, type IconName } from './ui';
 import { formatRelativeTime } from '../lib/format';
 import { postLink, shareLink } from '../lib/share';
-import { neon } from '../lib/neon';
+import { backend } from '../lib/convex';
 import { useSession } from '../lib/session';
 import { useTheme } from '../theme/theme';
 
@@ -76,14 +76,14 @@ export function PostCard({
       setReportError('Tell us briefly what is wrong with this post.');
       return;
     }
-    if (!neon || !userId) {
+    if (!backend || !userId) {
       setReportError('Reporting needs a connected account.');
       return;
     }
     setReporting(true);
     setReportError(null);
     try {
-      const { error } = await neon.from('reports').insert({
+      const { error } = await backend.from('reports').insert({
         reporter_id: userId,
         post_id: post.id,
         reason: reason.trim(),
@@ -113,7 +113,7 @@ export function PostCard({
             </View>
           </View>
           <Text numberOfLines={1} style={[type.small, { color: colors.muted, fontSize: 10, marginTop: 1 }]}>
-            {[handle, formatRelativeTime(post.created_at), post.topic ? `#${post.topic.toLowerCase()}` : null].filter(Boolean).join(' · ')}
+            {[handle, formatRelativeTime(post.created_at), post.topic ? `#${post.topic.toLowerCase()}` : null].filter(Boolean).join(' Â· ')}
           </Text>
         </Pressable>
         <PressableScale onPress={() => setMenuOpen(true)} accessibilityLabel="Post options">
@@ -225,7 +225,7 @@ export function PostCard({
         <View style={{ gap: 8 }}>
           <ClayButton label="Copy link" variant="secondary" icon="link" onPress={() => { setMenuOpen(false); void doShare(); }} />
           <ClayButton label="Report post" variant="danger" icon="flag" onPress={() => { setMenuOpen(false); setReportOpen(true); }} />
-          {isDemo ? <Notice text="Preview mode: reports are only sent to a connected Neon project." /> : null}
+          {isDemo ? <Notice text="Preview mode: reports are only sent to a connected backend project." /> : null}
         </View>
       </Dialog>
 
@@ -233,7 +233,7 @@ export function PostCard({
         visible={reportOpen}
         title="Report this post"
         message="Tell us what is wrong. Reports are private and reviewed by the safety team."
-        confirmLabel={reporting ? 'Sending…' : 'Send report'}
+        confirmLabel={reporting ? 'Sendingâ€¦' : 'Send report'}
         cancelLabel="Cancel"
         onConfirm={() => void submitReport()}
         onCancel={() => { setReportOpen(false); setReportError(null); }}

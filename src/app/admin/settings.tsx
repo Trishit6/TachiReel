@@ -24,18 +24,18 @@ const SETTINGS: SettingDefinition[] = [
   { key: 'general.platform_name', label: 'Platform name', description: 'Shown in headers, emails and public metadata.', category: 'general', kind: 'text' },
   { key: 'general.description', label: 'Platform description', description: 'Short summary used in share previews.', category: 'general', kind: 'text' },
   { key: 'moderation.require_review_for_media', label: 'Review every media change', description: 'Return edited posts to pending review when their media changes.', category: 'moderation', kind: 'boolean' },
-  { key: 'moderation.auto_flag_threshold', label: 'Auto-flag threshold', description: 'Risk score at which new content is prioritised for review (0–100).', category: 'moderation', kind: 'number', min: 0, max: 100 },
+  { key: 'moderation.auto_flag_threshold', label: 'Auto-flag threshold', description: 'Risk score at which new content is prioritised for review (0â€“100).', category: 'moderation', kind: 'number', min: 0, max: 100 },
   { key: 'notifications.announcements_enabled', label: 'Announcements enabled', description: 'Allow staff to publish announcements to members.', category: 'notifications', kind: 'boolean' },
   { key: 'notifications.daily_digest', label: 'Daily digest', description: 'Send the daily activity digest to opted-in members.', category: 'notifications', kind: 'boolean' },
-  { key: 'security.require_2fa_for_admins', label: 'Require 2FA for staff', description: 'Recorded staff security policy; enforce in Neon Auth settings.', category: 'security', kind: 'boolean' },
-  { key: 'security.session_timeout_minutes', label: 'Session timeout (minutes)', description: 'Maximum idle session lifetime (15–10080).', category: 'security', kind: 'number', min: 15, max: 10080 },
-  { key: 'security.max_login_attempts', label: 'Login attempt limit', description: 'Failed attempts before a cooldown (3–20).', category: 'security', kind: 'number', min: 3, max: 20 },
+  { key: 'security.require_2fa_for_admins', label: 'Require 2FA for staff', description: 'Recorded staff security policy; enforce in backend Auth settings.', category: 'security', kind: 'boolean' },
+  { key: 'security.session_timeout_minutes', label: 'Session timeout (minutes)', description: 'Maximum idle session lifetime (15â€“10080).', category: 'security', kind: 'number', min: 15, max: 10080 },
+  { key: 'security.max_login_attempts', label: 'Login attempt limit', description: 'Failed attempts before a cooldown (3â€“20).', category: 'security', kind: 'number', min: 3, max: 20 },
   { key: 'support.contact_email', label: 'Support email', description: 'Reply-to address for support conversations.', category: 'support', kind: 'text' },
   { key: 'support.business_hours', label: 'Business hours', description: 'Shown in support replies and the help centre.', category: 'support', kind: 'text' },
-  { key: 'support.sla_first_response_hours', label: 'First response SLA (hours)', description: 'Target time to the first staff reply (1–720).', category: 'support', kind: 'number', min: 1, max: 720 },
-  { key: 'support.sla_resolution_hours', label: 'Resolution SLA (hours)', description: 'Target time to resolve a ticket (1–720).', category: 'support', kind: 'number', min: 1, max: 720 },
-  { key: 'content.max_post_media_mb', label: 'Max media size (MB)', description: 'Upper limit for a single upload (1–200).', category: 'general', kind: 'number', min: 1, max: 200 },
-  { key: 'content.max_caption_chars', label: 'Max caption characters', description: 'Longest caption accepted on a post (100–5000).', category: 'general', kind: 'number', min: 100, max: 5000 },
+  { key: 'support.sla_first_response_hours', label: 'First response SLA (hours)', description: 'Target time to the first staff reply (1â€“720).', category: 'support', kind: 'number', min: 1, max: 720 },
+  { key: 'support.sla_resolution_hours', label: 'Resolution SLA (hours)', description: 'Target time to resolve a ticket (1â€“720).', category: 'support', kind: 'number', min: 1, max: 720 },
+  { key: 'content.max_post_media_mb', label: 'Max media size (MB)', description: 'Upper limit for a single upload (1â€“200).', category: 'general', kind: 'number', min: 1, max: 200 },
+  { key: 'content.max_caption_chars', label: 'Max caption characters', description: 'Longest caption accepted on a post (100â€“5000).', category: 'general', kind: 'number', min: 100, max: 5000 },
 ];
 
 const SETTING_TABS: { key: SettingCategory; label: string }[] = [
@@ -268,7 +268,7 @@ export default function AdminSettingsScreen() {
                       multiline={definition.key === 'general.description'}
                     />
                   )}
-                  <Text style={[type.tiny, { color: colors.muted }]}>Database key: {definition.key} · stored value: {truncate(asText(settings[definition.key]) || 'none', 80)}</Text>
+                  <Text style={[type.tiny, { color: colors.muted }]}>Database key: {definition.key} Â· stored value: {truncate(asText(settings[definition.key]) || 'none', 80)}</Text>
                 </View>
               ))}
             </AdminCard>
@@ -306,7 +306,7 @@ export default function AdminSettingsScreen() {
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <View style={{ flex: 1 }}>
                     <Text style={[type.smallMedium, { color: colors.ink }]}>{asText(item.title)}</Text>
-                    <Text style={[type.tiny, { color: colors.muted }]}>{asText(item.slug)} · {asText(item.category_slug) || 'no category'} · updated {formatDateTime(asText(item.updated_at))}</Text>
+                    <Text style={[type.tiny, { color: colors.muted }]}>{asText(item.slug)} Â· {asText(item.category_slug) || 'no category'} Â· updated {formatDateTime(asText(item.updated_at))}</Text>
                   </View>
                   <StatusBadge status={item.is_published ? 'published' : 'draft'} />
                 </View>
@@ -376,7 +376,7 @@ export default function AdminSettingsScreen() {
       <Dialog
         visible={Boolean(deleteTarget)}
         title={`Delete ${deleteTarget?.kind ?? 'content'}?`}
-        message={`“${truncate(deleteTarget?.name, 100)}” will be removed from the help centre.`}
+        message={`â€œ${truncate(deleteTarget?.name, 100)}â€ will be removed from the help centre.`}
         confirmLabel="Delete"
         destructive
         loading={savingHelp}

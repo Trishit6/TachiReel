@@ -95,7 +95,7 @@ export default function AdminSecurityScreen() {
   return (
     <AdminPage
       title="Security Center"
-      subtitle="Staff access, protected accounts and authentication events read from Neon Auth and the append-only admin audit log."
+      subtitle="Staff access, protected accounts and authentication events read from backend Auth and the append-only admin audit log."
       actions={<ClayButton label="Refresh" variant="secondary" size="sm" icon="refresh-cw" loading={loading} onPress={() => void load()} />}
     >
       {loading ? <LoadingCard label="Loading security data" /> : null}

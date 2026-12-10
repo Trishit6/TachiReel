@@ -19,7 +19,7 @@ import { isDemoMode } from '../../lib/demo-data';
 import { useSession } from '../../lib/session';
 import { fetchSupportStats, fetchSupportTickets, type SupportStats, type SupportStatus, type SupportTicket } from '../../lib/support';
 import { allSupportArticles, allSupportFaqs, loadPublishedHelpContent, searchSupportArticles } from '../../lib/support-content';
-import { neon } from '../../lib/neon';
+import { backend } from '../../lib/convex';
 import { useTheme } from '../../theme/theme';
 
 const STATUSES: Record<SupportStatus, { label: string; tone: 'sage' | 'butter' | 'mint' | 'muted' }> = {
@@ -44,7 +44,7 @@ export default function SupportScreen() {
   const [helpReady, setHelpReady] = useState(false);
   const loadedForRef = useRef<string | null>(null);
 
-  const canUseBackend = !isDemoMode && Boolean(neon && userId);
+  const canUseBackend = !isDemoMode && Boolean(backend && userId);
   const results = useMemo(() => {
     // helpReady intentionally invalidates results once published content loads.
     void helpReady;
@@ -53,13 +53,13 @@ export default function SupportScreen() {
 
   // Tickets are loaded once per signed-in user. Preview mode never fakes them.
   useEffect(() => {
-    if (!canUseBackend || !neon || !userId || loadedForRef.current === userId) return;
+    if (!canUseBackend || !backend || !userId || loadedForRef.current === userId) return;
     loadedForRef.current = userId;
     void (async () => {
       try {
-        const rows = await fetchSupportTickets(neon, userId);
+        const rows = await fetchSupportTickets(backend, userId);
         setTickets(rows);
-        setStats(await fetchSupportStats(neon, rows));
+        setStats(await fetchSupportStats(backend, rows));
       } catch (loadError) {
         setError(loadError instanceof Error ? loadError.message : 'Could not load your tickets.');
       } finally {
@@ -71,8 +71,8 @@ export default function SupportScreen() {
   // Published admin content is anonymous-safe and optional: the migration may
   // not be applied yet, so static guides remain the fallback.
   useEffect(() => {
-    if (!neon || helpReady) return;
-    void loadPublishedHelpContent(neon).finally(() => setHelpReady(true));
+    if (!backend || helpReady) return;
+    void loadPublishedHelpContent(backend).finally(() => setHelpReady(true));
   }, [helpReady]);
 
   const statItems: { label: string; value: number; icon: IconName; color: string }[] = [
@@ -101,7 +101,7 @@ export default function SupportScreen() {
       />
 
       {isDemoMode ? (
-        <Notice tone="info" text="Preview mode: articles and FAQs work offline. Tickets, replies and AI chat need a connected Neon project and a deployed support function." />
+        <Notice tone="info" text="Preview mode: articles and FAQs work offline. Tickets, replies and AI chat need a connected backend project and a deployed support function." />
       ) : null}
       {error ? <Notice tone="error" text={error} /> : null}
 
@@ -132,7 +132,7 @@ export default function SupportScreen() {
                   </View>
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text numberOfLines={1} style={[type.smallMedium, { color: colors.ink }]}>{article.title}</Text>
-                    <Text numberOfLines={1} style={[type.tiny, { color: colors.muted, fontSize: 9 }]}>{article.category} · {article.minutes} min read</Text>
+                    <Text numberOfLines={1} style={[type.tiny, { color: colors.muted, fontSize: 9 }]}>{article.category} Â· {article.minutes} min read</Text>
                   </View>
                   <Feather name="chevron-right" size={15} color={colors.mutedLight} />
                 </Pressable>
@@ -148,7 +148,7 @@ export default function SupportScreen() {
             <View style={{ width: 32, height: 32, borderRadius: 11, backgroundColor: colors.backgroundAlt, alignItems: 'center', justifyContent: 'center' }}>
               <Feather name={item.icon} size={15} color={item.color} />
             </View>
-            <Text style={[type.h2, { color: colors.ink, fontSize: 24 }]}>{canUseBackend ? item.value : '—'}</Text>
+            <Text style={[type.h2, { color: colors.ink, fontSize: 24 }]}>{canUseBackend ? item.value : 'â€”'}</Text>
             <Text style={[type.tiny, { color: colors.muted }]}>{item.label} tickets</Text>
           </ClayCard>
         ))}
@@ -163,7 +163,7 @@ export default function SupportScreen() {
                 icon="book-open"
                 title={article.title}
                 description={article.summary}
-                meta={`${article.category} · ${article.minutes} min`}
+                meta={`${article.category} Â· ${article.minutes} min`}
                 href={{ pathname: '/(tabs)/support/articles/[slug]', params: { slug: article.slug } }}
               />
             ))}
@@ -171,7 +171,7 @@ export default function SupportScreen() {
 
           <SupportSection title="Your tickets" subtitle={canUseBackend ? 'Only you can see these conversations.' : 'Connect a backend to create and track tickets.'}>
             {!canUseBackend ? (
-              <EmptyState icon="inbox" title="No tickets in Preview mode." description="Open a ticket after connecting Neon to keep a private conversation with support." />
+              <EmptyState icon="inbox" title="No tickets in Preview mode." description="Open a ticket after connecting backend to keep a private conversation with support." />
             ) : loading ? (
               <View style={{ gap: 8 }}><Skeleton height={64} /><Skeleton height={64} /></View>
             ) : tickets.length === 0 ? (
@@ -198,7 +198,7 @@ export default function SupportScreen() {
                     </View>
                     {ticket.last_message ? <Text numberOfLines={2} style={[type.small, { color: colors.muted, fontSize: 11 }]}>{ticket.last_message.author_role === 'support' ? 'Support: ' : 'You: '}{ticket.last_message.body}</Text> : null}
                     <Text style={[type.tiny, { color: colors.mutedLight, fontSize: 9 }]}>
-                      {ticket.message_count} {ticket.message_count === 1 ? 'message' : 'messages'} · updated {formatRelativeTime(ticket.updated_at)}
+                      {ticket.message_count} {ticket.message_count === 1 ? 'message' : 'messages'} Â· updated {formatRelativeTime(ticket.updated_at)}
                     </Text>
                   </Pressable>
                 );

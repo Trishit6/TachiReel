@@ -8,7 +8,7 @@ import { HeroSection } from '../components/hero/HeroSection';
 import { ClayButton, ClayCard } from '../components/ui';
 import { hasDemoSession } from '../lib/demo-session';
 import { readPreference } from '../lib/storage';
-import { neon } from '../lib/neon';
+import { backend } from '../lib/convex';
 import { useTheme } from '../theme/theme';
 
 const FEATURES = [
@@ -54,17 +54,17 @@ export default function IndexScreen() {
           router.replace('/(tabs)/home');
           return;
         }
-        if (!neon) return;
-        const { data } = await neon.auth.getSession();
+        if (!backend) return;
+        const { data } = await backend.auth.getSession();
         if (!active || !data.session) return;
 
         const remembered = await readPreference('tachireel.remember');
         if (remembered === '0') {
-          await neon.auth.signOut();
+          await backend.auth.signOut();
           return;
         }
 
-        const { data: profile } = await neon
+        const { data: profile } = await backend
           .from('profiles')
           .select('account_status')
           .eq('id', data.session.user.id)
@@ -75,7 +75,7 @@ export default function IndexScreen() {
         else if (profile?.account_status === 'deactivated' || profile?.account_status === 'banned') {
           router.replace('/(tabs)/settings');
         } else {
-          await neon.auth.signOut();
+          await backend.auth.signOut();
         }
       } catch {
         // Keep the public landing page available when the session check fails.
@@ -254,7 +254,7 @@ export default function IndexScreen() {
               Bring the moments that matter. Leave the noise behind.
             </Text>
             <View style={{ marginTop: 22 }}>
-              <ClayButton label="Get started — it's free" size="lg" iconRight="arrow-right" onPress={() => router.push('/auth')} />
+              <ClayButton label="Get started â€” it's free" size="lg" iconRight="arrow-right" onPress={() => router.push('/auth')} />
             </View>
           </ClayCard>
         </View>
@@ -315,7 +315,7 @@ export default function IndexScreen() {
           </View>
           <View style={{ width: '100%', maxWidth: 1240, alignSelf: 'center', paddingHorizontal: wide ? 40 : 20, paddingBottom: 24 }}>
             <View style={{ height: 1, backgroundColor: colors.line, marginBottom: 14 }} />
-            <Text style={[type.small, { color: colors.mutedLight, fontSize: 10 }]}>© {new Date().getFullYear()} TachiReel. Made for softer days.</Text>
+            <Text style={[type.small, { color: colors.mutedLight, fontSize: 10 }]}>Â© {new Date().getFullYear()} TachiReel. Made for softer days.</Text>
           </View>
         </View>
       </ScrollView>

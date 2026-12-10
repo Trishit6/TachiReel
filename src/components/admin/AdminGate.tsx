@@ -54,7 +54,7 @@ export function AdminGate({ children }: { children: ReactNode }) {
             (accountInactive
               ? 'This account is not active. Contact a Super Admin if you believe this is a mistake.'
               : isDemo
-                ? 'Preview mode does not grant administrator privileges. Connect Neon and sign in with an assigned staff account.'
+                ? 'Preview mode does not grant administrator privileges. Connect backend and sign in with an assigned staff account.'
                 : 'This account does not have an active administrator role.')
           }
           action={

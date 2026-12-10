@@ -1,4 +1,4 @@
-import type { NeonClient } from './neon';
+import { api, type BackendClient, requireBackend } from './convex';
 
 export type DeletionRequest = {
   id: string;
@@ -19,47 +19,46 @@ export type AccountNotice = {
 };
 
 /** Temporarily hide the account. The user stays signed in and can reactivate. */
-export async function deactivateMyAccount(client: NeonClient): Promise<void> {
-  const { error } = await client.rpc('deactivate_my_account');
-  if (error) throw error;
+export async function deactivateMyAccount(client: BackendClient | null): Promise<void> {
+  const backend = requireBackend(client);
+  await backend.mutation(api.lifecycle.deactivate_my_account, {});
 }
 
 /** Restore a self-deactivated account. Blocked while a deletion request is open. */
-export async function reactivateMyAccount(client: NeonClient): Promise<void> {
-  const { error } = await client.rpc('reactivate_my_account');
-  if (error) throw error;
+export async function reactivateMyAccount(client: BackendClient | null): Promise<void> {
+  const backend = requireBackend(client);
+  await backend.mutation(api.lifecycle.reactivate_my_account, {});
 }
 
 /** Start the deletion grace period. The account is deactivated immediately. */
-export async function requestAccountDeletion(client: NeonClient, reason: string): Promise<DeletionRequest> {
-  const { data, error } = await client.rpc('request_my_account_deletion', {
-    p_reason: reason.trim().slice(0, 1000),
-  });
-  if (error) throw error;
-  return data as DeletionRequest;
+export async function requestAccountDeletion(client: BackendClient | null, reason: string): Promise<DeletionRequest> {
+  const backend = requireBackend(client);
+  return (await backend.mutation(api.lifecycle.request_my_account_deletion, {
+    reason: reason.trim().slice(0, 1000),
+  })) as DeletionRequest;
 }
 
-export async function cancelAccountDeletion(client: NeonClient): Promise<void> {
-  const { error } = await client.rpc('cancel_my_account_deletion');
-  if (error) throw error;
+export async function cancelAccountDeletion(client: BackendClient | null): Promise<void> {
+  const backend = requireBackend(client);
+  await backend.mutation(api.lifecycle.cancel_my_account_deletion, {});
 }
 
-export async function fetchMyDeletionRequest(client: NeonClient): Promise<DeletionRequest | null> {
-  const { data, error } = await client.rpc('get_my_deletion_request');
-  if (error) throw error;
-  const rows = (data ?? []) as DeletionRequest[];
-  return rows[0] ?? null;
+export async function fetchMyDeletionRequest(client: BackendClient | null): Promise<DeletionRequest | null> {
+  const backend = requireBackend(client);
+  return (await backend.query(api.lifecycle.get_my_deletion_request, {})) as DeletionRequest | null;
 }
 
-export async function fetchMyNotices(client: NeonClient, limit = 30, offset = 0): Promise<AccountNotice[]> {
-  const { data, error } = await client.rpc('get_my_notices', { p_limit: limit, p_offset: offset });
-  if (error) throw error;
-  return (data ?? []) as AccountNotice[];
+export async function fetchMyNotices(client: BackendClient | null, limit = 30, offset = 0): Promise<AccountNotice[]> {
+  const backend = requireBackend(client);
+  const rows = (await backend.query(api.lifecycle.get_my_notices, {
+    limit: Math.min(limit + offset, 200),
+  })) as AccountNotice[];
+  return (rows ?? []).slice(offset, offset + limit);
 }
 
-export async function markNoticeRead(client: NeonClient, noticeId: string): Promise<void> {
-  const { error } = await client.rpc('mark_my_notice_read', { p_notice_id: noticeId });
-  if (error) throw error;
+export async function markNoticeRead(client: BackendClient | null, noticeId: string): Promise<void> {
+  const backend = requireBackend(client);
+  await backend.mutation(api.lifecycle.mark_my_notice_read, { notice_id: noticeId });
 }
 
 export function deletionStatusLine(request: DeletionRequest | null): string | null {

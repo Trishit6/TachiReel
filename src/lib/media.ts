@@ -1,11 +1,16 @@
 import { Platform } from 'react-native';
 import type { ImagePickerAsset } from 'expo-image-picker';
-import { neon, type NeonClient } from './neon';
+import { api, backend, isConvexConfigured, type BackendClient } from './convex';
 
 export type MediaBucket = 'avatars' | 'post-media' | 'support-attachments';
 
-const signUrl = process.env.EXPO_PUBLIC_MEDIA_SIGN_URL?.trim().replace(/\/$/, '');
-export const isMediaConfigured = Boolean(signUrl);
+/**
+ * Media now lives in Convex file storage. The old Cloudflare presign Worker
+ * (EXPO_PUBLIC_MEDIA_SIGN_URL) is gone: uploads POST the raw body to a
+ * one-shot URL from `api.media.generateUploadUrl`, and reads resolve storage
+ * ids through `api.media.getUrl`.
+ */
+export const isMediaConfigured = isConvexConfigured;
 
 const MIME_EXTENSIONS: Record<string, string> = {
   'image/jpeg': 'jpg',
@@ -41,81 +46,6 @@ export type UploadOptions = {
   signal?: AbortSignal;
 };
 
-export type MediaUsageBucket = { bucket: MediaBucket; objects: number; bytes: number };
-export type MediaUsageOrphan = { bucket: string; path: string; size: number; last_modified: string };
-export type MediaUsage = {
-  checked_at: string;
-  known_objects: number;
-  totals: { objects: number; bytes: number };
-  buckets: MediaUsageBucket[];
-  orphans: {
-    count: number;
-    counted: number;
-    bytes: number;
-    items: MediaUsageOrphan[];
-    /** Unreferenced objects still inside the upload grace window. */
-    pending?: number;
-    grace_hours?: number;
-    truncated: boolean;
-  };
-};
-
-type SignError = { error?: string; message?: string };
-
-function mediaError(payload: unknown, fallback: string): string {
-  if (payload && typeof payload === 'object') {
-    const value = (payload as SignError).error ?? (payload as SignError).message;
-    if (typeof value === 'string' && value) return value;
-  }
-  return fallback;
-}
-
-async function callSigner<T>(path: string, body: unknown): Promise<T> {
-  if (!signUrl) throw new Error('Media storage is not configured. Set EXPO_PUBLIC_MEDIA_SIGN_URL.');
-  const client = neon;
-  if (!client) throw new Error('Connect a Neon project before uploading media.');
-  const { data } = await client.auth.getSession();
-  const token = data.session?.access_token;
-  if (!token) throw new Error('You need to sign in to manage media.');
-  const response = await fetch(`${signUrl}${path}`, {
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${token}`,
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify(body),
-  });
-  const payload = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(mediaError(payload, `Media request failed (${response.status}).`));
-  return payload as T;
-}
-
-/**
- * Admin-only storage audit. The Worker verifies the session JWT and rechecks the
- * posts.view permission in Postgres before listing the bucket.
- */
-export async function fetchMediaUsage(): Promise<MediaUsage> {
-  return callSigner<MediaUsage>('/usage', {});
-}
-
-export type OrphanDeleteResult = {
-  deleted: number;
-  skipped: number;
-  failed: number;
-  deleted_keys: string[];
-  skipped_keys: string[];
-  failed_keys: string[];
-};
-
-/**
- * Ask the Worker to delete orphan candidates. The Worker rechecks posts.delete
- * and re-verifies every key against the database; referenced objects are
- * skipped even if the client sends them.
- */
-export async function deleteOrphanedMedia(keys: string[]): Promise<OrphanDeleteResult> {
-  return callSigner<OrphanDeleteResult>('/delete-orphans', { keys });
-}
-
 export function fileExtension(asset: ImagePickerAsset): string {
   const fromName = asset.fileName?.split('.').pop()?.toLowerCase();
   if (fromName && /^[a-z0-9]{2,5}$/.test(fromName)) return fromName;
@@ -132,6 +62,12 @@ export function validateAsset(asset: ImagePickerAsset): string | null {
   return null;
 }
 
+/**
+ * Read the bytes to send. S3 (the old path) rejected Blob/FormData on native,
+ * and React Native's fetch still cannot serialize a Blob body reliably, so
+ * native keeps the ArrayBuffer from `expo-file-system`'s File. Web sends the
+ * Blob/File directly.
+ */
 export async function readAssetBody(asset: ImagePickerAsset): Promise<Blob | ArrayBuffer> {
   if (Platform.OS === 'web') {
     if (asset.file) return asset.file;
@@ -143,78 +79,138 @@ export async function readAssetBody(asset: ImagePickerAsset): Promise<Blob | Arr
   return await new File(asset.uri).arrayBuffer();
 }
 
-export async function createUploadUrl(
-  bucket: MediaBucket,
-  path: string,
-  contentType: string,
-): Promise<{ url: string; path: string; key: string }> {
-  return callSigner('/sign-upload', { bucket, path, contentType });
+function requireMediaClient(client: BackendClient | null): BackendClient {
+  if (!client) throw new Error('Connect a Convex project in .env to use media storage.');
+  return client;
 }
 
+/** Ask the backend for a one-shot upload URL. */
+export async function createUploadUrl(
+  client: BackendClient | null = backend,
+  _bucket?: MediaBucket,
+  _path?: string,
+  _contentType?: string,
+): Promise<{ url: string }> {
+  const active = requireMediaClient(client);
+  const url: string = await active.mutation(api.media.generateUploadUrl, {});
+  if (!url) throw new Error('Could not create an upload link.');
+  return { url };
+}
+
+/** Resolve storage ids to readable URLs, skipping ids the caller may not see. */
 export async function createSignedUrls(
-  bucket: MediaBucket,
-  paths: (string | null | undefined)[],
-  expiresIn = 3600,
+  client: BackendClient | null,
+  _bucket: MediaBucket,
+  storageIds: (string | null | undefined)[],
 ): Promise<Record<string, string>> {
-  const unique = [...new Set(paths.filter((path): path is string => Boolean(path)))];
+  const unique = [...new Set(storageIds.filter((id): id is string => Boolean(id)))];
   if (unique.length === 0) return {};
-  const { urls } = await callSigner<{ urls: { path: string; url: string }[] }>('/sign-download', {
-    bucket,
-    paths: unique,
-    expiresIn,
-  });
+  const active = requireMediaClient(client);
+  const map = (await active.query(api.media.getUrl, { storageIds: unique })) as Record<string, string | null>;
   const result: Record<string, string> = {};
-  for (const item of urls ?? []) {
-    if (item.path && item.url) result[item.path] = item.url;
+  for (const id of unique) {
+    const url = map?.[id];
+    if (url) result[id] = url;
   }
   return result;
 }
 
 export async function createSignedUrl(
+  client: BackendClient | null,
   bucket: MediaBucket,
-  path: string,
-  expiresIn = 3600,
+  storageId: string,
 ): Promise<string> {
-  const urls = await createSignedUrls(bucket, [path], expiresIn);
-  const url = urls[path];
+  const urls = await createSignedUrls(client, bucket, [storageId]);
+  const url = urls[storageId];
   if (!url) throw new Error('Could not create a media link.');
   return url;
 }
 
-export async function deleteMedia(bucket: MediaBucket, paths: string[]): Promise<void> {
-  const unique = paths.filter(Boolean);
+/** Delete uploaded objects. `ids` are Convex storage ids (uploads return them). */
+export async function deleteMedia(
+  client: BackendClient | null,
+  _bucket: MediaBucket,
+  ids: (string | null | undefined)[],
+): Promise<void> {
+  const unique = ids.filter((id): id is string => Boolean(id));
   if (unique.length === 0) return;
-  await callSigner('/delete', { bucket, paths: unique });
+  const active = requireMediaClient(client);
+  await Promise.all(
+    unique.map(async (storageId) => {
+      try {
+        await active.mutation(api.media.deleteStorage, { storageId });
+      } catch {
+        // Already deleted or not owned by this caller; cleanup is best-effort.
+      }
+    }),
+  );
+}
+
+/** Point the signed-in user's avatar at an uploaded storage object. */
+export async function setAvatar(
+  client: BackendClient | null,
+  storageId: string,
+): Promise<{ avatar_url: string }> {
+  const active = requireMediaClient(client);
+  return active.mutation(api.media.setAvatar, { storageId });
 }
 
 /**
- * PUT a presigned object with progress + cancellation.
+ * Insert the post document for a finished upload. The post starts
+ * `sensitive_review_status: 'pending'` on the server, so it stays invisible in
+ * feeds until a staff moderation step flips it to `'safe'`.
+ */
+export async function savePostMedia(
+  client: BackendClient | null,
+  args: {
+    caption: string;
+    mediaType: 'image' | 'video';
+    mediaStorageId: string;
+    thumbnailStorageId?: string | null;
+    topic?: string | null;
+  },
+): Promise<string> {
+  const active = requireMediaClient(client);
+  const postId: string = await active.mutation(api.media.savePostMedia, {
+    caption: args.caption,
+    mediaType: args.mediaType,
+    mediaStorageId: args.mediaStorageId,
+    thumbnailStorageId: args.thumbnailStorageId ?? undefined,
+    topic: args.topic ?? undefined,
+  });
+  return postId;
+}
+
+/**
+ * POST a file body to the Convex upload URL with progress + cancellation.
  *
  * `fetch` cannot report request-body progress on React Native, so the actual
  * transfer uses XMLHttpRequest (available in both Hermes and browsers) and
  * falls back to fetch where XHR is unavailable.
  */
-function putObject(
+function postObject(
   url: string,
   body: Blob | ArrayBuffer,
   contentType: string,
   options: UploadOptions = {},
-): Promise<void> {
+): Promise<string> {
   if (options.signal?.aborted) return Promise.reject(new UploadCancelledError());
 
   if (typeof XMLHttpRequest === 'undefined') {
     return fetch(url, {
-      method: 'PUT',
+      method: 'POST',
       headers: { 'content-type': contentType },
       body: body as BodyInit,
       signal: options.signal,
-    }).then((response) => {
-      if (!response.ok) throw new Error(`Upload failed (${response.status}).`);
-      options.onProgress?.(1);
-    });
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`Upload failed (${response.status}).`);
+        options.onProgress?.(1);
+        return await response.text();
+      });
   }
 
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<string>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const signal = options.signal;
 
@@ -223,7 +219,7 @@ function putObject(
     };
     const onAbort = () => xhr.abort();
 
-    xhr.open('PUT', url);
+    xhr.open('POST', url);
     xhr.setRequestHeader('content-type', contentType);
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) {
@@ -234,7 +230,7 @@ function putObject(
       cleanup();
       if (xhr.status >= 200 && xhr.status < 300) {
         options.onProgress?.(1);
-        resolve();
+        resolve(xhr.responseText ?? '');
       } else {
         reject(new Error(`Upload failed (${xhr.status}).`));
       }
@@ -257,59 +253,97 @@ function putObject(
   });
 }
 
-export async function uploadFile(
-  userId: string,
-  bucket: MediaBucket,
-  path: string,
+/** Parse the storage id out of a finished upload's response body. */
+function parseStorageId(body: string): string {
+  try {
+    const parsed = JSON.parse(body) as { storageId?: string };
+    if (parsed.storageId) return parsed.storageId;
+  } catch {
+    // Not JSON — fall through to the error below.
+  }
+  throw new Error('The upload finished but the storage id could not be read. Please try again.');
+}
+
+/**
+ * PUT-free upload: get a one-shot URL from the backend, POST the raw body,
+ * return the Convex storage id. The id is the new "path" every consumer
+ * stores (media_key, avatar reference, attachment reference).
+ */
+async function uploadBody(
+  client: BackendClient | null,
   body: Blob | ArrayBuffer,
   contentType: string,
+  options: UploadOptions,
+): Promise<{ storageId: string; contentType: string }> {
+  const { url } = await createUploadUrl(client);
+  const response = await postObject(url, body, contentType, options);
+  return { storageId: parseStorageId(response), contentType };
+}
+
+export async function uploadFile(
+  client: BackendClient | null = backend,
+  _userId: string,
+  _bucket: MediaBucket = 'post-media',
+  _path = '',
+  body: Blob | ArrayBuffer = new Blob(),
+  contentType = 'application/octet-stream',
   options: UploadOptions = {},
 ): Promise<{ path: string; contentType: string }> {
-  const { url } = await createUploadUrl(bucket, path, contentType);
-  await putObject(url, body, contentType, options);
-  return { path, contentType };
+  const { storageId, storedContentType } = await (async () => {
+    const uploaded = await uploadBody(client, body, contentType, options);
+    return { storageId: uploaded.storageId, storedContentType: uploaded.contentType };
+  })();
+  return { path: storageId, contentType: storedContentType };
 }
 
 export async function uploadAsset(
-  _client: NeonClient,
-  userId: string,
+  client: BackendClient | null,
+  _userId: string,
   asset: ImagePickerAsset,
-  bucket: MediaBucket = 'post-media',
+  _bucket: MediaBucket = 'post-media',
   options: UploadOptions = {},
 ): Promise<{ path: string; contentType: string }> {
   const contentType = asset.mimeType ?? (asset.type === 'video' ? 'video/mp4' : 'image/jpeg');
-  const path = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${fileExtension(asset)}`;
-  const { url } = await createUploadUrl(bucket, path, contentType);
   const body = await readAssetBody(asset);
   if (options.signal?.aborted) throw new UploadCancelledError();
-  await putObject(url, body, contentType, options);
-  return { path, contentType };
+  const { storageId, storedContentType } = await (async () => {
+    const uploaded = await uploadBody(client, body, contentType, options);
+    return { storageId: uploaded.storageId, storedContentType: uploaded.contentType };
+  })();
+  return { path: storageId, contentType: storedContentType };
 }
-
-const AVATAR_URL_TTL_SECONDS = 60 * 60;
-const AVATAR_CACHE_MS = (AVATAR_URL_TTL_SECONDS - 5 * 60) * 1000;
 
 /**
- * Resolve the object path stored for an avatar.
- *
- * New rows hold the bare storage path. Rows written before the switch hold a full
- * signed URL; extract the key after `/avatars/` so it can be signed again.
- * External URLs (demo/legacy profile images) and local picker URIs return null.
+ * Upload an avatar and point the caller's profile at it in one step.
  */
-export function avatarPathFromStored(value: string | null | undefined): string | null {
-  if (!value) return null;
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(value)) return value.replace(/^\/+/, '').split('?')[0] || null;
-  if (!/^https?:\/\//i.test(value)) return null;
-  try {
-    const url = new URL(value);
-    const marker = '/avatars/';
-    const index = url.pathname.indexOf(marker);
-    if (index < 0) return null;
-    return decodeURIComponent(url.pathname.slice(index + marker.length)) || null;
-  } catch {
-    return null;
-  }
+export async function uploadAvatarAsset(
+  client: BackendClient | null,
+  asset: ImagePickerAsset,
+  options: UploadOptions = {},
+): Promise<{ avatar_url: string; storageId: string }> {
+  const uploaded = await uploadAsset(client, '', asset, 'avatars', options);
+  const { avatar_url } = await setAvatar(client, uploaded.path);
+  return { avatar_url, storageId: uploaded.path };
 }
+
+const AVATAR_CACHE_MS = 5 * 60 * 1000;
+
+/**
+ * Resolve the value stored on a profile to a displayable URL.
+ *
+ * New rows hold the Convex storage id (a bare string). Old rows may hold full
+ * http(s) URLs (legacy Neon signed URLs or external demo images) — those are
+ * returned as-is, local picker URIs are returned as-is too.
+ */
+export function avatarStorageIdFromStored(value: string | null | undefined): string | null {
+  if (!value) return null;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return null;
+  return value || null;
+}
+
+// Kept for compatibility with the old export surface; with Convex the stored
+// value either is a storage id (handled above) or a direct URL.
+export const avatarPathFromStored = avatarStorageIdFromStored;
 
 type AvatarRequest = {
   promise: Promise<string | null>;
@@ -324,48 +358,62 @@ let avatarTimer: ReturnType<typeof setTimeout> | null = null;
 
 function flushAvatarQueue(): void {
   avatarTimer = null;
-  const paths = avatarQueue;
+  const ids = avatarQueue;
   avatarQueue = [];
-  // The signer accepts at most 50 paths per request.
-  for (let start = 0; start < paths.length; start += 50) {
-    const batch = paths.slice(start, start + 50);
-    void createSignedUrls('avatars', batch, AVATAR_URL_TTL_SECONDS)
-      .then((urls) => {
-        for (const path of batch) {
-          const request = avatarRequests.get(path);
+  const client = backend;
+  if (!client) {
+    for (const id of ids) {
+      const request = avatarRequests.get(id);
+      if (!request) continue;
+      avatarRequests.delete(id);
+      request.resolve(null);
+    }
+    return;
+  }
+  // Convex accepts a large batch per query; keep chunks bounded anyway.
+  for (let start = 0; start < ids.length; start += 50) {
+    const batch = ids.slice(start, start + 50);
+    void client
+      .query(api.media.getUrl, { storageIds: batch })
+      .then((map: Record<string, string | null>) => {
+        for (const id of batch) {
+          const request = avatarRequests.get(id);
           if (!request) continue;
-          avatarRequests.delete(path);
-          const url = urls[path];
+          avatarRequests.delete(id);
+          const url = map?.[id];
           if (url) {
-            avatarCache.set(path, { url, expiresAt: Date.now() + AVATAR_CACHE_MS });
+            avatarCache.set(id, { url, expiresAt: Date.now() + AVATAR_CACHE_MS });
             request.resolve(url);
           } else {
             request.resolve(null);
           }
         }
       })
-      .catch((error) => {
-        for (const path of batch) {
-          const request = avatarRequests.get(path);
+      .catch((error: unknown) => {
+        for (const id of batch) {
+          const request = avatarRequests.get(id);
           if (!request) continue;
-          avatarRequests.delete(path);
+          avatarRequests.delete(id);
           request.reject(error);
         }
       });
   }
 }
 
-/** Sign an avatar path on read. Requests are deduplicated and batched. */
-export function resolveAvatarUrl(value: string | null | undefined): Promise<string | null> {
+/** Resolve an avatar storage id on read. Requests are deduplicated and batched. */
+export function resolveAvatarUrl(
+  value: string | null | undefined,
+  client: BackendClient | null = backend,
+): Promise<string | null> {
   if (!value) return Promise.resolve(null);
-  const path = avatarPathFromStored(value);
-  if (!path) return Promise.resolve(value);
+  const id = avatarStorageIdFromStored(value);
+  if (!id) return Promise.resolve(value);
 
-  const cached = avatarCache.get(path);
+  const cached = avatarCache.get(id);
   if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.url);
-  if (cached) avatarCache.delete(path);
+  if (cached) avatarCache.delete(id);
 
-  const existing = avatarRequests.get(path);
+  const existing = avatarRequests.get(id);
   if (existing) return existing.promise;
 
   let resolveRequest!: (url: string | null) => void;
@@ -374,14 +422,15 @@ export function resolveAvatarUrl(value: string | null | undefined): Promise<stri
     resolveRequest = resolve;
     rejectRequest = reject;
   });
-  avatarRequests.set(path, { promise, resolve: resolveRequest, reject: rejectRequest });
-  avatarQueue.push(path);
+  avatarRequests.set(id, { promise, resolve: resolveRequest, reject: rejectRequest });
+  avatarQueue.push(id);
   if (!avatarTimer) avatarTimer = setTimeout(flushAvatarQueue, 16);
+  void client; // the queue uses the shared singleton when one exists
   return promise;
 }
 
-/** Drop a cached signed avatar URL so the next read signs it again. */
+/** Drop a cached avatar URL so the next read resolves it again. */
 export function invalidateAvatarUrl(value: string | null | undefined): void {
-  const path = avatarPathFromStored(value);
-  if (path) avatarCache.delete(path);
+  const id = avatarStorageIdFromStored(value);
+  if (id) avatarCache.delete(id);
 }

@@ -6,7 +6,7 @@ import Feather from '@expo/vector-icons/Feather';
 import { TachiReelMark, TachiReelWordmark } from '../components/Brand';
 import { SemanticHeading } from '../components/SemanticHeading';
 import { Avatar, ClayButton, ClayCard, ClayInput, Notice } from '../components/ui';
-import { neon } from '../lib/neon';
+import { backend } from '../lib/convex';
 import { useTheme } from '../theme/theme';
 
 type ConsentStatus = 'pending' | 'approved' | 'declined' | 'expired';
@@ -42,7 +42,7 @@ export default function GuardianConsentScreen() {
   const [outcome, setOutcome] = useState<ConsentOutcome>(null);
 
   useEffect(() => {
-    const client = neon;
+    const client = backend;
     if (!lookupToken || !client) return;
     let active = true;
     void (async () => {
@@ -89,7 +89,7 @@ export default function GuardianConsentScreen() {
   };
 
   const respond = async (decision: 'approve' | 'decline') => {
-    const client = neon;
+    const client = backend;
     if (!client || !lookupToken) return;
     if (decision === 'approve' && guardianName.trim().length < 2) {
       setError('Enter your full name to confirm consent.');
@@ -145,14 +145,14 @@ export default function GuardianConsentScreen() {
               </View>
             </View>
 
-            {!neon ? (
+            {!backend ? (
               <ClayCard style={{ padding: 24, alignItems: 'center', gap: 12 }}>
                 <View style={{ width: 66, height: 66, borderRadius: 24, backgroundColor: colors.mintSoft, alignItems: 'center', justifyContent: 'center' }}>
                   <Feather name="shield" size={28} color={colors.success} />
                 </View>
                 <SemanticHeading style={[type.h2, { color: colors.ink, textAlign: 'center' }]}>Consent review is offline.</SemanticHeading>
                 <Text style={[type.small, { color: colors.muted, textAlign: 'center' }]}>
-                  Set EXPO_PUBLIC_NEON_URL in the .env file to review guardian consent requests.
+                  Set EXPO_PUBLIC_CONVEX_URL in the .env file to review guardian consent requests.
                 </Text>
                 <ClayButton label="Back to sign in" variant="secondary" onPress={() => router.replace('/auth')} />
               </ClayCard>
@@ -198,7 +198,7 @@ export default function GuardianConsentScreen() {
               <ClayCard style={{ padding: 24, alignItems: 'center', gap: 10 }}>
                 <SemanticHeading visuallyHidden>Guardian consent request</SemanticHeading>
                 <ActivityIndicator color={colors.accent} />
-                <Text style={[type.small, { color: colors.muted }]}>Loading consent request…</Text>
+                <Text style={[type.small, { color: colors.muted }]}>Loading consent requestâ€¦</Text>
               </ClayCard>
             ) : !request ? (
               resultCard(
@@ -254,7 +254,7 @@ export default function GuardianConsentScreen() {
                   <View style={{ gap: 7, marginTop: 14 }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
                       <Feather name="mail" size={12} color={colors.muted} />
-                      <Text style={[type.small, { color: colors.muted, fontSize: 10 }]}>Guardian email · {request.guardian_email}</Text>
+                      <Text style={[type.small, { color: colors.muted, fontSize: 10 }]}>Guardian email Â· {request.guardian_email}</Text>
                     </View>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
                       <Feather name="clock" size={12} color={colors.muted} />
@@ -277,7 +277,7 @@ export default function GuardianConsentScreen() {
                   />
                   {error ? <View style={{ marginTop: 10 }}><Notice text={error} tone="error" /></View> : null}
                   <View style={{ marginTop: 12, gap: 8 }}>
-                    <ClayButton label={submitting ? 'Recording…' : 'Approve consent'} full iconRight="check" loading={submitting} onPress={() => void respond('approve')} />
+                    <ClayButton label={submitting ? 'Recordingâ€¦' : 'Approve consent'} full iconRight="check" loading={submitting} onPress={() => void respond('approve')} />
                     <ClayButton label="Decline request" full variant="danger" onPress={() => void respond('decline')} />
                   </View>
                   <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, textAlign: 'center', marginTop: 10 }]}>

@@ -1,4 +1,4 @@
-import type { NeonClient } from './neon';
+import { api, type BackendClient, requireBackend } from './convex';
 import { formatRelativeTime } from './format';
 
 export type Conversation = {
@@ -31,11 +31,10 @@ export type Message = {
   created_at: string;
 };
 
-export async function fetchConversations(client: NeonClient, userId: string): Promise<Conversation[]> {
-  const { data, error } = await client.rpc('get_my_conversations');
-  if (error) throw error;
-  const rows = (data ?? []) as ConversationRow[];
-  return rows.map((row) => {
+export async function fetchConversations(client: BackendClient | null, userId: string): Promise<Conversation[]> {
+  const backend = requireBackend(client);
+  const rows = (await backend.query(api.messages.get_my_conversations, {})) as ConversationRow[];
+  return (rows ?? []).map((row) => {
     const isMine = Boolean(row.last_message_sender_id && row.last_message_sender_id === userId);
     return {
       id: row.conversation_id,
@@ -50,41 +49,34 @@ export async function fetchConversations(client: NeonClient, userId: string): Pr
   });
 }
 
-export async function fetchConversation(client: NeonClient, userId: string, id: string): Promise<Conversation | null> {
+export async function fetchConversation(client: BackendClient | null, userId: string, id: string): Promise<Conversation | null> {
   const conversations = await fetchConversations(client, userId);
   return conversations.find((conversation) => conversation.id === id) ?? null;
 }
 
-export async function fetchMessages(client: NeonClient, conversationId: string): Promise<Message[]> {
-  const { data, error } = await client
-    .from('messages')
-    .select('id, sender_id, body, created_at')
-    .eq('conversation_id', conversationId)
-    .order('created_at', { ascending: true })
-    .limit(300);
-  if (error) throw error;
-  return (data ?? []) as Message[];
+export async function fetchMessages(client: BackendClient | null, conversationId: string): Promise<Message[]> {
+  const backend = requireBackend(client);
+  const result = (await backend.query(api.messages.fetch_messages, {
+    conversation_id: conversationId,
+    limit: 200,
+  })) as { messages: Message[]; next_cursor: number | null };
+  return result.messages ?? [];
 }
 
-export async function sendMessage(client: NeonClient, conversationId: string, senderId: string, body: string): Promise<Message> {
-  const { data, error } = await client
-    .from('messages')
-    .insert({ conversation_id: conversationId, sender_id: senderId, body: body.trim() })
-    .select('id, sender_id, body, created_at')
-    .single();
-  if (error) throw error;
-  return data as Message;
+export async function sendMessage(client: BackendClient | null, conversationId: string, senderId: string, body: string): Promise<Message> {
+  const backend = requireBackend(client);
+  void senderId; // the server derives the sender from the auth session
+  return (await backend.mutation(api.messages.send_message, {
+    conversation_id: conversationId,
+    body,
+  })) as Message;
 }
 
-export async function startConversation(client: NeonClient, peerId: string): Promise<string> {
-  const { data, error } = await client.rpc('start_conversation', { peer_profile_id: peerId });
-  if (error) {
-    if (error.code === '42883' || /start_conversation/i.test(error.message)) {
-      throw new Error('Starting new conversations needs the latest neon/schema.sql (start_conversation RPC).');
-    }
-    throw error;
-  }
-  return data as string;
+export async function startConversation(client: BackendClient | null, peerId: string): Promise<string> {
+  const backend = requireBackend(client);
+  return (await backend.mutation(api.messages.start_conversation, {
+    peer_profile_id: peerId,
+  })) as string;
 }
 
 export function activeRecently(iso: string, now = Date.now()): boolean {

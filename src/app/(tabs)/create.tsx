@@ -17,7 +17,7 @@ import Feather from '@expo/vector-icons/Feather';
 import { ClayButton, ClayCard, ClayInput, Chip, Dialog, Notice, PageHeader, PressableScale } from '../../components/ui';
 import { useSession } from '../../lib/session';
 import { readPreference, writePreference } from '../../lib/storage';
-import { neon } from '../../lib/neon';
+import { backend } from '../../lib/convex';
 import { deleteMedia } from '../../lib/media';
 import { isUploadCancelled, uploadAsset, validateAsset } from '../../lib/upload';
 import { DEFAULT_MEDIA_QUALITY, MEDIA_QUALITY_OPTIONS, prepareAssetForUpload, type MediaQuality } from '../../lib/media-quality';
@@ -121,7 +121,7 @@ export default function CreateScreen() {
   /** Capture with the system camera; permission is requested only on demand. */
   const captureMedia = async (kind: PostType = postType) => {
     if (Platform.OS === 'web') {
-      setFeedback({ tone: 'info', text: 'Use your browser’s file picker to add media on the web.' });
+      setFeedback({ tone: 'info', text: 'Use your browserâ€™s file picker to add media on the web.' });
       return;
     }
     const permission = await ImagePicker.requestCameraPermissionsAsync();
@@ -147,12 +147,12 @@ export default function CreateScreen() {
       setFeedback({ tone: 'error', text: 'Add a caption so people know what they are looking at.' });
       return;
     }
-    if (!neon || !userId) {
+    if (!backend || !userId) {
       setFeedback({
         tone: 'error',
         text: isDemo
-          ? 'Preview mode cannot publish. Connect Neon and log in with a real account to share.'
-          : 'Set EXPO_PUBLIC_NEON_URL to publish posts.',
+          ? 'Preview mode cannot publish. Connect backend and log in with a real account to share.'
+          : 'Set EXPO_PUBLIC_CONVEX_URL to publish posts.',
       });
       return;
     }
@@ -170,7 +170,7 @@ export default function CreateScreen() {
         return;
       }
       setStage('uploading');
-      const uploaded = await uploadAsset(neon, userId, prepared, 'post-media', {
+      const uploaded = await uploadAsset(backend, userId, prepared, 'post-media', {
         onProgress: setProgress,
         signal: controller.signal,
       });
@@ -184,11 +184,11 @@ export default function CreateScreen() {
         visibility: effectiveVisibility,
         topic,
       };
-      let { error: insertError } = await neon.from('posts').insert(payload);
+      let { error: insertError } = await backend.from('posts').insert(payload);
       if (insertError && /topic/i.test(insertError.message)) {
         const legacy = { ...payload } as { topic?: string | null };
         delete legacy.topic;
-        const retry = await neon.from('posts').insert(legacy);
+        const retry = await backend.from('posts').insert(legacy);
         insertError = retry.error;
       }
       if (insertError) throw insertError;
@@ -241,11 +241,11 @@ export default function CreateScreen() {
   };
 
   const publishLabel = stage === 'preparing'
-    ? 'Preparing media…'
+    ? 'Preparing mediaâ€¦'
     : stage === 'uploading'
-      ? `Uploading ${Math.round(progress * 100)}%…`
+      ? `Uploading ${Math.round(progress * 100)}%â€¦`
       : stage === 'saving'
-        ? 'Sharing your moment…'
+        ? 'Sharing your momentâ€¦'
         : 'Publish post';
   const canPublish = Boolean(media) && Boolean(caption.trim()) && !stage;
 
@@ -273,7 +273,7 @@ export default function CreateScreen() {
                     <View style={{ width: 62, height: 62, borderRadius: 22, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' }}>
                       <Feather name="play" size={24} color={colors.ink} />
                     </View>
-                    <Text style={[type.small, { color: colors.white }]}>Video selected · tap to replace</Text>
+                    <Text style={[type.small, { color: colors.white }]}>Video selected Â· tap to replace</Text>
                   </View>
                 ) : (
                   <Image source={{ uri: media.uri }} style={{ width: '100%', height: '100%' }} contentFit="cover" transition={200} />
@@ -312,7 +312,7 @@ export default function CreateScreen() {
                     <ClayButton label={postType === 'video' ? 'Record video' : 'Take photo'} icon="camera" size="sm" variant="secondary" onPress={() => void captureMedia()} />
                   ) : null}
                 </View>
-                <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, marginTop: 12 }]}>JPG, PNG, WEBP, MP4 or MOV · up to 50 MB</Text>
+                <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, marginTop: 12 }]}>JPG, PNG, WEBP, MP4 or MOV Â· up to 50 MB</Text>
               </View>
             )}
           </View>
@@ -324,10 +324,10 @@ export default function CreateScreen() {
               <ActivityIndicator size="small" color={colors.accent} />
               <Text style={[type.small, { color: colors.accent, flex: 1 }]}>
                 {stage === 'preparing'
-                  ? 'Resizing your media…'
+                  ? 'Resizing your mediaâ€¦'
                   : stage === 'uploading'
-                    ? `Uploading your media… ${Math.round(progress * 100)}%`
-                    : 'Saving your post…'}
+                    ? `Uploading your mediaâ€¦ ${Math.round(progress * 100)}%`
+                    : 'Saving your postâ€¦'}
               </Text>
               {stage !== 'saving' ? (
                 <Pressable onPress={cancelUpload} accessibilityRole="button" accessibilityLabel="Cancel upload" hitSlop={8}>
@@ -415,7 +415,7 @@ export default function CreateScreen() {
         ) : (
           <Notice
             tone="info"
-            text="Videos upload at the resolution your camera or library recorded — this build does not re-encode video on the device."
+            text="Videos upload at the resolution your camera or library recorded â€” this build does not re-encode video on the device."
           />
         )}
       </ClayCard>
@@ -500,7 +500,7 @@ export default function CreateScreen() {
         disabled={!canPublish}
         onPress={() => void publish()}
       />
-      {isDemo ? <Notice text="Preview mode: the composer is fully interactive, but publishing needs a real Neon account." /> : null}
+      {isDemo ? <Notice text="Preview mode: the composer is fully interactive, but publishing needs a real backend account." /> : null}
       <Text style={[type.small, { color: colors.muted, textAlign: 'center', fontSize: 9 }]}>
         Every post goes through a safety review before it appears in feeds.
       </Text>

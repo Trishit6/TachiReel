@@ -18,7 +18,7 @@ import {
   requestAccountDeletion,
   type DeletionRequest,
 } from '../../lib/lifecycle';
-import { neon } from '../../lib/neon';
+import { backend } from '../../lib/convex';
 import { ROUTES } from '../../lib/routes';
 import { loadPlaybackPrefs, savePlaybackPrefs, DEFAULT_PLAYBACK_PREFS, type PlaybackPrefs } from '../../lib/playback';
 import { useTheme, type ThemeMode } from '../../theme/theme';
@@ -82,9 +82,9 @@ export default function SettingsScreen() {
   }, []);
 
   useEffect(() => {
-    if (!neon || !userId || isDemoMode) return;
+    if (!backend || !userId || isDemoMode) return;
     let active = true;
-    void fetchBlockedUsers(neon)
+    void fetchBlockedUsers(backend)
       .then((users) => {
         if (active) setBlockedUsers(users);
       })
@@ -101,7 +101,7 @@ export default function SettingsScreen() {
 
   useEffect(() => {
     let active = true;
-    void loadPlaybackPrefs(isDemoMode ? null : neon, isDemoMode ? null : userId)
+    void loadPlaybackPrefs(isDemoMode ? null : backend, isDemoMode ? null : userId)
       .then((prefs) => { if (active) setPlayback(prefs); })
       .finally(() => { if (active) setPlaybackLoading(false); });
     return () => { active = false; };
@@ -111,17 +111,17 @@ export default function SettingsScreen() {
     setSaving(key);
     setNotice(null);
     if (isDemoMode) {
-      setNotice({ tone: 'info', text: 'Preview mode: privacy changes are validated but need a connected Neon project to save.' });
+      setNotice({ tone: 'info', text: 'Preview mode: privacy changes are validated but need a connected backend project to save.' });
       setSaving(null);
       return;
     }
-    if (!neon || !userId) {
+    if (!backend || !userId) {
       setNotice({ tone: 'error', text: 'Log in to change privacy settings.' });
       setSaving(null);
       return;
     }
     try {
-      const { error } = await neon.from('profiles').update(patch).eq('id', userId);
+      const { error } = await backend.from('profiles').update(patch).eq('id', userId);
       if (error) throw error;
       await refresh();
       setNotice({ tone: 'success', text: 'Privacy settings updated.' });
@@ -141,17 +141,17 @@ export default function SettingsScreen() {
     setNotice(null);
     if (isDemoMode) {
       setVisibility(isPrivate ? 'private' : 'public');
-      setNotice({ tone: 'info', text: 'Preview mode: privacy changes are validated but need a connected Neon project to save.' });
+      setNotice({ tone: 'info', text: 'Preview mode: privacy changes are validated but need a connected backend project to save.' });
       setSaving(null);
       return;
     }
-    if (!neon || !userId) {
+    if (!backend || !userId) {
       setNotice({ tone: 'error', text: 'Log in to change privacy settings.' });
       setSaving(null);
       return;
     }
     try {
-      const { error } = await neon.rpc('set_my_privacy', { p_private: isPrivate });
+      const { error } = await backend.rpc('set_my_privacy', { p_private: isPrivate });
       if (error) throw error;
       setVisibility(isPrivate ? 'private' : 'public');
       await refresh();
@@ -193,10 +193,10 @@ export default function SettingsScreen() {
       return;
     }
     if (isDemoMode) {
-      setNotice({ tone: 'info', text: 'Preview mode: password changes need a connected Neon project.' });
+      setNotice({ tone: 'info', text: 'Preview mode: password changes need a connected backend project.' });
       return;
     }
-    if (!neon) return;
+    if (!backend) return;
     setSaving('password');
     try {
       await changePassword(currentPassword, newPassword);
@@ -213,25 +213,25 @@ export default function SettingsScreen() {
 
   const signOutEverywhere = async () => {
     setGlobalOpen(false);
-    if (neon) await revokeAllSessions().catch(() => undefined);
+    if (backend) await revokeAllSessions().catch(() => undefined);
     await signOut();
   };
 
   useEffect(() => {
-    if (!neon || !userId || isDemoMode) return;
+    if (!backend || !userId || isDemoMode) return;
     let active = true;
-    void fetchMyDeletionRequest(neon)
+    void fetchMyDeletionRequest(backend)
       .then((request) => { if (active) setDeletionRequest(request); })
       .catch(() => undefined);
     return () => { active = false; };
   }, [userId]);
 
   const removeBlock = async (user: BlockedUser) => {
-    if (!neon) return;
+    if (!backend) return;
     setUnblockingId(user.id);
     setNotice(null);
     try {
-      await unblockUser(neon, user.id);
+      await unblockUser(backend, user.id);
       setBlockedUsers((current) => current.filter((item) => item.id !== user.id));
       setNotice({ tone: 'success', text: `@${user.username} is unblocked.` });
     } catch (error) {
@@ -248,13 +248,13 @@ export default function SettingsScreen() {
     }
     if (isDemoMode) {
       setDeleteOpen(false);
-      setNotice({ tone: 'info', text: 'Preview mode: account deletion needs a connected Neon project.' });
+      setNotice({ tone: 'info', text: 'Preview mode: account deletion needs a connected backend project.' });
       return;
     }
-    if (!neon) return;
+    if (!backend) return;
     setSaving('delete');
     try {
-      const request = await requestAccountDeletion(neon, '');
+      const request = await requestAccountDeletion(backend, '');
       setDeletionRequest(request);
       setDeleteOpen(false);
       setDeleteConfirm('');
@@ -269,10 +269,10 @@ export default function SettingsScreen() {
   };
 
   const cancelDeletion = async () => {
-    if (!neon) return;
+    if (!backend) return;
     setSaving('cancel-delete');
     try {
-      await cancelAccountDeletion(neon);
+      await cancelAccountDeletion(backend);
       setDeletionRequest(null);
       await refresh();
       setNotice({ tone: 'success', text: 'Deletion cancelled. Your account is active again.' });
@@ -286,13 +286,13 @@ export default function SettingsScreen() {
   const deactivateAccount = async () => {
     if (isDemoMode) {
       setDeactivateOpen(false);
-      setNotice({ tone: 'info', text: 'Preview mode: deactivation needs a connected Neon project.' });
+      setNotice({ tone: 'info', text: 'Preview mode: deactivation needs a connected backend project.' });
       return;
     }
-    if (!neon) return;
+    if (!backend) return;
     setSaving('deactivate');
     try {
-      await deactivateMyAccount(neon);
+      await deactivateMyAccount(backend);
       setDeactivateOpen(false);
       await refresh();
       setNotice({ tone: 'success', text: 'Account deactivated. Reactivate whenever you are ready.' });
@@ -304,10 +304,10 @@ export default function SettingsScreen() {
   };
 
   const reactivateAccount = async () => {
-    if (!neon) return;
+    if (!backend) return;
     setSaving('reactivate');
     try {
-      await reactivateMyAccount(neon);
+      await reactivateMyAccount(backend);
       setReactivateOpen(false);
       await refresh();
       setNotice({ tone: 'success', text: 'Welcome back. Your account is active again.' });
@@ -417,9 +417,9 @@ export default function SettingsScreen() {
             <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 14 }} />
             <Text style={[type.tiny, { color: colors.muted, marginBottom: 8 }]}>Blocked accounts</Text>
             {isDemoMode ? (
-              <Text style={[type.small, { color: colors.muted, fontSize: 10 }]}>Preview mode: blocked accounts need a connected Neon project.</Text>
+              <Text style={[type.small, { color: colors.muted, fontSize: 10 }]}>Preview mode: blocked accounts need a connected backend project.</Text>
             ) : blockedLoading ? (
-              <Text style={[type.small, { color: colors.muted, fontSize: 10 }]}>Loading blocked accounts…</Text>
+              <Text style={[type.small, { color: colors.muted, fontSize: 10 }]}>Loading blocked accountsâ€¦</Text>
             ) : blockedUsers.length === 0 ? (
               <Text style={[type.small, { color: colors.muted, fontSize: 10 }]}>You have not blocked anyone.</Text>
             ) : (
@@ -529,7 +529,7 @@ export default function SettingsScreen() {
               onToggle={() => {
                 const next = { ...playback, muted: !playback.muted };
                 setPlayback(next);
-                void savePlaybackPrefs(isDemoMode ? null : neon, isDemoMode ? null : userId, next).catch(() => undefined);
+                void savePlaybackPrefs(isDemoMode ? null : backend, isDemoMode ? null : userId, next).catch(() => undefined);
               }}
             />
             <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 14 }} />
@@ -542,7 +542,7 @@ export default function SettingsScreen() {
               onToggle={() => {
                 const next = { ...playback, autoplay: !playback.autoplay };
                 setPlayback(next);
-                void savePlaybackPrefs(isDemoMode ? null : neon, isDemoMode ? null : userId, next).catch(() => undefined);
+                void savePlaybackPrefs(isDemoMode ? null : backend, isDemoMode ? null : userId, next).catch(() => undefined);
               }}
             />
             <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 14 }} />
@@ -555,7 +555,7 @@ export default function SettingsScreen() {
               onToggle={() => {
                 const next = { ...playback, dataSaver: !playback.dataSaver };
                 setPlayback(next);
-                void savePlaybackPrefs(isDemoMode ? null : neon, isDemoMode ? null : userId, next).catch(() => undefined);
+                void savePlaybackPrefs(isDemoMode ? null : backend, isDemoMode ? null : userId, next).catch(() => undefined);
               }}
             />
             <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 14 }} />
@@ -568,13 +568,13 @@ export default function SettingsScreen() {
               onToggle={() => {
                 const next = { ...playback, sounds: !playback.sounds };
                 setPlayback(next);
-                void savePlaybackPrefs(isDemoMode ? null : neon, isDemoMode ? null : userId, next).catch(() => undefined);
+                void savePlaybackPrefs(isDemoMode ? null : backend, isDemoMode ? null : userId, next).catch(() => undefined);
               }}
             />
             <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 14 }} />
             <Text style={[type.tiny, { color: colors.muted, marginBottom: 8 }]}>Default volume</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <Pressable onPress={() => { const next = { ...playback, muted: !playback.muted }; setPlayback(next); void savePlaybackPrefs(isDemoMode ? null : neon, isDemoMode ? null : userId, next).catch(() => undefined); }} accessibilityRole="button" accessibilityLabel={playback.muted ? 'Unmute' : 'Mute'}>
+              <Pressable onPress={() => { const next = { ...playback, muted: !playback.muted }; setPlayback(next); void savePlaybackPrefs(isDemoMode ? null : backend, isDemoMode ? null : userId, next).catch(() => undefined); }} accessibilityRole="button" accessibilityLabel={playback.muted ? 'Unmute' : 'Mute'}>
                 <Feather name={playback.muted ? 'volume-x' : playback.volume < 0.5 ? 'volume-1' : 'volume-2'} size={16} color={colors.inkSoft} />
               </Pressable>
               <View style={{ flex: 1, height: 6, borderRadius: 6, backgroundColor: colors.line, overflow: 'hidden' }}>
@@ -584,7 +584,7 @@ export default function SettingsScreen() {
             </View>
             <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
               {[0, 0.25, 0.5, 0.75, 1].map((v) => (
-                <PressableScale key={v} onPress={() => { const next = { ...playback, volume: v, muted: v === 0 ? true : playback.muted && v > 0 ? false : playback.muted }; setPlayback(next); void savePlaybackPrefs(isDemoMode ? null : neon, isDemoMode ? null : userId, next).catch(() => undefined); }} accessibilityLabel={`Set volume ${Math.round(v*100)} percent`}>
+                <PressableScale key={v} onPress={() => { const next = { ...playback, volume: v, muted: v === 0 ? true : playback.muted && v > 0 ? false : playback.muted }; setPlayback(next); void savePlaybackPrefs(isDemoMode ? null : backend, isDemoMode ? null : userId, next).catch(() => undefined); }} accessibilityLabel={`Set volume ${Math.round(v*100)} percent`}>
                   <View style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 10, borderWidth: 1, borderColor: Math.abs(playback.volume - v) < 0.01 ? colors.accent : colors.line, backgroundColor: Math.abs(playback.volume - v) < 0.01 ? colors.accentSoft : colors.surface }}>
                     <Text style={[type.tiny, { color: Math.abs(playback.volume - v) < 0.01 ? colors.accent : colors.muted }]}>{Math.round(v * 100)}%</Text>
                   </View>
@@ -629,14 +629,14 @@ export default function SettingsScreen() {
                 </View>
               </View>
               <Text style={[type.small, { color: colors.mutedLight, fontSize: 9 }]}>
-                Connecting Google or Apple needs an OAuth provider configured in Neon Auth. Until then, email and password is the supported sign-in method.
+                Connecting Google or Apple needs an OAuth provider configured in backend Auth. Until then, email and password is the supported sign-in method.
               </Text>
             </View>
           </SettingsCard>
 
           <SettingsCard icon="alert-triangle" title="Your data" subtitle="A clear view of what you control.">
             <Text style={[type.small, { color: colors.muted }]}>
-              Your posts, comments, likes, follows, and messages are stored in your Neon project. You can edit or delete your own posts and comments at any time. Deleting your account removes your profile, posts, media records, messages, follows, and reports after a short grace period.
+              Your posts, comments, likes, follows, and messages are stored in your backend project. You can edit or delete your own posts and comments at any time. Deleting your account removes your profile, posts, media records, messages, follows, and reports after a short grace period.
             </Text>
 
             {profile?.account_status === 'deactivated' ? (
@@ -688,7 +688,7 @@ export default function SettingsScreen() {
       </View>
 
       <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, textAlign: 'center' }]}>
-        TachiReel · {Platform.OS === 'web' ? 'Web' : Platform.OS} · {isDemo ? 'Preview mode' : 'Connected to Neon'}
+        TachiReel Â· {Platform.OS === 'web' ? 'Web' : Platform.OS} Â· {isDemo ? 'Preview mode' : 'Connected to backend'}
       </Text>
 
       <Dialog
