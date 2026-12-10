@@ -1,5 +1,6 @@
 import { useEffect, useState, type PropsWithChildren } from 'react';
 import { Animated, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { useQuery } from 'convex/react';
 import { usePathname, useRouter, useSegments, type Href } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -20,6 +21,7 @@ import { ROUTES } from '../lib/routes';
 import { getSearchSuggestions, type SearchSuggestion } from '../lib/search';
 import { readPreference, readPreferenceSync, writePreference } from '../lib/storage';
 import { useSession } from '../lib/session';
+import { api } from '../lib/convex';
 import { surfaceTransition, useTheme } from '../theme/theme';
 
 type NavItem = { label: string; icon: IconName; href: Href };
@@ -40,6 +42,7 @@ const NAV: NavItem[] = [
 const MOBILE_NAV: NavItem[] = [
   { label: 'Home', icon: 'home', href: ROUTES.home },
   { label: 'Discover', icon: 'compass', href: ROUTES.discover },
+  { label: 'Inbox', icon: 'message-circle', href: ROUTES.inbox },
   { label: 'Create', icon: 'plus-square', href: ROUTES.create },
   { label: 'Reelyx', icon: 'film', href: ROUTES.reelyx },
   { label: 'Profile', icon: 'user', href: ROUTES.profile },
@@ -277,7 +280,9 @@ const SEARCH_ICONS: Record<SearchSuggestion['group'], IconName> = {
 
 function TopNav({ compact }: { compact: boolean }) {
   const { colors, radii, type, resolved, toggleTheme } = useTheme();
-  const { profile } = useSession();
+  const { profile, userId, isDemo } = useSession();
+  const notifications = useQuery(api.notifications.get_my_notifications, userId && !isDemo ? {} : 'skip');
+  const unreadNotifications = notifications?.unread_count ?? 0;
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { show } = useToast();
@@ -481,7 +486,14 @@ function TopNav({ compact }: { compact: boolean }) {
             show(`${resolved === 'dark' ? 'Light' : 'Dark'} appearance`, 'info');
           }}
         />
-        <IconButton icon="bell" label="Notifications" variant="ghost" size={38} onPress={() => router.push(ROUTES.notifications)} />
+        <View style={{ position: 'relative' }}>
+          <IconButton icon="bell" label="Notifications" variant="ghost" size={38} onPress={() => router.push(ROUTES.notifications)} />
+          {unreadNotifications > 0 ? (
+            <View style={{ position: 'absolute', right: 0, top: 0, minWidth: 15, height: 15, borderRadius: 8, paddingHorizontal: 3, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.danger }}>
+              <Text style={{ color: colors.accentContrast, fontSize: 8, fontWeight: '700' }}>{unreadNotifications > 99 ? '99+' : unreadNotifications}</Text>
+            </View>
+          ) : null}
+        </View>
         <ProfileMenu
           label="Account menu"
           align="right"
@@ -497,9 +509,14 @@ function TopNav({ compact }: { compact: boolean }) {
 
 function MobileNav() {
   const { type, reduceMotion } = useTheme();
+  const { userId, isDemo } = useSession();
+  const conversations = useQuery(api.messages.get_my_conversations, userId && !isDemo ? {} : 'skip');
   const router = useRouter();
   const isActive = useActiveRoute();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const itemWidth = Math.max(42, Math.floor((width - 16) / MOBILE_NAV.length));
+  const unreadMessages = (conversations ?? []).reduce((total, conversation) => total + conversation.unread_count, 0);
   // Reelyx-reference bar: dark translucent surface, muted inactive, red active/create.
   const barBg = 'rgba(20, 18, 18, 0.94)';
   const barBorder = 'rgba(255,255,255,0.08)';
@@ -532,12 +549,12 @@ function MobileNav() {
               onPress={() => router.push(item.href)}
               accessibilityLabel="Create"
               accessibilityRole="button"
-              style={({ pressed }) => ({ alignItems: 'center', width: 68, marginTop: -18, opacity: pressed ? 0.86 : 1 })}
+              style={({ pressed }) => ({ alignItems: 'center', width: itemWidth, marginTop: -14, opacity: pressed ? 0.86 : 1 })}
             >
               <View
                 style={{
-                  width: 52,
-                  height: 44,
+                  width: Math.min(48, itemWidth - 4),
+                  height: 40,
                   borderRadius: 14,
                   backgroundColor: reelRed,
                   alignItems: 'center',
@@ -560,15 +577,22 @@ function MobileNav() {
             accessibilityState={{ selected: active }}
             style={({ pressed }) => ({
               alignItems: 'center',
-              width: 64,
+              width: itemWidth,
               minHeight: 52,
               justifyContent: 'flex-end',
               opacity: pressed ? 0.82 : 1,
               paddingBottom: 2,
             })}
           >
-            <Feather name={item.icon} size={22} color={active ? activeColor : inactive} />
-            <Text style={[type.tiny, { fontSize: 10, color: active ? activeColor : inactive, marginTop: 4, fontFamily: active ? 'PlusJakartaSans_600SemiBold' : 'PlusJakartaSans_500Medium' }]}>{item.label}</Text>
+            <View>
+              <Feather name={item.icon} size={22} color={active ? activeColor : inactive} />
+              {item.label === 'Inbox' && unreadMessages > 0 ? (
+                <View style={{ position: 'absolute', right: -9, top: -6, minWidth: 15, height: 15, borderRadius: 8, paddingHorizontal: 3, alignItems: 'center', justifyContent: 'center', backgroundColor: reelRed }}>
+                  <Text style={{ color: '#F5F1E9', fontSize: 8, fontWeight: '700' }}>{unreadMessages > 99 ? '99+' : unreadMessages}</Text>
+                </View>
+              ) : null}
+            </View>
+            <Text numberOfLines={1} style={[type.tiny, { fontSize: width < 360 ? 8 : 9, color: active ? activeColor : inactive, marginTop: 4, fontFamily: active ? 'PlusJakartaSans_600SemiBold' : 'PlusJakartaSans_500Medium' }]}>{item.label}</Text>
             <View style={{ width: 22, height: 2, borderRadius: 2, marginTop: 5, backgroundColor: active ? reelRed : 'transparent', opacity: reduceMotion ? 1 : 1 }} />
           </Pressable>
         );

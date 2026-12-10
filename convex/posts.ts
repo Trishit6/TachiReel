@@ -1,5 +1,5 @@
 import { query, mutation } from "./_generated/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import {
   requireUser,
   requireUserOrNull,
@@ -10,6 +10,7 @@ import {
   iso,
 } from "./lib/guards";
 import { requireOwnedUpload } from "./lib/storage";
+import { insertNotification } from "./lib/notifications";
 
 /**
  * Post reads, likes, saves and the creator's own-post views.
@@ -163,8 +164,8 @@ export const create = mutation({
     caption: v.string(),
     topic: v.optional(v.string()),
     media_type: v.union(v.literal("image"), v.literal("video")),
-    media_storage_id: v.string(),
-    thumbnail_storage_id: v.optional(v.string()),
+    media_storage_id: v.id("_storage"),
+    thumbnail_storage_id: v.optional(v.id("_storage")),
     visibility: v.optional(v.union(v.literal("public"), v.literal("followers"), v.literal("private"))),
     publish_status: v.optional(
       v.union(v.literal("draft"), v.literal("scheduled"), v.literal("published"), v.literal("failed")),
@@ -177,6 +178,10 @@ export const create = mutation({
     const caption = args.caption.trim();
     if (!caption) throw new Error("Write a caption first.");
     if (caption.length > 2200) throw new Error("Captions must be 2,200 characters or fewer.");
+    const visibility = args.visibility ?? "public";
+    if (viewer.is_minor && visibility !== "private") {
+      throw new ConvexError("TEEN_POSTS_MUST_BE_PRIVATE");
+    }
     const media = await requireOwnedUpload(ctx, viewer, args.media_storage_id, "post-media");
     const thumbnail = args.thumbnail_storage_id
       ? await requireOwnedUpload(ctx, viewer, args.thumbnail_storage_id, "post-media")
@@ -186,10 +191,10 @@ export const create = mutation({
       caption,
       topic: args.topic?.trim().replace(/^#/, "") || undefined,
       media_type: args.media_type,
-      media_storage_id: String(media.storageId),
-      ...(thumbnail ? { thumbnail_storage_id: String(thumbnail.storageId) } : {}),
+      media_storage_id: media.storageId,
+      ...(thumbnail ? { thumbnail_storage_id: thumbnail.storageId } : {}),
       sensitive_review_status: "pending",
-      visibility: args.visibility ?? "public",
+      visibility,
       publish_status: args.publish_status ?? "published",
       ...(args.scheduled_for ? { scheduled_for: args.scheduled_for } : {}),
       ...(args.publish_status === "published" || !args.publish_status ? { published_at: Date.now() } : {}),
@@ -279,7 +284,18 @@ export const toggleLike = mutation({
       .first();
 
     if (args.liked && !existing) {
-      await ctx.db.insert("post_likes", { post_id: args.postId, user_id: viewer._id });
+      const likeId = await ctx.db.insert("post_likes", { post_id: args.postId, user_id: viewer._id });
+      if (String(post.author_id) !== String(viewer._id)) {
+        const actorName = viewer.username ? `@${viewer.username}` : viewer.display_name ?? "Someone";
+        await insertNotification(ctx, {
+          user_id: post.author_id,
+          type: "like",
+          body: `${actorName} liked your post.`,
+          actor_id: viewer._id,
+          target_id: String(post._id),
+          dedupe_key: `post-like:${likeId}`,
+        });
+      }
     } else if (!args.liked && existing) {
       await ctx.db.delete(existing._id);
     }

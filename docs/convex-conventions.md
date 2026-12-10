@@ -1,58 +1,51 @@
-# Convex port conventions (for all migration work)
+# Convex conventions
 
-Read this before touching any file. The stack: the backend is **Convex**
-(`convex/`), auth is **@convex-dev/auth 2.1 username-password**. The old Neon
-stack, `server/`, `workers/`, `functions/`, `drizzle/` are deleted.
+TachiReel uses Clerk for authentication and Convex for application data,
+functions, and file storage. Do not introduce Convex Auth or another identity,
+database, or storage provider.
 
-## Server side (`convex/*.ts`)
+## Server-side functions
 
-- Import builders from `"./_generated/server"`, validators from
-  `"convex/values"`, and `api`/`internal` from `"./_generated/api"`.
-- Get the caller: `const user = await requireUser(ctx);` — implement
-  `requireUser` in `convex/lib/guards.ts` as:
-  `const id = await getAuthUserId(ctx, components.auth)` (import
-  `getAuthUserId` from `@convex-dev/auth/server` and `components` from
-  `"./_generated/api"`); throw `new ConvexError("UNAUTHENTICATED")` when null.
-- The tables are defined in `convex/schema.ts`. Document `_id` is the id
-  clients see; `_creationTime` is the timestamp (ms epoch).
-- **RLS rules that lived in Postgres are now in functions:** queries only
-  return posts with `sensitive_review_status === "safe"` (except when the
-  caller is the author or a staff user); private profiles are hidden unless
-  the viewer follows them (follows row with `status: "accepted"`); blocked
-  pairs see nothing of each other; `is_minor` users never see
-  `sensitive` content. Never loosen these.
-- A "staff" user has `is_staff: true` on `users`. Admin permission checks:
-  re-read `admin_role`/`is_staff` from `ctx.db.get(userId)` inside every
-  admin mutation; never trust client args.
-- Returning media: return `{ media_url, poster_url }` resolved from storage
-  via `await ctx.storage.getUrl(storageId)`.
+- Import function builders from `./_generated/server` and validators from
+  `convex/values`. Use generated `api` and `internal` references.
+- Derive the caller from `ctx.auth.getUserIdentity()` and resolve the app user
+  by its Clerk subject. Never trust a client-supplied user ID for an
+  ownership-sensitive operation.
+- Enforce account state, privacy, blocks, upload ownership, and admin
+  permissions inside every query or mutation that needs them.
+- Convex mutations are transactions. Use schema indexes and `ctx.db.get` or
+  indexed reads for authorization and relationship checks.
+- New posts remain pending moderation and must not be exposed until marked
+  safe.
 
-## Client side (`src/lib/*`)
+## File storage
 
-- `src/lib/convex.ts` exports `backend` (the `ConvexReactClient` singleton or
-  `null`), `isConvexConfigured`, `isDemoMode`, `api`, `BackendClient`,
-  `requireBackend`, `isTeen`, `canViewSensitiveContent`.
-- Every lib function keeps its **exact exported name and signature**, with
-  `client: NeonClient` replaced by `client: BackendClient | null` (the
-  first parameter stays the client). Screens must not need changes beyond
-  the mechanical `neon` → `backend` import swap.
-- Keep every demo-mode branch (`if (!client) ...` returning demo data)
-  unchanged.
-- Replace each Neon `.from(...)/.rpc(...)` call with
-  `client.query(api.<module>.<fn>, args)` or
-  `client.mutation(api.<module>.<fn>, args)`.
-- The generated `api` types are `any` until `npx convex dev` regenerates
-  `_generated/`; keep call sites simple so typed refs drop in.
-- Shape-mapping helpers (e.g. `toVideo`, `mapVideoPost`) keep producing the
-  same exported types (`FeedPost`, `ReelyxVideo`, ...). Map server rows to
-  those types inside the lib function; `created_at` must be an ISO string
-  (use `new Date(doc._creationTime).toISOString()`), ids are `doc._id`.
-- Import storage URLs: `media.ts` uploads now go through
-  `api.media.generateUploadUrl` + a plain `fetch` PUT of the ArrayBuffer
-  (no more S3 presigner, no media Worker). Downloads use
-  `api.media.getUrl` returning `{ url }` for a storage id.
+- Generate uploads with `ctx.storage.generateUploadUrl()`. The client POSTs
+  file bytes and then registers the returned storage ID through an authenticated
+  mutation.
+- New profile, post, thumbnail, and support attachment references use
+  `Id<"_storage">` and `v.id("_storage")`.
+- Check MIME type, size, uploader, and references before saving or deleting
+  storage IDs.
+- `ctx.storage.getUrl()` returns a bearer-accessible URL. Use it for public
+  profile pictures only. Private posts and support attachments must be served by
+  the authenticated `/media` HTTP action, which repeats authorization checks.
+- The app enforces a 5 MiB avatar limit and a 50 MiB post/Reelyx limit; uploads
+  have a two-minute request timeout.
 
-## Files that are done and must not change
+## Client-side functions
 
-- `convex/schema.ts`, `convex/convex.config.ts`, `convex/auth.ts`,
-  `src/lib/convex.ts`, `convex/_generated/*` (stubs; codegen will overwrite).
+- `src/lib/convex.ts` exports the shared `ConvexReactClient`, generated `api`,
+  and configuration helpers.
+- Use Convex queries/mutations or query subscriptions for application state.
+  Keep the existing app profile mapping and public route helpers.
+- `npm run typecheck` covers app and Convex code. `tests/` uses `node:test` and
+  imports pure TypeScript modules directly.
+
+## Generated files and installed SDK
+
+- Regenerate API bindings with `npx convex codegen`; do not hand-edit
+  `convex/_generated/`.
+- Before using version-specific Convex APIs, read
+  `node_modules/convex/docs/what-to-use-when.md` and the relevant installed
+  guide. Do not assume older Convex APIs are still current.

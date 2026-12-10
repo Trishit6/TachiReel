@@ -6,7 +6,7 @@ import { SemanticHeading } from '../../../components/SemanticHeading';
 import { ClayCard, ErrorState, LoadingState } from '../../../components/ui';
 import { ChatWindow } from '../../../components/ChatWindow';
 import { DEMO_CONVERSATIONS, isDemoMode } from '../../../lib/demo-data';
-import { fetchConversation, type Conversation } from '../../../lib/messages';
+import { fetchConversation, markConversationRead, type Conversation } from '../../../lib/messages';
 import { useSession } from '../../../lib/session';
 import { readPreference, writePreference } from '../../../lib/storage';
 import { backend } from '../../../lib/convex';
@@ -29,6 +29,7 @@ export default function ChatScreen() {
           lastMessage: demoConversation.last_message,
           lastMessageAt: demoConversation.last_message_at,
           lastSenderId: demoConversation.peer.id,
+          unreadCount: 0,
         }
       : isDemoMode && params.name
         ? {
@@ -40,6 +41,7 @@ export default function ChatScreen() {
             lastMessage: 'No messages yet',
             lastMessageAt: new Date().toISOString(),
             lastSenderId: null,
+            unreadCount: 0,
           }
         : null,
   );
@@ -67,6 +69,12 @@ export default function ChatScreen() {
   }, [id, userId]);
 
   const markRead = useCallback(() => {
+    if (!isDemoMode && backend) {
+      void markConversationRead(backend, id).catch((readError) => {
+        console.error('Could not update conversation read status.', readError);
+      });
+      return;
+    }
     const key = `tachireel.read.${userId ?? 'demo'}`;
     void (async () => {
       const raw = await readPreference(key);
@@ -114,7 +122,6 @@ export default function ChatScreen() {
             conversationId={conversation.id}
             peer={{ name: conversation.name, username: conversation.username, avatarUrl: conversation.avatarUrl }}
             demoMessages={demoConversation?.messages}
-            lastActivity={conversation.lastMessageAt}
             onBack={back}
             onRead={markRead}
           />

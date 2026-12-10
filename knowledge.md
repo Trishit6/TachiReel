@@ -23,11 +23,12 @@ below).
   `src/lib/session.tsx` combines Clerk's session with the profile from
   `api.users.me`. Clerk owns credentials/password/session; `convex/users.ts`
   owns the app profile (`completeProfile` derives DOB/minor/consent/status).
-- **Media: Cloudflare R2** (S3-compatible), presigned server-side in
-  `convex/media.ts` + `convex/lib/r2.ts`. The app never sees R2 credentials:
-  `createUploadUrl` returns a short-lived presigned PUT URL, and every read goes
-  through `getUrl`, which re-applies visibility rules. Buckets:
-  `avatars`, `post-media`, `support-attachments`.
+- **Media: Convex native file storage.** `convex/media.ts` generates
+  short-lived upload URLs, registers returned `Id<"_storage">` values against
+  the authenticated owner, and enforces per-type size limits. Profile pictures
+  use `ctx.storage.getUrl`; private post and support media is delivered through
+  the authenticated `/media` HTTP action because Convex storage URLs are bearer
+  accessible.
 - **Email: Resend** (`convex/email.ts`).
 - `EXPO_PUBLIC_CONVEX_URL` and `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` are required
   at runtime; when either is missing the app shows a "needs its backend" screen
@@ -118,16 +119,15 @@ npx eas-cli build -p android --profile production-apk   # APK; see docs/ANDROID.
 - `convex/` — backend: `schema.ts`, `auth.config.ts`, `users.ts`, `profiles.ts`,
   `posts.ts`, `comments.ts`, `follows.ts`, `reelyx.ts`, `messages.ts`,
   `notifications.ts`, `moderation.ts`, `lifecycle.ts`, `guardian.ts`,
-  `support.ts`, `search.ts`, `settings.ts`, `admin.ts`, `media.ts` (storage),
-  `r2.ts` (object deletion action), `email.ts`, and `lib/guards.ts` (shared
-  access control). `_generated/*` is codegen output.
+  `support.ts`, `search.ts`, `settings.ts`, `admin.ts`, `media.ts`,
+  `http.ts` (authenticated private-media delivery), `email.ts`, and
+  `lib/guards.ts` / `lib/storage.ts` (shared access control and file storage).
+  `_generated/*` is codegen output.
 - `scripts/` — ops scripts: `build-android-apk.mjs`, `check-public-env.mjs`,
   `free-dev-port.mjs`, `sign-apk.mjs`.
-- `docs/` — `CONVEX-MIGRATION.md` (current migration status/gaps),
-  `convex-conventions.md` (porting rules), plus `convex-migration.md`,
-  `ANDROID.md`, and Neon-era docs (`NEON.md`, `NEON_MIGRATION.md`,
-  `PRODUCTION_READINESS.md`, `DEMO-DATA.md`, `FRIENDS-TESTING.md`). Trust the
-  code and `CONVEX-MIGRATION.md` over the stale docs.
+- `docs/` — `convex-migration.md` (migration status/gaps),
+  `convex-conventions.md`, `ANDROID.md`, `PRODUCTION_READINESS.md`,
+  `DEMO-DATA.md`, and `FRIENDS-TESTING.md`. Trust the code over older notes.
 
 ## Convex model and access rules
 
@@ -181,13 +181,11 @@ npx eas-cli build -p android --profile production-apk   # APK; see docs/ANDROID.
 
 - Client (public, embedded in bundles): `EXPO_PUBLIC_CONVEX_URL` (required),
   `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` (required for auth),
-  `EXPO_PUBLIC_CONVEX_SITE_URL` (optional, Convex HTTP Actions origin),
+  `EXPO_PUBLIC_CONVEX_SITE_URL` (required for authenticated private-media delivery),
   `EXPO_PUBLIC_APP_URL` (share/SEO origin; must be the real deployed HTTPS site,
   never the Convex URL), plus unused `EXPO_PUBLIC_MUX_PLAYBACK_DOMAIN`.
 - Server-only (set with `npx convex env set`, never in `.env` client vars):
-  `CLERK_JWT_ISSUER_DOMAIN`, `APP_URL`, `RESEND_API_KEY`, `EMAIL_FROM`,
-  `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`,
-  optional `R2_PUBLIC_BASE_URL`.
+  `CLERK_JWT_ISSUER_DOMAIN`, `APP_URL`, `RESEND_API_KEY`, `EMAIL_FROM`.
 - Never put secrets in `EXPO_PUBLIC_*`. `.env` / `.env.*` are gitignored.
 
 ## Gotchas
@@ -201,14 +199,15 @@ npx eas-cli build -p android --profile production-apk   # APK; see docs/ANDROID.
 - **Guardian consent is possession-based**: a 7-day token link; the minor can
   see the token, so it is not identity-verified.
 - **Media uploads on native need an ArrayBuffer** (`expo-file-system` `File`),
-  never `Blob`/`FormData`; web sends the `File`/`Blob` directly. Delete the
-  uploaded R2 object if the post insert fails.
-- **Private media needs presigned/signed access.** Never build public URLs for
-  post media or support attachments; read through `api.media.getUrl`.
+  never `FormData`; web sends the `File`/`Blob` directly. Delete the uploaded
+  Convex storage object if the post insert fails.
+- **Private media must use the authenticated `/media` action.** Convex storage
+  URLs are bearer-accessible; never return them for private posts or support
+  attachments.
 - **`src/app/_layout.tsx` imports `../lib/web-crypto-polyfill` first.** Hermes
   has no `crypto` global; keep it first.
-- **`_generated/*` is untyped stub output** until `npx convex dev` runs, so
-  `api.*` can be effectively `any`. Don't add `any` to silence real errors.
+- **`_generated/*` is codegen output.** Regenerate bindings with
+  `npx convex codegen`; do not hand-edit them or use casts to silence errors.
 - **Native folders are generated (CNG).** `android/` (and `ios/`) are
   gitignored; configure through `app.json`/config plugins, never edit them.
 - **Typed routes go stale.** `.expo/types/router.d.ts` is generated by
@@ -221,11 +220,13 @@ npx eas-cli build -p android --profile production-apk   # APK; see docs/ANDROID.
 - `app.json` scheme is `looply` while the in-app brand is `TachiReel` —
   relevant to deep links and Clerk callbacks.
 - `dist/` is generated web output and gitignored. Do not edit it.
-- `@neon/*` / Neon code is fully gone from `src/` and from all data modules.
+- Media IDs are Convex storage IDs. Legacy media keys are not treated as URLs
+  or used as a fallback; old assets need an explicit migration or re-upload.
 
 ## Known gaps
 
-See `docs/CONVEX-MIGRATION.md` for the authoritative list. Highlights:
+See `docs/convex-migration.md` for migration boundaries and verification status.
+Highlights:
 Creator Studio collections/playlists are not implemented; the AI support
 assistant has no backend (falls back to articles/tickets); email password reset
 is not wired (password changes happen in Settings); admin custom
@@ -235,8 +236,7 @@ release builds pass `npm run check:env`.
 
 ## Reference
 
-- `docs/CONVEX-MIGRATION.md` — current architecture, done items and gaps.
+- `docs/convex-migration.md` — current architecture and migration boundaries.
 - `docs/convex-conventions.md` — porting rules.
 - `README.md`, `docs/ANDROID.md` — setup/build/deploy.
-- `AGENTS.md` / `CLAUDE.md` — agent notes; partly Neon-centric, so trust the
-  code and this file when they diverge.
+- `AGENTS.md` — current project instructions.

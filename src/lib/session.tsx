@@ -1,9 +1,11 @@
-import { createContext, useCallback, useContext, useMemo, type PropsWithChildren } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type PropsWithChildren } from 'react';
 import { useRouter } from 'expo-router';
-import { useQuery } from 'convex/react';
+import { useConvexAuth, useQuery } from 'convex/react';
 import { useAuth, useClerk, useUser } from '@clerk/expo';
 import { useToast } from '../components/ui';
 import { api } from './convex';
+import { clerkIdentityKey } from './auth-routing';
+import { clearLikeStates } from './like-store';
 
 export type Profile = {
   id: string;
@@ -41,18 +43,37 @@ const SessionContext = createContext<SessionValue | null>(null);
 export function SessionProvider({ children }: PropsWithChildren) {
   const router = useRouter();
   const { isLoaded, isSignedIn } = useAuth();
+  const { isLoading: convexAuthLoading, isAuthenticated: convexAuthenticated } = useConvexAuth();
   const { signOut: clerkSignOut } = useClerk();
   const { user } = useUser();
   const toast = useToast();
-  const me = useQuery(api.users.me, isSignedIn ? {} : 'skip');
+  const [signingOut, setSigningOut] = useState(false);
+  const identityKey = clerkIdentityKey(isLoaded, user?.id ?? null);
+  const me = useQuery(
+    api.users.me,
+    isSignedIn === true && convexAuthenticated && !signingOut ? {} : 'skip',
+  );
 
-  const profile = (me ?? null) as Profile | null;
-  const loading = !isLoaded || (Boolean(isSignedIn) && me === undefined);
+  const profile =
+    isSignedIn === true && convexAuthenticated && !convexAuthLoading && !signingOut
+      ? ((me ?? null) as Profile | null)
+      : null;
+  const loading =
+    signingOut ||
+    !isLoaded ||
+    (isSignedIn === true &&
+      (convexAuthLoading || (convexAuthenticated && me === undefined)));
+
+  useEffect(() => {
+    clearLikeStates();
+  }, [identityKey, signingOut]);
 
   const signOut = useCallback(async () => {
+    setSigningOut(true);
     try {
       await clerkSignOut();
     } catch (error) {
+      setSigningOut(false);
       // Never report success for a failed sign-out. Convex queries are
       // auth-scoped and stop returning data as soon as Clerk clears the token.
       toast.show('Could not sign out. Please try again.', 'error');

@@ -9,8 +9,9 @@ import { ClayButton, ClayCard, ClayInput, IconButton, Notice } from '../../compo
 import { adminApi, type AdminAccess, type AdminPermission } from '../../lib/admin';
 import { useSession } from '../../lib/session';
 import { useSignIn } from '@clerk/expo/legacy';
-import { getClerkInstance } from '@clerk/expo';
-import { isConvexConfigured, backend } from '../../lib/convex';
+import { getClerkInstance, useAuth } from '@clerk/expo';
+import { api, isConvexConfigured, backend } from '../../lib/convex';
+import { waitForConvexAuth } from '../../lib/convex-auth';
 import { brand } from '../../theme/brand';
 import { useTheme } from '../../theme/theme';
 
@@ -36,6 +37,7 @@ export default function AdminLoginScreen() {
   const { width } = useWindowDimensions();
   const { refresh, userId, loading: sessionLoading } = useSession();
   const { isLoaded: signInLoaded, signIn, setActive } = useSignIn();
+  const { getToken } = useAuth();
   const compact = width < 720;
 
   const [email, setEmail] = useState('');
@@ -88,7 +90,11 @@ export default function AdminLoginScreen() {
       if (result.status !== 'complete' || !result.createdSessionId) throw new Error('invalid login credentials');
       await setActive({ session: result.createdSessionId });
 
-      // Trust only the server-side RPC: it reads the active role from Postgres.
+      await waitForConvexAuth(getToken, async () => {
+        if (!backend) throw new Error('The Convex deployment is not configured.');
+        await backend.query(api.users.authCheck, {});
+      });
+      // Trust only the server-side Convex query: it reads the active role.
       const [access] = await adminApi.access();
       if (!access?.role) {
         // Do not leave a valid member session behind on a failed admin login.

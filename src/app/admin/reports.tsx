@@ -1,6 +1,7 @@
 import { adminPageMetadata } from '../../lib/seo';
 import { useCallback, useEffect, useState } from 'react';
-import { Image, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
+import { MediaImage } from '../../components/MediaImage';
 import { ClayButton, ClayInput, Dropdown, ModalCard, SearchField, Select, useToast, type DropdownItem } from '../../components/ui';
 import { useAdmin } from '../../components/admin/AdminProvider';
 import {
@@ -264,7 +265,7 @@ export default function AdminReportsScreen() {
               <KeyValue label="Reason" value={truncate(String((detail.report as Record<string, unknown>).reason ?? ''), 320)} />
               <KeyValue label="Resolution notes" value={truncate(String((detail.report as Record<string, unknown>).resolution_notes ?? ''), 320)} />
               {mediaUrl ? (
-                <Image source={{ uri: mediaUrl }} style={{ width: '100%', height: 200, borderRadius: 14, backgroundColor: colors.backgroundAlt, marginVertical: 10 }} resizeMode="contain" />
+                <MediaImage uri={mediaUrl} style={{ width: '100%', height: 200, borderRadius: 14, backgroundColor: colors.backgroundAlt, marginVertical: 10 }} contentFit="contain" />
               ) : null}
               {canReview || canManage || canResolve || canEscalate || canWarn || canRemoveContent ? (
                 <View style={{ gap: 10, marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.line }}>

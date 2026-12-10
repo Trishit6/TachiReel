@@ -23,6 +23,7 @@ import { useSignIn, useSignUp } from '@clerk/expo/legacy';
 import { useAuth } from '@clerk/expo';
 import { useConvexAuth, useQuery } from 'convex/react';
 import { api, backend , isTeen as checkIsTeen } from '../lib/convex';
+import { waitForConvexAuth } from '../lib/convex-auth';
 import { generateUsernameSuggestions, isReservedUsername, isValidUsername, normalizeUsername, usernameProblem } from '../lib/username';
 import { getPasswordStrength, isValidDateOfBirth } from '../lib/signup-validation';
 
@@ -118,6 +119,12 @@ export default function AuthScreen() {
     return null;
   })();
 
+  const verifyConvexAuth = async () => {
+    if (!backend) throw new Error('The Convex deployment is not configured.');
+    await backend.query(api.users.authCheck, {});
+  };
+  const ensureConvexAuth = () => waitForConvexAuth(getToken, verifyConvexAuth);
+
   const clerkMessage = (error: unknown): string => {
     const e = error as { errors?: { longMessage?: string; message?: string }[] } | undefined;
     const message =
@@ -175,63 +182,25 @@ export default function AuthScreen() {
     setFieldErrors({});
   };
 
-  /**
-   * `setActive` resolves before Clerk can mint the `convex` JWT and before the
-   * Convex client has used it. `api.users.authCheck` throws UNAUTHENTICATED
-   * until the deployment accepts the session (unlike `users.me`, which returns
-   * null while signed out), so polling it is a real readiness check.
-   */
-  const waitForConvexAuth = async () => {
-    if (!backend) throw new Error('The Convex deployment is not configured.');
-    let lastError: unknown = null;
-    for (let attempt = 0; attempt < 40; attempt += 1) {
-      // Force a fresh Clerk token first: right after `setActive` the cached
-      // one can be absent, and a token fetch failure means no template exists.
-      try {
-        const token = await getToken({ template: 'convex', skipCache: attempt % 5 === 0 });
-        if (!token) throw new Error('Clerk did not return a Convex session token yet.');
-      } catch (tokenError) {
-        lastError = tokenError;
-        const message = tokenError instanceof Error ? tokenError.message : '';
-        // A bad/missing JWT template never fixes itself by waiting.
-        if (/template|not enabled|unauthorized|forbidden/i.test(message) && attempt >= 2) {
-          throw new Error(
-            "Your sign-in is not connected to the app backend. The Clerk instance needs a JWT template named 'convex' for this app.",
-          );
-        }
-        await new Promise((resolve) => setTimeout(resolve, 250));
-        continue;
-      }
-      try {
-        await backend.query(api.users.authCheck, {});
-        return;
-      } catch (error) {
-        lastError = error;
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-    }
-    const detail = lastError instanceof Error ? lastError.message : '';
-    throw new Error(
-      /UNAUTHENTICATED/i.test(detail)
-        ? "We couldn't confirm your sign-in with the app backend. Make sure the Clerk instance has a JWT template named 'convex', then sign in again."
-        : `Your session did not finish starting: ${detail || 'please try again.'}`,
-    );
-  };
-
   /** The Convex profile can lag the Clerk session by a tick; poll briefly. */
   const waitForProfile = async () => {
     if (!backend) throw new Error('The Convex deployment is not configured.');
-    // Without this, an unauthenticated read returns null immediately and a
-    // returning user would be treated as a half-finished registration.
-    await waitForConvexAuth().catch(() => undefined);
+    await ensureConvexAuth();
+    let lastError: unknown = null;
     for (let attempt = 0; attempt < 12; attempt += 1) {
       try {
         const profile = await backend.query(api.users.me, {});
         if (profile) return profile as { account_status?: string };
-      } catch {
-        // Convex auth may not have propagated yet; retry below.
+        lastError = null;
+      } catch (error) {
+        lastError = error;
       }
       await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    if (lastError) {
+      throw new Error('Could not load your account profile. Check your connection and try again.', {
+        cause: lastError,
+      });
     }
     return null;
   };
@@ -292,7 +261,7 @@ export default function AuthScreen() {
       display_name: fullName.trim(),
       date_of_birth: birthDate,
     };
-    await waitForConvexAuth();
+    await ensureConvexAuth();
     try {
       return (await backend.mutation(api.users.completeProfile, payload)) as {
         account_status?: string;
@@ -304,7 +273,7 @@ export default function AuthScreen() {
       const raw = `${(error as { message?: string })?.message ?? ''} ${(error as { data?: unknown })?.data ?? ''}`;
       if (!/UNAUTHENTICATED/i.test(raw)) throw error;
       await new Promise((resolve) => setTimeout(resolve, 750));
-      await waitForConvexAuth();
+      await ensureConvexAuth();
       return (await backend.mutation(api.users.completeProfile, payload)) as {
         account_status?: string;
       };

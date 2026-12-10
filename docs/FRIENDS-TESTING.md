@@ -6,11 +6,10 @@ share it outside the test group.
 ## What you are testing
 
 TachiReel is a photo and short-video social app. **Reelyx** is the full-screen
-short-video feed. A connected build talks to a hosted Neon database (accounts,
-posts, comments, follows) and Neon Object Storage (media); the seeded demo content is
-generated placeholder media, not real people. Check the operator's message for
-whether the file you were given is a **connected** build or a **Preview-mode**
-build (see below).
+short-video feed. A connected build uses Clerk for sign-in and Convex for app
+data and file storage; the seeded demo content is generated placeholder media,
+not real people. Check the operator's message for whether the file you were
+given is a **connected** build or a **Preview-mode** build (see below).
 
 ## Before you install
 
@@ -121,7 +120,7 @@ Please try as many of these as you can and note which ones fail:
   service.
 - Harass, spam, or mass-follow other testers.
 - Share the APK, invite links, or screenshots of other testers' data publicly.
-- Try to access `/admin`, the database, or object storage directly.
+- Try to access `/admin` or private media belonging to another user.
 - Reuse a password you use elsewhere. This is a test deployment.
 
 ## Reporting a problem
@@ -142,4 +141,4 @@ For crashes, `adb logcat -d > tachireel-log.txt` right after the crash helps.
   with the same release key; if Android refuses, uninstall the old build first
   and tell the operator.
 - **Remove:** uninstall TachiReel like any other app. If the operator asks you to
-  stop testing, also ask them to delete your account from the test database.
+  stop testing, also ask them to delete your account from the test backend.

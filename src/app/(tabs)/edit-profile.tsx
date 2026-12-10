@@ -1,6 +1,6 @@
 import { privatePageMetadata } from '../../lib/seo';
-import { useState } from 'react';
-import { Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { useRef, useState } from 'react';
+import { Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { router } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import Feather from '@expo/vector-icons/Feather';
@@ -11,9 +11,10 @@ import { Avatar, ClayButton, ClayCard, ClayInput, EmptyState, Notice, PageHeader
 import { isDemoMode } from '../../lib/demo-data';
 import { useSession } from '../../lib/session';
 import { api, backend } from '../../lib/convex';
-import { uploadAsset, validateAsset } from '../../lib/upload';
+import { deleteMedia, invalidateAvatarUrl, isUploadCancelled, uploadAsset, validateAvatarAsset } from '../../lib/upload';
 import { usernameProblem } from '../../lib/username';
 import { useTheme } from '../../theme/theme';
+import type { Id } from '../../../convex/_generated/dataModel';
 
 
 export default function EditProfileScreen() {
@@ -26,6 +27,9 @@ export default function EditProfileScreen() {
   const [bio, setBio] = useState(profile?.bio ?? '');
   const [avatar, setAvatar] = useState<ImagePicker.ImagePickerAsset | null>(null);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const uploadController = useRef<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [privacyChoice, setPrivacyChoice] = useState<boolean | null>(null);
@@ -56,7 +60,7 @@ export default function EditProfileScreen() {
       quality: 0.85,
     });
     if (result.canceled || !result.assets[0]) return;
-    const problem = validateAsset(result.assets[0]);
+    const problem = validateAvatarAsset(result.assets[0]);
     if (problem) {
       setError(problem);
       return;
@@ -98,12 +102,20 @@ export default function EditProfileScreen() {
     }
 
     setBusy(true);
+    setUploadProgress(0);
+    const controller = new AbortController();
+    uploadController.current = controller;
+    let uploadedPath: Id<'_storage'> | null = null;
+    let avatarSaved = false;
     try {
       if (avatar) {
-        const uploaded = await uploadAsset(client, userId, avatar, 'avatars');
-        await client.mutation(api.profiles.setAvatar, {
-          storageId: uploaded.path,
+        setUploading(true);
+        const uploaded = await uploadAsset(client, userId, avatar, 'avatars', {
+          signal: controller.signal,
+          onProgress: setUploadProgress,
         });
+        uploadedPath = uploaded.path;
+        setUploading(false);
       }
 
       await client.mutation(api.profiles.update, {
@@ -111,12 +123,35 @@ export default function EditProfileScreen() {
         username: username.trim().toLowerCase(),
         bio: bio.trim(),
       });
+      if (uploadedPath) {
+        await client.mutation(api.profiles.setAvatar, {
+          storageId: uploadedPath,
+        });
+        avatarSaved = true;
+        invalidateAvatarUrl(profile.avatar_url);
+      }
       await refresh();
       setAvatar(null);
       setSuccess('Profile updated. Your corner looks good.');
     } catch (saveError) {
+      if (uploadedPath && !avatarSaved) {
+        try {
+          await deleteMedia(client, 'avatars', [uploadedPath]);
+        } catch (cleanupError) {
+          setError(
+            `${saveError instanceof Error ? saveError.message : 'Could not save your profile.'} The uploaded picture could not be cleaned up: ${cleanupError instanceof Error ? cleanupError.message : 'unknown cleanup error'}`,
+          );
+          return;
+        }
+      }
+      if (isUploadCancelled(saveError)) {
+        setError('Picture upload cancelled. Your profile was not changed.');
+        return;
+      }
       setError(saveError instanceof Error ? saveError.message : 'Could not save your profile.');
     } finally {
+      setUploading(false);
+      uploadController.current = null;
       setBusy(false);
     }
   };
@@ -300,7 +335,7 @@ export default function EditProfileScreen() {
               </View>
             </View>
             <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, marginTop: 12 }]}>
-              {Platform.OS === 'web' ? 'On the web, profile photos are stored by object path in the private avatars bucket and signed when viewed.' : 'Profile photos upload to the private avatars bucket and are signed when viewed.'}
+              Profile pictures are saved in Convex File Storage and refreshed automatically after saving.
             </Text>
           </ClayCard>
 
@@ -308,7 +343,9 @@ export default function EditProfileScreen() {
           {success ? <Notice text={success} tone="success" /> : null}
 
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-            <ClayButton label="Save changes" icon="check" loading={busy} onPress={() => void save()} />
+            {avatar && uploading ? <Text style={[type.small, { color: colors.muted }]}>Uploading picture · {Math.round(uploadProgress * 100)}%</Text> : null}
+            <ClayButton label="Save changes" icon="check" loading={busy} disabled={busy} onPress={() => void save()} />
+            {uploading ? <ClayButton label="Cancel upload" variant="ghost" onPress={() => uploadController.current?.abort()} /> : null}
             <ClayButton label="Cancel" variant="ghost" onPress={() => router.push('/(tabs)/profile')} />
           </View>
           {success ? <ClayButton label="Back to profile" variant="secondary" onPress={() => router.push('/(tabs)/profile')} /> : null}

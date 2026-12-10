@@ -65,7 +65,7 @@ export default function AdminCommunityScreen() {
         <AdminCard>
           <Text style={[type.body, { color: colors.danger }]}>{error}</Text>
           <Text style={[type.small, { color: colors.muted, marginTop: 8 }]}>
-            Community Management needs the v3 migration. Apply neon/features_v3.sql after neon/admin_rbac_v2.sql.
+            Check your Convex deployment and staff permissions, then try again.
           </Text>
         </AdminCard>
       ) : null}
@@ -82,7 +82,7 @@ export default function AdminCommunityScreen() {
           <AdminCard>
             <Text style={[type.h3, { color: colors.ink }]}>Recent blocks</Text>
             <Text style={[type.small, { color: colors.muted }]}>
-              Blocks are mutual visibility barriers enforced by RLS. This list is read-only and never exposes private content.
+              Blocks are mutual visibility barriers enforced by Convex. This list is read-only and never exposes private content.
             </Text>
             <DataTable
               columns={[

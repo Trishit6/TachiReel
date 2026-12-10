@@ -4,13 +4,11 @@ import type { Id } from '../../convex/_generated/dataModel';
 import { api, backend, isConvexConfigured, type BackendClient } from './convex';
 
 export type MediaBucket = 'avatars' | 'post-media' | 'support-attachments';
+const PRIVATE_MEDIA_REFERENCE = 'tachireel-private-media:';
+export const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
+const MAX_SUPPORT_BYTES = 10 * 1024 * 1024;
 
-/**
- * Media now lives in Convex file storage. The old Cloudflare presign Worker
- * (EXPO_PUBLIC_MEDIA_SIGN_URL) is gone: uploads POST the raw body to a
- * one-shot URL from `api.media.generateUploadUrl`, and reads resolve storage
- * ids through `api.media.getUrl`.
- */
+/** Upload directly to a one-shot Convex storage URL and resolve stored IDs. */
 export const isMediaConfigured = isConvexConfigured;
 
 const MIME_EXTENSIONS: Record<string, string> = {
@@ -56,10 +54,46 @@ export function fileExtension(asset: ImagePickerAsset): string {
 }
 
 export function validateAsset(asset: ImagePickerAsset): string | null {
-  if (asset.fileSize && asset.fileSize > MAX_UPLOAD_BYTES) return 'That file is larger than 50 MB. Choose a smaller one.';
-  const type = asset.mimeType ?? '';
-  const allowed = type.startsWith('image/') || type.startsWith('video/');
-  if (type && !allowed) return 'Choose a photo or video file.';
+  if (asset.fileSize != null && asset.fileSize > MAX_UPLOAD_BYTES) return 'That file is larger than 50 MB. Choose a smaller one.';
+  const type = assetContentType(asset);
+  const allowed = [
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+    'image/heic',
+    'image/heif',
+    'video/mp4',
+    'video/quicktime',
+    'video/webm',
+  ];
+  if (!allowed.includes(type)) return 'Choose a JPG, PNG, WebP, HEIC, HEIF, MP4, MOV or WebM file.';
+  return null;
+}
+
+function assetContentType(asset: ImagePickerAsset): string {
+  const declared = asset.mimeType?.toLowerCase();
+  if (declared) return declared;
+  const extension = asset.fileName?.split('.').pop()?.toLowerCase();
+  const byExtension: Record<string, string> = {
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+    mp4: 'video/mp4',
+    mov: 'video/quicktime',
+    webm: 'video/webm',
+  };
+  return extension ? byExtension[extension] ?? '' : asset.type === 'video' ? 'video/mp4' : '';
+}
+
+export function validateAvatarAsset(asset: ImagePickerAsset): string | null {
+  const contentType = assetContentType(asset);
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(contentType)) {
+    return 'Choose a JPG, PNG or WebP image.';
+  }
+  if (asset.fileSize != null && asset.fileSize > MAX_AVATAR_BYTES) {
+    return 'Profile pictures must be 5 MB or smaller.';
+  }
   return null;
 }
 
@@ -114,10 +148,62 @@ export async function createSignedUrls(
   const map = (await active.query(api.media.getUrl, { storageIds: unique })) as Record<string, string | null>;
   const result: Record<string, string> = {};
   for (const id of unique) {
-    const url = map?.[id];
+    const reference = map?.[id];
+    const url = reference?.startsWith(PRIVATE_MEDIA_REFERENCE)
+      ? privateMediaUrl(reference.slice(PRIVATE_MEDIA_REFERENCE.length))
+      : reference;
     if (url) result[id] = url;
   }
   return result;
+}
+
+export function privateMediaUrl(storageId: string): string {
+  const siteUrl = process.env.EXPO_PUBLIC_CONVEX_SITE_URL?.trim().replace(/\/+$/, '');
+  if (!siteUrl) {
+    throw new Error('Set EXPO_PUBLIC_CONVEX_SITE_URL to serve protected media through Convex.');
+  }
+  return `${siteUrl}/media?storageId=${encodeURIComponent(storageId)}`;
+}
+
+export function isPrivateMediaUrl(url: string | null | undefined): boolean {
+  const siteUrl = process.env.EXPO_PUBLIC_CONVEX_SITE_URL?.trim().replace(/\/+$/, '');
+  return Boolean(url && siteUrl && url.startsWith(`${siteUrl}/media?`));
+}
+
+export async function openPrivateMedia(
+  url: string,
+  token: string,
+  fileName: string,
+  contentType: string,
+): Promise<void> {
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new Error(`Could not download the attachment (${response.status}).`);
+
+  const safeName = fileName.replace(/[^A-Za-z0-9._-]/g, '_') || 'attachment';
+  const bytes = await response.arrayBuffer();
+  if (Platform.OS === 'web') {
+    if (typeof window === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      throw new Error('This browser cannot open downloaded attachments.');
+    }
+    const objectUrl = URL.createObjectURL(new Blob([bytes], { type: contentType }));
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = safeName;
+    link.rel = 'noopener';
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+    return;
+  }
+
+  const { File, Paths } = await import('expo-file-system');
+  const localFile = new File(Paths.cache, `${Date.now()}-${safeName}`);
+  await localFile.write(bytes);
+  if (!(await File.canPreview(localFile, { mimeType: contentType }))) {
+    throw new Error('No installed app can preview this attachment.');
+  }
+  await File.preview(localFile, { mimeType: contentType });
 }
 
 export async function createSignedUrl(
@@ -142,11 +228,7 @@ export async function deleteMedia(
   const active = requireMediaClient(client);
   await Promise.all(
     unique.map(async (storageId) => {
-      try {
-        await active.mutation(api.media.deleteStorage, { storageId });
-      } catch {
-        // Already deleted or not owned by this caller; cleanup is best-effort.
-      }
+      await active.mutation(api.media.deleteStorage, { storageId: storageId as Id<'_storage'> });
     }),
   );
 }
@@ -176,20 +258,12 @@ export type OrphanDeleteResult = {
   failed_keys: string[];
 };
 
-/**
- * Admin storage audit. The old media Worker backed this with bucket listing;
- * Convex file storage exposes no listing API to the client, so the audit view
- * needs a dedicated staff-only function on the backend before this can
- * return live numbers. It fails loudly rather than reporting made-up totals.
- */
+/** The storage audit needs a dedicated staff-only backend listing operation. */
 export async function fetchMediaUsage(_client: BackendClient | null): Promise<MediaUsage> {
   throw new Error('The storage audit is not available on the Convex backend yet.');
 }
 
-/**
- * Orphan deletion needs the same bucket listing the audit used. Individual
- * objects can still be removed with `deleteMedia` (storage ids).
- */
+/** Orphan cleanup needs a staff-only backend listing operation. */
 export async function deleteOrphanedMedia(
   _client: BackendClient | null,
   _keys: string[],
@@ -203,9 +277,10 @@ export async function setAvatar(
   storageId: string,
 ): Promise<{ avatar_url: string }> {
   const active = requireMediaClient(client);
-  return active.mutation(api.media.setAvatar, {
-    storageId,
+  const profile = await active.mutation(api.profiles.setAvatar, {
+    storageId: storageId as Id<'_storage'>,
   });
+  return { avatar_url: profile.avatar_url ?? '' };
 }
 
 /**
@@ -227,8 +302,8 @@ export async function savePostMedia(
   const postId: string = await active.mutation(api.media.savePostMedia, {
     caption: args.caption,
     mediaType: args.mediaType,
-    mediaStorageId: args.mediaStorageId,
-    thumbnailStorageId: args.thumbnailStorageId ?? undefined,
+    mediaStorageId: args.mediaStorageId as Id<'_storage'>,
+    thumbnailStorageId: args.thumbnailStorageId ? args.thumbnailStorageId as Id<'_storage'> : undefined,
     topic: args.topic ?? undefined,
   });
   return postId;
@@ -318,12 +393,12 @@ async function uploadBody(
   body: Blob | ArrayBuffer,
   contentType: string,
   options: UploadOptions,
-): Promise<{ storageId: string; contentType: string }> {
+): Promise<{ storageId: Id<'_storage'>; contentType: string }> {
   const active = requireMediaClient(client);
   const { url, uploadId } = await createUploadUrl(active, bucket, '', contentType);
-  const response = await postObject(url, body, contentType, options);
-  let storageId: Id<'_storage'>;
+  let storageId: Id<'_storage'> | undefined;
   try {
+    const response = await postObject(url, body, contentType, options);
     const parsed: unknown = JSON.parse(response);
     if (
       typeof parsed !== 'object' ||
@@ -335,16 +410,34 @@ async function uploadBody(
     }
     storageId = parsed.storageId as Id<'_storage'>;
   } catch (error) {
+    try {
+      await active.mutation(api.media.discardUpload, { uploadId });
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        'The upload failed before it could be confirmed, and Convex could not clean up the upload record.',
+      );
+    }
     throw new Error('Could not confirm the uploaded file with Convex.', { cause: error });
   }
   try {
     if (options.signal?.aborted) throw new UploadCancelledError();
     await active.mutation(api.media.registerUpload, { uploadId, storageId });
+    return { storageId, contentType };
   } catch (error) {
-    await active.mutation(api.media.discardUpload, { uploadId, storageId }).catch(() => undefined);
+    try {
+      await active.mutation(api.media.discardUpload, {
+        uploadId,
+        ...(storageId ? { storageId } : {}),
+      });
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        'The upload failed and Convex could not confirm cleanup.',
+      );
+    }
     throw error;
   }
-  return { storageId, contentType };
 }
 
 export async function uploadFile(
@@ -355,7 +448,7 @@ export async function uploadFile(
   body: Blob | ArrayBuffer,
   contentType: string,
   options: UploadOptions = {},
-): Promise<{ path: string; contentType: string }> {
+): Promise<{ path: Id<'_storage'>; contentType: string }> {
   const uploaded = await uploadBody(client, _bucket, body, contentType, options);
   return { path: uploaded.storageId, contentType: uploaded.contentType };
 }
@@ -366,9 +459,19 @@ export async function uploadAsset(
   asset: ImagePickerAsset,
   _bucket: MediaBucket = 'post-media',
   options: UploadOptions = {},
-): Promise<{ path: string; contentType: string }> {
-  const contentType = asset.mimeType ?? (asset.type === 'video' ? 'video/mp4' : 'image/jpeg');
+): Promise<{ path: Id<'_storage'>; contentType: string }> {
+  const contentType = assetContentType(asset);
+  if (!contentType) throw new Error('Could not determine the selected file type.');
+  if (_bucket === 'avatars') {
+    const problem = validateAvatarAsset(asset);
+    if (problem) throw new Error(problem);
+  }
   const body = await readAssetBody(asset);
+  const size = body instanceof ArrayBuffer ? body.byteLength : body.size;
+  const maxBytes = _bucket === 'avatars' ? MAX_AVATAR_BYTES : _bucket === 'support-attachments' ? MAX_SUPPORT_BYTES : MAX_UPLOAD_BYTES;
+  if (size > maxBytes) {
+    throw new Error(_bucket === 'avatars' ? 'Profile pictures must be 5 MB or smaller.' : `Files must be ${Math.floor(maxBytes / (1024 * 1024))} MB or smaller.`);
+  }
   if (options.signal?.aborted) throw new UploadCancelledError();
   const uploaded = await uploadBody(client, _bucket, body, contentType, options);
   return { path: uploaded.storageId, contentType: uploaded.contentType };
@@ -383,8 +486,15 @@ export async function uploadAvatarAsset(
   options: UploadOptions = {},
 ): Promise<{ avatar_url: string; storageId: string }> {
   const uploaded = await uploadAsset(client, '', asset, 'avatars', options);
-  const { avatar_url } = await setAvatar(client, uploaded.path);
-  return { avatar_url, storageId: uploaded.path };
+  try {
+    const { avatar_url } = await setAvatar(client, uploaded.path);
+    return { avatar_url, storageId: uploaded.path };
+  } catch (error) {
+    await deleteMedia(client, 'avatars', [uploaded.path]).catch((cleanupError) => {
+      throw new AggregateError([error, cleanupError], 'The profile picture could not be saved or cleaned up.');
+    });
+    throw error;
+  }
 }
 
 const AVATAR_CACHE_MS = 5 * 60 * 1000;

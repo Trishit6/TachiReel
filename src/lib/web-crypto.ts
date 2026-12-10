@@ -2,17 +2,15 @@
  * React Native's Hermes runtime has no global `crypto` object, but the auth
  * libraries this app bundles assume one:
  *
- * - `@neon/auth` runs `crypto.randomUUID()` while it is being imported, so a
- *   missing global crashes the app at launch with
- *   `ReferenceError: Property 'crypto' doesn't exist`.
- * - `better-auth` calls `crypto.getRandomValues()` while signing in.
+ * - Authentication libraries may call `crypto.randomUUID()` during module
+ *   initialization, which crashes Hermes if the global is missing.
+ * - Auth flows use `crypto.getRandomValues()` for secure random values.
  *
  * This module installs exactly those two members. It is deliberately pure (the
  * random source is injected) so it can be unit tested without a native runtime.
  *
- * `crypto.subtle` is intentionally not polyfilled: the email/password flow does
- * not use it, the library checks for its presence before using it, and there is
- * no JS crypto implementation in this project to back it.
+ * `crypto.subtle` is intentionally not polyfilled; this app has no JS crypto
+ * implementation to provide it.
  */
 
 export type RandomBytes = (byteCount: number) => Uint8Array;

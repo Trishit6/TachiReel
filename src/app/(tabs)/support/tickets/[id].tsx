@@ -1,8 +1,9 @@
 import { privatePageMetadata } from '../../../../lib/seo';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Linking, Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
+import { useAuth } from '@clerk/expo';
 import { SemanticHeading } from '../../../../components/SemanticHeading';
 import {
   Avatar,
@@ -27,6 +28,7 @@ import {
   type SupportTicketMessage,
 } from '../../../../lib/support';
 import { backend } from '../../../../lib/convex';
+import { openPrivateMedia } from '../../../../lib/media';
 import { useTheme } from '../../../../theme/theme';
 
 const STATUS_LABEL: Record<SupportStatus, string> = {
@@ -38,6 +40,7 @@ const STATUS_LABEL: Record<SupportStatus, string> = {
 
 export default function SupportTicketDetailScreen() {
   const { colors, type } = useTheme();
+  const { getToken } = useAuth();
   const { id, uploadError } = useLocalSearchParams<{ id?: string; uploadError?: string }>();
   const { userId, profile } = useSession();
   const canUseBackend = !isDemoMode && Boolean(backend && userId && id);
@@ -80,6 +83,23 @@ export default function SupportTicketDetailScreen() {
       setError(replyError instanceof Error ? replyError.message : 'Could not send your reply.');
     } finally {
       setSending(false);
+    }
+  };
+
+  const openAttachment = async (attachment: SupportAttachment) => {
+    if (!attachment.signed_url) return;
+    setError(null);
+    try {
+      const token = await getToken({ template: 'convex' });
+      if (!token) throw new Error('Your session is not ready to open attachments.');
+      await openPrivateMedia(
+        attachment.signed_url,
+        token,
+        attachment.file_name,
+        attachment.content_type,
+      );
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not open this attachment.');
     }
   };
 
@@ -199,7 +219,7 @@ export default function SupportTicketDetailScreen() {
             <Pressable
               key={attachment.id}
               disabled={!attachment.signed_url}
-              onPress={() => attachment.signed_url && void Linking.openURL(attachment.signed_url)}
+              onPress={() => void openAttachment(attachment)}
               accessibilityLabel={`Open attachment ${attachment.file_name}`}
               style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, opacity: pressed || !attachment.signed_url ? 0.6 : 1 })}
             >

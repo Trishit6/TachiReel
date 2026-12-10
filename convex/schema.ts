@@ -16,8 +16,8 @@ export default defineSchema({
     username: v.optional(v.string()),
     display_name: v.optional(v.string()),
     avatar_url: v.optional(v.string()),
-    // Convex storage id, never a public URL.
-    avatar_storage_id: v.optional(v.string()),
+    // Convex storage ID is the source of truth; avatar URLs are generated on reads.
+    avatar_storage_id: v.optional(v.id("_storage")),
     bio: v.optional(v.string()),
     date_of_birth: v.optional(v.string()),
     is_minor: v.optional(v.boolean()),
@@ -54,8 +54,10 @@ export default defineSchema({
     caption: v.string(),
     topic: v.optional(v.string()),
     media_type: v.union(v.literal("image"), v.literal("video")),
-    media_storage_id: v.string(),
-    thumbnail_storage_id: v.optional(v.string()),
+    // String permits legacy object keys to remain readable during migration;
+    // every new write validates as a Convex storage ID in its mutation.
+    media_storage_id: v.union(v.id("_storage"), v.string()),
+    thumbnail_storage_id: v.optional(v.union(v.id("_storage"), v.string())),
     // New posts are pending until a staff moderation step flips them to
     // "safe"; queries only ever expose "safe" posts.
     sensitive_review_status: v.union(
@@ -111,7 +113,7 @@ export default defineSchema({
   support_ticket_attachments: defineTable({
     ticket_id: v.id("support_tickets"),
     message_id: v.optional(v.id("support_ticket_messages")),
-    storage_id: v.string(),
+    storage_id: v.union(v.id("_storage"), v.string()),
     name: v.optional(v.string()),
     content_type: v.optional(v.string()),
     size: v.optional(v.number()),
@@ -171,7 +173,17 @@ export default defineSchema({
     conversation_id: v.id("conversations"),
     sender_id: v.id("users"),
     body: v.string(),
-  }).index("by_conversation", ["conversation_id"]),
+    client_message_id: v.optional(v.string()),
+  })
+    .index("by_conversation", ["conversation_id"])
+    .index("by_sender_client_id", ["conversation_id", "sender_id", "client_message_id"]),
+
+  conversation_reads: defineTable({
+    conversation_id: v.id("conversations"),
+    user_id: v.id("users"),
+    read_at: v.number(),
+    unread_count: v.number(),
+  }).index("by_conversation_user", ["conversation_id", "user_id"]),
 
   notifications: defineTable({
     user_id: v.id("users"),
@@ -180,7 +192,10 @@ export default defineSchema({
     actor_id: v.optional(v.id("users")),
     target_id: v.optional(v.string()),
     read: v.optional(v.boolean()),
-  }).index("by_user", ["user_id"]),
+    dedupe_key: v.optional(v.string()),
+  })
+    .index("by_user", ["user_id"])
+    .index("by_user_dedupe_key", ["user_id", "dedupe_key"]),
 
   reports: defineTable({
     reporter_id: v.id("users"),

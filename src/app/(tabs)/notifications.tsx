@@ -1,22 +1,21 @@
 import { privatePageMetadata } from '../../lib/seo';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useQuery } from 'convex/react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { Avatar, Badge, ClayButton, ClayCard, Chip, EmptyState, ErrorState, LoadingState, PageHeader } from '../../components/ui';
 import { DEMO_NOTIFICATIONS, isDemoMode, type DemoNotification } from '../../lib/demo-data';
 import { formatRelativeTime } from '../../lib/format';
-import { signPaths } from '../../lib/posts';
 import { useSession } from '../../lib/session';
-import { readPreference, writePreference } from '../../lib/storage';
 import type { Id } from '../../../convex/_generated/dataModel';
 import { api, backend } from '../../lib/convex';
 import { fetchMyNotices, markNoticeRead } from '../../lib/lifecycle';
 import { ROUTES } from '../../lib/routes';
 import { useTheme } from '../../theme/theme';
 
-type Category = 'All' | 'Likes' | 'Comments' | 'Followers' | 'Announcements' | 'Mentions';
-type NotificationType = 'like' | 'comment' | 'follow' | 'follow_request' | 'follow_accepted' | 'follow_rejected' | 'announcement';
+type Category = 'All' | 'Likes' | 'Comments' | 'Followers' | 'Messages' | 'Announcements' | 'Mentions';
+type NotificationType = 'like' | 'comment' | 'follow' | 'follow_request' | 'follow_accepted' | 'follow_rejected' | 'message' | 'announcement';
 type Notification = {
   id: string;
   type: NotificationType;
@@ -47,8 +46,7 @@ type ServerNotification = {
   created_at: string;
 };
 
-const CATEGORIES: Category[] = ['All', 'Likes', 'Comments', 'Followers', 'Announcements', 'Mentions'];
-const PAGE_SIZE = 50;
+const CATEGORIES: Category[] = ['All', 'Likes', 'Comments', 'Followers', 'Messages', 'Announcements', 'Mentions'];
 
 function mapServerRows(rows: ServerNotification[]): Notification[] {
   return rows.map((row) => ({
@@ -69,19 +67,21 @@ function mapServerRows(rows: ServerNotification[]): Notification[] {
 export default function NotificationsScreen() {
   const { colors, type, radii } = useTheme();
   const { userId, isDemo } = useSession();
-  const [items, setItems] = useState<Notification[]>([]);
+  const [demoItems, setDemoItems] = useState<Notification[]>([]);
+  const [noticeItems, setNoticeItems] = useState<Notification[]>([]);
   const [category, setCategory] = useState<Category>('All');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [lastRead, setLastRead] = useState<string | null>(null);
-  const [totalCount, setTotalCount] = useState(0);
-  const [loadingMore, setLoadingMore] = useState(false);
-
-  const readKey = `tachireel.notifications.read.${userId ?? 'demo'}`;
+  const liveResult = useQuery(api.notifications.get_my_notifications, isDemoMode || !userId ? 'skip' : {});
+  const liveItems = useMemo(() => mapServerRows(liveResult?.notifications ?? []), [liveResult]);
+  const items = useMemo(
+    () => isDemoMode ? demoItems : [...noticeItems, ...liveItems],
+    [demoItems, liveItems, noticeItems],
+  );
 
   const load = useCallback(async () => {
     if (isDemoMode) {
-      setItems(DEMO_NOTIFICATIONS.map((item: DemoNotification) => ({
+      setDemoItems(DEMO_NOTIFICATIONS.map((item: DemoNotification) => ({
         id: item.id,
         type: item.type,
         actorName: item.actor.display_name,
@@ -101,19 +101,11 @@ export default function NotificationsScreen() {
     if (!client) throw new Error('Connect your Convex project to see notifications.');
     if (!userId) throw new Error('Log in to see notifications.');
 
-    const result = (await client.query(api.notifications.get_my_notifications, {})) as {
-      notifications: ServerNotification[];
-      unread_count: number;
-    };
-    const rows = result.notifications ?? [];
-    const activity = mapServerRows(rows);
     // Account and moderation notices are delivered separately from activity
     // notifications. Missing lifecycle_v9 simply yields no notices.
-    let notices: Notification[] = [];
-    try {
-      notices = (await fetchMyNotices(client, 20, 0)).map((notice) => ({
+    const notices = (await fetchMyNotices(client, 20, 0)).map((notice) => ({
         id: `notice:${notice.id}`,
-        type: 'announcement',
+        type: 'announcement' as const,
         actorName: 'TachiReel',
         actorUsername: null,
         actorAvatar: null,
@@ -124,11 +116,7 @@ export default function NotificationsScreen() {
         createdAt: notice.created_at,
         read: Boolean(notice.read_at),
       }));
-    } catch {
-      notices = [];
-    }
-    setItems([...notices, ...activity]);
-    setTotalCount(rows.length + notices.length);
+    setNoticeItems(notices);
     setError(null);
   }, [userId]);
 
@@ -136,8 +124,6 @@ export default function NotificationsScreen() {
     let active = true;
     void (async () => {
       try {
-        const stored = await readPreference(readKey);
-        if (active) setLastRead(stored);
         await load();
       } catch (loadError) {
         if (active) setError(loadError instanceof Error ? loadError.message : 'Could not load notifications.');
@@ -148,59 +134,48 @@ export default function NotificationsScreen() {
     return () => {
       active = false;
     };
-  }, [load, readKey]);
-
-  const loadMore = async () => {
-    // The Convex query returns the caller's full notification list, so there is
-    // nothing left to page in.
-    void loadingMore;
-  };
+  }, [load]);
 
   const isUnread = (item: Notification) => {
-    if (isDemoMode) return !item.read;
-    if (item.read) return false;
-    // Older databases do not return is_read; the local timestamp remains a
-    // graceful fallback until features_v3.sql is applied.
-    if (!lastRead) return true;
-    return new Date(item.createdAt).getTime() > new Date(lastRead).getTime();
+    return !item.read;
   };
 
   const markOne = (item: Notification) => {
     if (item.read) return;
-    setItems((current) => current.map((currentItem) => currentItem.id === item.id ? { ...currentItem, read: true } : currentItem));
-    if (!isDemoMode && backend && item.id.startsWith('notice:')) {
-      void markNoticeRead(backend, item.id.slice('notice:'.length)).catch(() => undefined);
+    if (isDemoMode) {
+      setDemoItems((current) => current.map((currentItem) => currentItem.id === item.id ? { ...currentItem, read: true } : currentItem));
       return;
     }
-    if (!isDemoMode && backend && !item.id.startsWith('notice:')) {
+    if (backend && item.id.startsWith('notice:')) {
+      void markNoticeRead(backend, item.id.slice('notice:'.length)).catch((readError) => {
+        setError(readError instanceof Error ? readError.message : 'Could not mark this notice as read.');
+      });
+      return;
+    }
+    if (backend) {
       void backend
         .mutation(api.notifications.mark_notifications_read, {
           notification_ids: [item.id as Id<'notifications'>],
         })
-        .catch(() => undefined);
+        .catch((readError) => setError(readError instanceof Error ? readError.message : 'Could not mark this notification as read.'));
     }
   };
 
   const markAll = () => {
-    const now = new Date().toISOString();
     if (!isDemoMode && backend) {
-      for (const item of items) {
-        if (item.id.startsWith('notice:') && !item.read) {
-          void markNoticeRead(backend, item.id.slice('notice:'.length)).catch(() => undefined);
-        }
-      }
+      void Promise.all(items.filter((item) => item.id.startsWith('notice:') && !item.read)
+        .map((item) => markNoticeRead(backend, item.id.slice('notice:'.length))))
+        .catch((readError: unknown) => setError(readError instanceof Error ? readError.message : 'Could not mark notices as read.'));
     }
-    setLastRead(now);
-    setItems((current) => current.map((item) => ({ ...item, read: true })));
-    void writePreference(readKey, now);
+    if (isDemoMode) {
+      setDemoItems((current) => current.map((item) => ({ ...item, read: true })));
+    } else {
+      setNoticeItems((current) => current.map((item) => ({ ...item, read: true })));
+    }
     if (!isDemoMode && backend) {
       void backend
-        .mutation(api.notifications.mark_notifications_read, {
-          notification_ids: items
-            .filter((item) => !item.id.startsWith('notice:'))
-            .map((item) => item.id as Id<'notifications'>),
-        })
-        .catch(() => undefined);
+        .mutation(api.notifications.mark_notifications_read, {})
+        .catch((readError) => setError(readError instanceof Error ? readError.message : 'Could not mark notifications as read.'));
     }
   };
 
@@ -208,6 +183,7 @@ export default function NotificationsScreen() {
     const map: Record<Exclude<Category, 'All' | 'Mentions' | 'Followers'>, Notification['type']> = {
       Likes: 'like',
       Comments: 'comment',
+      Messages: 'message',
       Announcements: 'announcement',
     };
     if (category === 'All') return items;
@@ -248,7 +224,7 @@ export default function NotificationsScreen() {
             description="Mentions need a mentions table and a notification pipeline. Likes, comments and follows are fully live."
           />
         </ClayCard>
-      ) : loading ? (
+      ) : loading || (!isDemoMode && Boolean(userId) && liveResult === undefined) ? (
         <LoadingState label="Gathering the good stuff…" />
       ) : error ? (
         <ClayCard><ErrorState message={error} onRetry={() => { setLoading(true); void load().finally(() => setLoading(false)); }} /></ClayCard>
@@ -265,7 +241,7 @@ export default function NotificationsScreen() {
               ? 'bell'
               : item.type === 'like'
                 ? 'heart'
-                : item.type === 'comment'
+                : item.type === 'comment' || item.type === 'message'
                   ? 'message-circle'
                   : item.type === 'follow_request'
                     ? 'user-plus'
@@ -274,8 +250,8 @@ export default function NotificationsScreen() {
                       : item.type === 'follow_rejected'
                         ? 'user-x'
                         : 'user-plus';
-            const tone = announcement ? '#C8341D' : item.type === 'like' ? colors.peach : item.type === 'comment' ? colors.accent : colors.success;
-            const toneBg = announcement ? colors.dangerSoft : item.type === 'like' ? colors.peachSoft : item.type === 'comment' ? colors.accentSoft : colors.mintSoft;
+            const tone = announcement ? '#C8341D' : item.type === 'like' ? colors.peach             : item.type === 'comment' || item.type === 'message' ? colors.accent : colors.success;
+            const toneBg = announcement ? colors.dangerSoft : item.type === 'like' ? colors.peachSoft : item.type === 'comment' || item.type === 'message' ? colors.accentSoft : colors.mintSoft;
             const text =
               item.type === 'like'
                 ? 'liked your moment.'
@@ -285,6 +261,8 @@ export default function NotificationsScreen() {
                     ? 'requested to follow you.'
                     : item.type === 'follow_accepted'
                       ? 'accepted your follow request.'
+                      : item.type === 'message'
+                        ? 'sent you a message.'
                       : item.type === 'follow_rejected'
                         ? 'declined your follow request.'
                           : 'followed you.';
@@ -298,6 +276,7 @@ export default function NotificationsScreen() {
                   markOne(item);
                   if (announcement) return;
                   if (item.type === 'follow_request') router.push(ROUTES.followRequests);
+                  else if (item.type === 'message' && item.postId) router.push({ pathname: '/(tabs)/chat/[id]', params: { id: item.postId } });
                   else if (item.type.startsWith('follow') && item.actorUsername) router.push({ pathname: '/(tabs)/user/[username]', params: { username: item.actorUsername } });
                   else if (item.postId) router.push({ pathname: '/(tabs)/post/[postId]', params: { postId: item.postId } });
                 }}
@@ -355,17 +334,6 @@ export default function NotificationsScreen() {
               </Pressable>
             );
           })}
-          {items.length < totalCount ? (
-            <View style={{ alignItems: 'center', marginTop: 6 }}>
-              <ClayButton
-                label={loadingMore ? 'Loading…' : `Load older notifications (${items.length}/${totalCount})`}
-                size="sm"
-                variant="secondary"
-                loading={loadingMore}
-                onPress={() => void loadMore()}
-              />
-            </View>
-          ) : null}
         </View>
       )}
 

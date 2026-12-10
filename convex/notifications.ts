@@ -1,6 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
-import { requireUser, avatarUrlFor } from "./lib/guards";
+import { requireUser, avatarUrlFor, areBlocked } from "./lib/guards";
 
 /** The caller's notifications, newest first, plus the unread count. */
 export const get_my_notifications = query({
@@ -13,8 +13,20 @@ export const get_my_notifications = query({
       .order("desc")
       .collect();
 
+    const visibleRows = [];
+    for (const row of rows) {
+      if (!row.actor_id) {
+        visibleRows.push(row);
+        continue;
+      }
+      const actorDoc = await ctx.db.get(row.actor_id);
+      if (!actorDoc || actorDoc.account_status !== "active") continue;
+      if (await areBlocked(ctx, user._id, actorDoc._id)) continue;
+      visibleRows.push(row);
+    }
+
     const notifications = await Promise.all(
-      rows.map(async (row: any) => {
+      visibleRows.map(async (row: any) => {
         let actor: any = null;
         if (row.actor_id) {
           const actorDoc = (await ctx.db.get(row.actor_id)) as any;
@@ -36,7 +48,7 @@ export const get_my_notifications = query({
         };
       }),
     );
-    const unread_count = rows.filter((row: any) => !row.read).length;
+    const unread_count = visibleRows.filter((row: any) => !row.read).length;
     return { notifications, unread_count };
   },
 });
@@ -56,13 +68,12 @@ export const mark_notifications_read = mutation({
       }
       return null;
     }
-    const unread = await ctx.db
+    const rows = await ctx.db
       .query("notifications")
       .withIndex("by_user", (q: any) => q.eq("user_id", user._id))
-      .filter((q: any) => q.eq(q.field("read"), false))
       .collect();
-    for (const row of unread) {
-      await ctx.db.patch(row._id, { read: true });
+    for (const row of rows) {
+      if (!row.read) await ctx.db.patch(row._id, { read: true });
     }
     return null;
   },

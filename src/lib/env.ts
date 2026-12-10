@@ -50,6 +50,7 @@ export function getMissingProductionEnv(): string[] {
   const env = getPublicEnv();
   const missing: string[] = [];
   if (!env.convexUrl) missing.push('EXPO_PUBLIC_CONVEX_URL');
+  if (!env.convexSiteUrl) missing.push('EXPO_PUBLIC_CONVEX_SITE_URL');
   if (!read('EXPO_PUBLIC_APP_URL')) missing.push('EXPO_PUBLIC_APP_URL');
   return missing;
 }

@@ -1,68 +1,78 @@
-import { useEffect, type PropsWithChildren } from 'react';
+import { useEffect, useRef, type PropsWithChildren } from 'react';
 import { usePathname, useRouter, type Href } from 'expo-router';
 import { useAuth } from '@clerk/expo';
+import { useConvexAuth } from 'convex/react';
+import { ActivityIndicator, Text, View } from 'react-native';
+import { ClayButton } from './ui';
 import { useSession } from '../lib/session';
+import { resolveAuthRoute } from '../lib/auth-routing';
+import { useTheme } from '../theme/theme';
 
-/**
- * Central route protection.
- *
- * - Guests may only see the landing page, auth, password reset, guardian
- *   consent links and the admin area (which has its own gate).
- * - Signed-in users are pushed away from guest-only auth screens.
- * - Accounts that still need guardian approval are kept on that flow.
- *
- * Screens keep their own loading states; this router only redirects once the
- * Clerk session and Convex profile have resolved, so no flash of a protected
- * page happens while a stored session is restoring.
- */
 export function AuthRouter({ children }: PropsWithChildren) {
   const { isSignedIn, isLoaded } = useAuth();
-  const { loading, profile } = useSession();
+  const { isLoading: convexLoading, isAuthenticated: convexAuthenticated } = useConvexAuth();
+  const { loading: profileLoading, profile, signOut } = useSession();
   const pathname = usePathname();
   const router = useRouter();
+  const { colors, type } = useTheme();
+  const invalidSessionSignOut = useRef(false);
+
+  const decision = resolveAuthRoute({
+    pathname,
+    clerkLoaded: isLoaded,
+    clerkSignedIn: isSignedIn === true,
+    convexLoading,
+    convexAuthenticated,
+    profileLoading,
+    accountStatus: profile?.account_status ?? null,
+  });
+  const invalidConvexSession =
+    isLoaded && isSignedIn === true && !convexLoading && !convexAuthenticated;
+  const redirectPath = decision.kind === 'redirect' ? decision.pathname : null;
+  const preserveNext = decision.kind === 'redirect' && decision.preserveNext === true;
 
   useEffect(() => {
-    if (!isLoaded || loading) return;
-    if (pathname.startsWith('/admin')) return;
-
-    const isPublic =
-      pathname === '/' ||
-      pathname === '/auth' ||
-      pathname === '/reset-password' ||
-      pathname.startsWith('/guardian-consent') ||
-      pathname.startsWith('/support/articles');
-
-    if (!isSignedIn) {
-      if (!isPublic) {
-        router.replace({ pathname: '/auth', params: { next: pathname } } as Href);
-      }
+    if (!redirectPath) return;
+    if (preserveNext) {
+      router.replace({ pathname: redirectPath, params: { next: pathname } } as Href);
       return;
     }
+    router.replace(redirectPath);
+  }, [pathname, preserveNext, redirectPath, router]);
 
-    if (!profile) {
-      // Half-finished registration: the auth screen owns the recovery form.
-      if (pathname !== '/auth') router.replace('/auth');
+  useEffect(() => {
+    if (!invalidConvexSession) {
+      invalidSessionSignOut.current = false;
       return;
     }
+    if (invalidSessionSignOut.current) return;
+    invalidSessionSignOut.current = true;
+    void signOut().catch(() => undefined);
+  }, [invalidConvexSession, signOut]);
 
-    if (profile.account_status === 'pending_guardian') {
-      if (pathname !== '/guardian-pending' && !pathname.startsWith('/guardian-consent')) {
-        router.replace('/guardian-pending');
-      }
-      return;
-    }
+  if (decision.kind === 'loading' || decision.kind === 'redirect') {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }}>
+        <ActivityIndicator color={colors.accent} />
+      </View>
+    );
+  }
 
-    if (pathname === '/auth' || pathname === '/reset-password' || pathname === '/guardian-pending') {
-      if (profile.account_status === 'active') router.replace('/(tabs)/home');
-      else if (
-        profile.account_status === 'deactivated' ||
-        profile.account_status === 'banned' ||
-        profile.account_status === 'suspended'
-      ) {
-        router.replace('/(tabs)/settings');
-      }
-    }
-  }, [isLoaded, isSignedIn, loading, profile, pathname, router]);
-
+  if (decision.kind === 'invalid-session') {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: colors.background }}>
+        <Text style={[type.h3, { color: colors.ink, textAlign: 'center' }]}>Your session could not be verified</Text>
+        <Text style={[type.body, { color: colors.muted, textAlign: 'center', marginTop: 8, maxWidth: 420 }]}>
+          Protected data is unavailable until your Clerk session is accepted by Convex. Sign out, then sign in again.
+        </Text>
+        <ClayButton
+          label="Sign out"
+          variant="secondary"
+          style={{ marginTop: 16 }}
+          onPress={() => void signOut().catch(() => undefined)}
+        />
+      </View>
+    );
+  }
   return children;
 }

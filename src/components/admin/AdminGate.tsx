@@ -65,7 +65,7 @@ export function AdminGate({ children }: { children: ReactNode }) {
           }
         />
         <Text style={[type.tiny, { color: colors.muted, marginTop: 16, textAlign: 'center' }]}>
-          Roles are assigned in Postgres and checked on every server request. There is no public admin sign-up.
+          Roles are assigned in the staff workspace and checked by Convex on every server request. There is no public admin sign-up.
         </Text>
       </View>
     );

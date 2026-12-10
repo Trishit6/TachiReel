@@ -35,15 +35,15 @@ secret in one, and never ship `localhost`.
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `EXPO_PUBLIC_NEON_URL` | yes | Neon Data API + Auth base URL (HTTPS, no credentials) |
-| `EXPO_PUBLIC_MEDIA_SIGN_URL` | yes | Deployed media signer Worker URL |
-| `EXPO_PUBLIC_SUPPORT_CHAT_URL` | yes | Deployed support assistant function URL |
-| `EXPO_PUBLIC_APP_URL` | yes | Canonical HTTPS origin for share/deep links (not localhost) |
+| `EXPO_PUBLIC_CONVEX_URL` | yes | Convex deployment URL |
+| `EXPO_PUBLIC_CONVEX_SITE_URL` | yes | Convex HTTP Actions origin for authenticated private media |
+| `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` | yes | Clerk authentication |
+| `EXPO_PUBLIC_APP_URL` | yes | Canonical HTTPS origin for share/deep links |
 
-Server-only secrets (`DATABASE_URL`, `S3_*`, `BETTER_AUTH_SECRET`,
-`SUPPORT_AI_API_KEY`, `SUPER_ADMIN_PASSWORD`) belong to the API/Worker/function,
-never to the app. Without `EXPO_PUBLIC_NEON_URL` the app runs in Preview mode and
-cannot reach real data.
+Server-only secrets, including `CLERK_JWT_ISSUER_DOMAIN` and `RESEND_API_KEY`,
+belong in Convex environment variables, never in the app. Without the Convex
+and Clerk public configuration, the app runs in Preview mode and cannot reach
+real data.
 
 Provide values through EAS environment variables (the recommended path) or a
 local untracked `.env` for local builds. Do not commit them.
@@ -259,10 +259,10 @@ Permissions in the built manifest: `CAMERA`, `INTERNET`,
 `SYSTEM_ALERT_WINDOW` are removed.
 
 **Important:** the APKs were built without `.env`, so no
-`EXPO_PUBLIC_NEON_URL` / `EXPO_PUBLIC_MEDIA_SIGN_URL` /
-`EXPO_PUBLIC_SUPPORT_CHAT_URL` / `EXPO_PUBLIC_APP_URL` values are embedded. They
-boot in Preview mode (in-memory demo session) and do not reach the real Neon
-backend. Rebuild with the four public URLs, then re-sign, to produce the
+`EXPO_PUBLIC_CONVEX_URL` / `EXPO_PUBLIC_CONVEX_SITE_URL` /
+`EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` / `EXPO_PUBLIC_APP_URL` values are embedded.
+They boot in Preview mode and do not reach the real backend. Rebuild with these
+public values, then re-sign, to produce the
 production-connected APK:
 
 ```bash

@@ -1,90 +1,65 @@
-# Convex migration status
-
-Last updated: 2026-12-10
+# Convex integration and current verification
 
 ## Architecture
 
-- Client: Expo SDK 58 / React Native 0.88, TypeScript only.
-- Backend: Convex deployment `dev:colorful-bear-5`
-  (`https://colorful-bear-5.ap-southeast-2.convex.cloud`).
-- Auth: `@convex-dev/auth` username-password. `src/app/_layout.tsx` mounts
-  `ConvexAuthProvider`; `src/lib/session.tsx` reads `api.users.me`.
-- Media: Convex file storage. The client requests `api.media.generateUploadUrl`,
-  uploads bytes in `src/lib/media.ts`, and resolves private URLs with
-  `api.media.getUrl`. No storage secrets are present in the app.
-- There is no Neon, PostgREST or Supabase client code, dependency or env var in
-  `src/`.
+- The Expo app uses Clerk for identity and Convex for application data and file
+  storage. `src/app/_layout.tsx` provides `ClerkProvider` and
+  `ConvexProviderWithClerk`; `convex/auth.config.ts` validates Clerk JWTs using
+  the `convex` application ID.
+- The root auth gate waits for Clerk restoration, Convex token verification and
+  the current user's profile before selecting guest or signed-in routes.
+  Changing Clerk identities remounts the auth-bound subtree and clears
+  user-scoped client state.
+- Resend is used only from Convex server-side code. Configure `RESEND_API_KEY`
+  and `EMAIL_FROM` as Convex environment variables when email delivery is
+  needed.
+- Uploads use Convex native storage. `src/lib/media.ts` sends bytes to Convex
+  upload URLs and stores storage IDs. Private media is delivered through the
+  authenticated Convex `/media` HTTP route; the app needs
+  `EXPO_PUBLIC_CONVEX_SITE_URL` for this path.
+- Convex storage URLs are bearer-accessible. Profile pictures are public; use
+  the authenticated media route for private posts, videos and attachments.
+- The Expo web output is static. Vercel must build with
+  `npx expo export --platform web` and serve `dist/`.
 
-## Done
+## Runtime configuration
 
-- Auth screen (`src/app/auth.tsx`): sign-up (DOB, username, password),
-  sign-in, sign-out, session restore, protected routing.
-- Data layer modules ported to `api.*`: posts, likes, likes store,
-  use-like-action, reelyx, search, messages, moderation, lifecycle, media,
-  creator, support, session.
-- Backend modules added: `comments`, `search`, `reelyx`, `support`, plus
-  comment likes and support attachments tables.
-- Screens migrated: home, discover, reelyx, profile, user profile, post detail,
-  comments, create, edit-profile, settings, notifications, inbox/chat,
-  follow-requests, guardian screens, support articles/tickets/new/chat, admin
-  shell screens.
-- Global like behaviour is implemented once in `src/lib/use-like-action.ts`
-  (optimistic update, rollback, cross-instance sync).
-- Build/config: `scripts/check-public-env.mjs` validates the Convex deployment
-  and app origin; `scripts/build-android-apk.mjs` rejects DB URLs in
-  `EXPO_PUBLIC_APP_URL`; stale Neon scripts removed.
+The connected app requires:
 
-## Staff admin
+- `EXPO_PUBLIC_CONVEX_URL`
+- `EXPO_PUBLIC_CONVEX_SITE_URL`
+- `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`
+- `EXPO_PUBLIC_APP_URL` for production links and release validation
 
-`convex/admin.ts` implements the staff workspace on Convex: `access`,
-`dashboard`, `analytics`, user list/detail/edit/warn/notes/account state,
-content list and moderation (approve, reject, flag, restore, feature, delete),
-reports (resolve, dismiss, assign, priority, category, warn/suspend/remove),
-tickets (reply, status, assign, priority, internal note), announcements,
-deletion requests, help articles, audit list/export, community overview,
-follow-request oversight. Every function re-reads `users.is_staff` and
-`admin_role`, checks the permission, and appends an `audit_log` row with actor,
-action, target and reason. `src/lib/admin.ts` maps its historical RPC names to
-these functions.
+Set `CLERK_JWT_ISSUER_DOMAIN` and any required Resend settings in the Convex
+deployment environment. Never expose server secrets through `EXPO_PUBLIC_*`.
 
-Still unsupported (fails loudly): custom role creation/permission overrides,
-admin settings persistence, notification templates, media bucket audit, and
-`admin_get_user_lifecycle` restrictions.
+## Migration boundaries
 
-## Remaining gaps (not READY)
+- New uploads and writes use Convex storage IDs. Existing external-media
+  references are tolerated by parts of the schema for compatibility, but no
+  automatic migration or fallback for those old files is provided. Re-upload
+  or explicitly migrate legacy media before removing those compatibility
+  fields.
+- The protected-media endpoint depends on Clerk authorization and the Convex
+  HTTP origin; it has not been verified against a deployed production app in
+  this work.
+- A real profile upload/readback, production Convex deployment, push delivery,
+  and physical Android keyboard testing still require external credentials or
+  devices and have not been claimed as verified.
 
-1. **Creator Studio** — stats, own posts, caption edits, visibility, drafts,
-   scheduling and pinned posts are stored on Convex. There is no collections or
-   playlists UI in the client, so those tables were not added.
-2. **Support chat assistant** — no Convex backend; the chat screen falls back to
-   help articles and tickets.
-3. **Email-based password reset** — username-password auth has no email
-   provider configured. The reset screen explains changing the password from
-   Settings.
-4. **`EXPO_PUBLIC_APP_URL`** — must be the real deployed HTTPS web origin. It is
-   deliberately unset, so `npm run check:env` and release builds fail until it
-   is supplied. Do not use the Convex URL here.
-5. Admin custom roles/templates/settings persistence and the bucket audit are
-   not implemented on Convex; those screens report the gap instead of showing
-   invented data.
+## Local checks
 
-## Verification
+The latest local checks completed as follows:
 
-| Check | Result |
+| Command | Result |
 | --- | --- |
-| `npx tsc --noEmit` | passes (0 errors) |
-| `npm run lint` | 0 errors, warnings only (unused vars in generated/agent type files) |
-| `npm test` | 13/13 pass |
-| `npx expo export --platform android` | succeeds, bundle `dist/_expo/static/js/android/entry-*.hbc` (4.4 MB) |
-| `npx convex run support:articles '{}'` | returns `[]` (deployment reachable) |
-| `npm run check:env` | fails only on missing `EXPO_PUBLIC_APP_URL` |
+| `npm run typecheck` | Pass |
+| `npm run lint` | Pass |
+| `npm test` | Pass (28 tests) |
+| `npx expo export --platform web` | Pass |
+| `npx expo export --platform android` | Pass |
+| `npx expo-doctor` | One check fails: Expo SDK package versions are behind the SDK 58 recommendations |
 
-The previous Metro failure `Unable to resolve module @neon/neon-js/supabase` is
-resolved: `src/lib/neon.ts` and every import of it were removed.
-
-## Android APK
-
-Not built. The acceptance criteria are not met (admin backend and several
-creator/support capabilities are unavailable), so producing an APK would
-misrepresent the app as connected and complete. Once the gaps above are closed
-and `EXPO_PUBLIC_APP_URL` is supplied, run `npm run build:android`.
+`npx convex codegen` regenerates API types; it is not a substitute for an
+intentional deployment or a live upload test.

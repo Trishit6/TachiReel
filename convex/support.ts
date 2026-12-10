@@ -1,9 +1,10 @@
 import { mutation, query } from "./_generated/server";
 import { v, ConvexError } from "convex/values";
 import { requireUser, iso } from "./lib/guards";
-import { mediaUrl, requireOwnedUpload } from "./lib/storage";
+import { privateMediaReference, requireOwnedUpload } from "./lib/storage";
 import { internal } from "./_generated/api";
 import { renderEmail } from "./email";
+import { can as hasAdminPermission } from "./admin";
 
 /**
  * Support tickets. Users only ever see their own tickets; staff see all of
@@ -136,7 +137,7 @@ export const ticketDetail = query({
   args: { ticketId: v.id("support_tickets") },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
-    const ticket = await ownedTicket(ctx, args.ticketId, user._id, Boolean(user.is_staff));
+    const ticket = await ownedTicket(ctx, args.ticketId, user._id, hasAdminPermission(user, "tickets.view"));
     const messages = await messagesFor(ctx, ticket._id);
     messages.sort((a: any, b: any) => a._creationTime - b._creationTime);
 
@@ -173,7 +174,7 @@ export const ticketDetail = query({
         byte_size: row.size ?? 0,
         created_at: iso(row._creationTime),
         storage_path: row.storage_id,
-        signed_url: await mediaUrl(ctx, row.storage_id),
+        signed_url: privateMediaReference(row.storage_id),
       })),
     );
 
@@ -199,7 +200,7 @@ export const addReply = mutation({
   returns: v.id("support_ticket_messages"),
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
-    await ownedTicket(ctx, args.ticketId, user._id, Boolean(user.is_staff));
+    await ownedTicket(ctx, args.ticketId, user._id, false);
     const body = args.body.trim();
     if (body.length < 1 || body.length > 4000) {
       throw new ConvexError("Replies must be between 1 and 4,000 characters.");
@@ -222,7 +223,7 @@ export const setStatus = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
-    await ownedTicket(ctx, args.ticketId, user._id, Boolean(user.is_staff));
+    await ownedTicket(ctx, args.ticketId, user._id, false);
     await ctx.db.patch(args.ticketId, {
       status: args.status,
       ...(args.status === "resolved" ? { resolved_at: Date.now() } : {}),
@@ -235,7 +236,7 @@ export const setStatus = mutation({
 export const addAttachment = mutation({
   args: {
     ticketId: v.id("support_tickets"),
-    storageId: v.string(),
+    storageId: v.id("_storage"),
     name: v.optional(v.string()),
     content_type: v.optional(v.string()),
     size: v.optional(v.number()),
@@ -243,11 +244,11 @@ export const addAttachment = mutation({
   returns: v.id("support_ticket_attachments"),
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
-    await ownedTicket(ctx, args.ticketId, user._id, Boolean(user.is_staff));
+    await ownedTicket(ctx, args.ticketId, user._id, false);
     const upload = await requireOwnedUpload(ctx, user, args.storageId, "support-attachments");
     return await ctx.db.insert("support_ticket_attachments", {
       ticket_id: args.ticketId,
-      storage_id: String(upload.storageId),
+      storage_id: upload.storageId,
       name: args.name,
       content_type: args.content_type,
       size: args.size,

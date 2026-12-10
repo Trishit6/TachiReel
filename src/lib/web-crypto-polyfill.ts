@@ -1,9 +1,8 @@
 /**
  * Installs the global `crypto` subset the auth stack needs on Hermes.
  *
- * Import this module for its side effect before anything that imports
- * `@neon/neon-js` (see `src/lib/neon.ts`), and as the first import of the root
- * layout. On web `window.crypto` already exists, so this is a no-op there.
+ * Import this module before auth libraries are loaded, and as the first import
+ * of the root layout. On web `window.crypto` already exists, so this is a no-op.
  */
 
 import * as Crypto from 'expo-crypto';

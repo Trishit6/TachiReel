@@ -160,38 +160,54 @@ export const completeProfile = mutation({
 });
 
 /**
- * Set the caller's avatar. Uploaded storage IDs must belong to this user;
- * `url` remains available for external profile images.
+ * Set the caller's avatar to a verified Convex storage upload.
  */
 export const setAvatar = mutation({
-  args: {
-    storageId: v.optional(v.string()),
-    url: v.optional(v.string()),
-  },
+  args: { storageId: v.id("_storage") },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
-    if (!args.storageId && !args.url) throw new Error("Choose an image first.");
-    let storageId: string | undefined;
-    let avatarUrl = args.url;
-    if (args.storageId) {
-      const upload = await requireOwnedUpload(ctx, user, args.storageId, "avatars");
-      storageId = String(upload.storageId);
-      avatarUrl = await mediaUrl(ctx, storageId) ?? undefined;
-      if (!avatarUrl) throw new Error("The uploaded profile picture could not be found.");
-    }
+    const upload = await requireOwnedUpload(ctx, user, String(args.storageId), "avatars");
+    const avatarUrl = await mediaUrl(ctx, String(upload.storageId));
+    if (!avatarUrl) throw new Error("The uploaded profile picture could not be found.");
     const previous = user.avatar_storage_id;
     await ctx.db.patch(user._id, {
-      avatar_storage_id: storageId,
-      avatar_url: avatarUrl,
+      avatar_storage_id: upload.storageId,
+      avatar_url: undefined,
     });
-    if (previous && previous !== storageId) {
+    if (previous && previous !== upload.storageId) {
       const previousId = convexStorageId(previous);
       const previousUpload = previousId ? await uploadForStorageId(ctx, previousId) : null;
+      const anotherAvatarOwner = previousId
+        ? await ctx.db
+            .query("users")
+            .filter((q: any) => q.eq(q.field("avatar_storage_id"), previousId))
+            .first()
+        : null;
+      const postReference = previousId
+        ? await ctx.db
+            .query("posts")
+            .filter((q: any) =>
+              q.or(
+                q.eq(q.field("media_storage_id"), previousId),
+                q.eq(q.field("thumbnail_storage_id"), previousId),
+              ),
+            )
+            .first()
+        : null;
+      const attachmentReference = previousId
+        ? await ctx.db
+            .query("support_ticket_attachments")
+            .withIndex("by_storage_id", (q: any) => q.eq("storage_id", previousId))
+            .first()
+        : null;
       if (
         previousId &&
         previousUpload &&
         previousUpload.bucket === "avatars" &&
-        String(previousUpload.user_id) === String(user._id)
+        String(previousUpload.user_id) === String(user._id) &&
+        !anotherAvatarOwner &&
+        !postReference &&
+        !attachmentReference
       ) {
         const metadata = await ctx.db.system.get("_storage", previousId);
         if (metadata) await ctx.storage.delete(previousId);
@@ -214,6 +230,9 @@ export const update = mutation({
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
+    if (user.is_minor && args.profile_visibility && args.profile_visibility !== "private") {
+      throw new Error("Teen accounts must remain private.");
+    }
     if (args.username !== undefined) {
       const username = normalizeUsername(args.username);
       if (!USERNAME_PATTERN.test(username)) {

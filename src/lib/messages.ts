@@ -11,6 +11,7 @@ export type Conversation = {
   lastMessage: string;
   lastMessageAt: string;
   lastSenderId: string | null;
+  unreadCount: number;
 };
 
 type ConversationRow = {
@@ -23,6 +24,7 @@ type ConversationRow = {
   last_message_sender_id: string | null;
   last_message_at: string | null;
   conversation_created_at: string;
+  unread_count: number;
 };
 
 export type Message = {
@@ -32,9 +34,7 @@ export type Message = {
   created_at: string;
 };
 
-export async function fetchConversations(client: BackendClient | null, userId: string): Promise<Conversation[]> {
-  const backend = requireBackend(client);
-  const rows = (await backend.query(api.messages.get_my_conversations, {})) as ConversationRow[];
+export function mapConversationRows(rows: ConversationRow[], userId: string): Conversation[] {
   return (rows ?? []).map((row) => {
     const isMine = Boolean(row.last_message_sender_id && row.last_message_sender_id === userId);
     return {
@@ -46,8 +46,15 @@ export async function fetchConversations(client: BackendClient | null, userId: s
       lastMessage: row.last_message ? `${isMine ? 'You: ' : ''}${row.last_message}` : 'No messages yet',
       lastMessageAt: row.last_message_at ?? row.conversation_created_at,
       lastSenderId: row.last_message_sender_id,
+      unreadCount: row.unread_count ?? 0,
     };
   });
+}
+
+export async function fetchConversations(client: BackendClient | null, userId: string): Promise<Conversation[]> {
+  const active = requireBackend(client);
+  const rows = (await active.query(api.messages.get_my_conversations, {})) as ConversationRow[];
+  return mapConversationRows(rows, userId);
 }
 
 export async function fetchConversation(client: BackendClient | null, userId: string, id: string): Promise<Conversation | null> {
@@ -64,13 +71,27 @@ export async function fetchMessages(client: BackendClient | null, conversationId
   return result.messages ?? [];
 }
 
-export async function sendMessage(client: BackendClient | null, conversationId: string, senderId: string, body: string): Promise<Message> {
+export async function sendMessage(
+  client: BackendClient | null,
+  conversationId: string,
+  senderId: string,
+  body: string,
+  clientMessageId: string,
+): Promise<Message> {
   const backend = requireBackend(client);
   void senderId; // the server derives the sender from the auth session
   return (await backend.mutation(api.messages.send_message, {
     conversation_id: conversationId as Id<'conversations'>,
     body,
+    client_message_id: clientMessageId,
   })) as Message;
+}
+
+export async function markConversationRead(client: BackendClient | null, conversationId: string): Promise<void> {
+  const active = requireBackend(client);
+  await active.mutation(api.messages.mark_read, {
+    conversation_id: conversationId as Id<'conversations'>,
+  });
 }
 
 export async function startConversation(client: BackendClient | null, peerId: string): Promise<string> {
@@ -78,11 +99,6 @@ export async function startConversation(client: BackendClient | null, peerId: st
   return (await backend.mutation(api.messages.start_conversation, {
     peer_profile_id: peerId as Id<'users'>,
   })) as string;
-}
-
-export function activeRecently(iso: string, now = Date.now()): boolean {
-  const time = new Date(iso).getTime();
-  return Number.isFinite(time) && now - time < 5 * 60 * 1000;
 }
 
 export function messageDay(iso: string): string {

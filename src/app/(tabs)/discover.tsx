@@ -15,7 +15,7 @@ import Feather from '@expo/vector-icons/Feather';
 import { GlobalLikeButton } from '../../components/GlobalLikeButton';
 import { LikeTapArea } from '../../components/LikeBurst';
 import { postLink, shareLink } from '../../lib/share';
-import { Image } from 'expo-image';
+import { MediaImage } from '../../components/MediaImage';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
   Avatar,
@@ -693,7 +693,7 @@ function FeaturedCard({
           style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
         >
           {image ? (
-            <Image source={{ uri: image }} style={{ width: '100%', height: '100%' }} contentFit="cover" transition={260} />
+            <MediaImage uri={image} style={{ width: '100%', height: '100%' }} contentFit="cover" transition={260} />
           ) : (
             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
               <Feather name="image" size={26} color={colors.muted} />
@@ -803,7 +803,7 @@ function ExploreTile({
           style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
         >
           {image ? (
-            <Image source={{ uri: image }} style={{ width: '100%', height: '100%' }} contentFit="cover" transition={240} />
+            <MediaImage uri={image} style={{ width: '100%', height: '100%' }} contentFit="cover" transition={240} />
           ) : (
             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
               <Feather name="image" size={22} color={colors.muted} />

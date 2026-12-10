@@ -113,7 +113,7 @@ export default function AdminRolesScreen() {
       <AdminCard>
         <Text style={[type.h3, { color: colors.ink }]}>Permission matrix</Text>
         <Text style={[type.small, { color: colors.muted }]}>
-          Mirrors private.admin_permissions_for_role() in neon/admin_rbac_v2.sql. Every admin RPC rechecks these permissions in Postgres.
+          Convex is the source of truth, and every staff function rechecks permissions on the server.
         </Text>
         <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ minWidth: 1120 }}>
           <View>

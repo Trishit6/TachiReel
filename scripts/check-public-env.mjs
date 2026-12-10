@@ -21,17 +21,15 @@ import { resolve } from 'node:path';
 const root = resolve(import.meta.dirname, '..');
 
 /** Required for a connected build. */
-const REQUIRED = ['EXPO_PUBLIC_CONVEX_URL', 'EXPO_PUBLIC_APP_URL'];
-
-/**
- * Validated when present, but never required: Convex file storage replaced the
- * media signer Worker, and support runs through Convex, so neither endpoint is
- * needed by the shipped client.
- */
-const OPTIONAL = ['EXPO_PUBLIC_CONVEX_SITE_URL'];
+const REQUIRED = [
+  'EXPO_PUBLIC_CONVEX_URL',
+  'EXPO_PUBLIC_CONVEX_SITE_URL',
+  'EXPO_PUBLIC_APP_URL',
+];
+const OPTIONAL = [];
 
 const PLACEHOLDER = /example|placeholder|changeme|localhost|127\.0\.0\.1|0\.0\.0\.0|your-|\.invalid/i;
-const DATABASE_HOST = /(^|\.)(neon\.tech|convex\.cloud|convex\.site|supabase\.co)$/i;
+const CONVEX_HOST = /(^|\.)(convex\.cloud|convex\.site)$/i;
 
 function log(message = '') {
   process.stdout.write(`${message}\n`);
@@ -82,10 +80,10 @@ function validateUrl(name, value) {
     if (url.pathname !== '/' || url.search || url.hash) {
       fail(`${name} must be a bare origin (no path/query/hash): ${value}`);
     }
-    if (DATABASE_HOST.test(url.hostname)) {
+    if (CONVEX_HOST.test(url.hostname)) {
       fail(
-        `${name} points at a database deployment (${url.hostname}). ` +
-          'It must be the public web origin people open in a browser, never the Convex or Neon API host.',
+        `${name} points at a Convex deployment (${url.hostname}). ` +
+          'It must be the public web origin people open in a browser, never the Convex API host.',
       );
     }
   }
@@ -133,8 +131,8 @@ async function main() {
     for (const problem of problems) log(`  ✗ ${problem}`);
     fail(
       `${problems.length} required public variable(s) are missing.\n` +
-        'Set EXPO_PUBLIC_CONVEX_URL to the deployment URL from `npx convex dev` and ' +
-        'EXPO_PUBLIC_APP_URL to the deployed web origin, then retry. ' +
+        'Set EXPO_PUBLIC_CONVEX_URL and EXPO_PUBLIC_CONVEX_SITE_URL from the Convex deployment, ' +
+        'and EXPO_PUBLIC_APP_URL to the deployed web origin, then retry. ' +
         'Without them the APK boots in Preview mode.',
     );
   }

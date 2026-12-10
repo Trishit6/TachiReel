@@ -1,6 +1,6 @@
 // Must stay first: auth modules touch `crypto` while they are being imported.
 import '../lib/web-crypto-polyfill';
-import { useMemo } from 'react';
+import { useMemo, type PropsWithChildren } from 'react';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { ActivityIndicator, Platform, View, useColorScheme , Text } from 'react-native';
@@ -13,7 +13,7 @@ import { PlusJakartaSans_600SemiBold } from '@expo-google-fonts/plus-jakarta-san
 import { PlusJakartaSans_700Bold } from '@expo-google-fonts/plus-jakarta-sans/700Bold';
 import { PlusJakartaSans_800ExtraBold } from '@expo-google-fonts/plus-jakarta-sans/800ExtraBold';
 import { FontDisplay, loadAsync, useFonts } from 'expo-font';
-import { ClerkProvider, useAuth } from '@clerk/expo';
+import { ClerkProvider, useAuth, useUser } from '@clerk/expo';
 import { tokenCache } from '@clerk/expo/token-cache';
 import { ConvexProviderWithClerk } from 'convex/react-clerk';
 import { backend } from '../lib/convex';
@@ -24,6 +24,7 @@ import { TachiReelMark } from '../components/Brand';
 import { ToastProvider } from '../components/ui';
 import { ThemeProvider, useTheme } from '../theme/theme';
 import { dark, light } from '../theme/colors';
+import { clerkIdentityKey } from '../lib/auth-routing';
 
 const FEATHER_FAMILY = Feather.getFontFamily();
 const FEATHER_SOURCE = Feather.font[FEATHER_FAMILY];
@@ -85,7 +86,7 @@ function AppProviders() {
             publishableKey={CLERK_KEY}
             tokenCache={Platform.OS === 'web' ? undefined : tokenCache}
           >
-            <ConvexProviderWithClerk client={backend} useAuth={useAuth}>
+            <ClerkConvexProvider client={backend}>
               <ToastProvider>
                 <SessionProvider>
                   <AuthRouter>
@@ -93,11 +94,26 @@ function AppProviders() {
                   </AuthRouter>
                 </SessionProvider>
               </ToastProvider>
-            </ConvexProviderWithClerk>
+            </ClerkConvexProvider>
           </ClerkProvider>
         )}
       </ThemeProvider>
     </SafeAreaProvider>
+  );
+}
+
+function ClerkConvexProvider({
+  children,
+  client,
+}: PropsWithChildren<{ client: NonNullable<typeof backend> }>) {
+  const { isLoaded } = useAuth();
+  const { user } = useUser();
+  const identityKey = clerkIdentityKey(isLoaded, user?.id ?? null);
+
+  return (
+    <ConvexProviderWithClerk key={identityKey} client={client} useAuth={useAuth}>
+      {children}
+    </ConvexProviderWithClerk>
   );
 }
 

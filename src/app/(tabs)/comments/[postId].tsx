@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
-import { Image } from 'expo-image';
+import { MediaImage } from '../../../components/MediaImage';
 import { Avatar, ClayCard, EmptyState, ErrorState, LoadingState, Notice, PageHeader, PressableScale } from '../../../components/ui';
 import { isKeyboardFocus } from '../../../lib/a11y';
 import { DEMO_PEOPLE, DEMO_POSTS, isDemoMode } from '../../../lib/demo-data';
@@ -276,7 +276,7 @@ export default function CommentsScreen() {
                 <ClayCard style={{ padding: 12, flexDirection: 'row', gap: 12, alignItems: 'center' }} elevated="soft">
                   <View style={{ width: 76, height: 76, borderRadius: 16, overflow: 'hidden', backgroundColor: colors.surfaceDeep }}>
                     {post.media_url || post.poster_url ? (
-                      <Image source={{ uri: post.media_url ?? post.poster_url }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
+                      <MediaImage uri={post.media_url ?? post.poster_url} style={{ width: '100%', height: '100%' }} contentFit="cover" />
                     ) : (
                       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Feather name="image" size={20} color={colors.muted} /></View>
                     )}

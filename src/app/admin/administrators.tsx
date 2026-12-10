@@ -253,7 +253,7 @@ export default function AdminAdministratorsScreen() {
   return (
     <AdminPage
       title="Administrators"
-      subtitle="Grant staff access from existing accounts. Roles are stored and verified in Postgres; this page never creates its own login."
+      subtitle="Grant staff access from existing accounts. Roles are stored and verified in Convex; this page never creates its own login."
       actions={canCreateAdmin ? <ClayButton label="Add administrator" size="sm" icon="plus" onPress={openCreate} /> : undefined}
     >
       <AdminCard>

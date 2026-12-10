@@ -83,7 +83,7 @@ export const ROLE_LABELS: Record<AdminRole, string> = {
 /**
  * Keep this matrix in sync with private.admin_permissions_for_role() in
  * backend/admin_rbac_v2.sql. It only controls what the interface shows — every
- * RPC repeats the check in Postgres before touching data.
+ * Convex admin functions repeat the check before touching data.
  */
 export const ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
   super_admin: [

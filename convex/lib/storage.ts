@@ -4,13 +4,16 @@ import type { Id } from "../_generated/dataModel";
 export type MediaBucket = "avatars" | "post-media" | "support-attachments";
 
 export function convexStorageId(value: string | null | undefined): Id<"_storage"> | null {
-  if (!value || value.includes("/") || /^https?:\/\//i.test(value)) return null;
+  if (!value || !/^[A-Za-z0-9_-]+$/.test(value)) return null;
   return value as Id<"_storage">;
+}
+
+export function privateMediaReference(storageId: Id<"_storage"> | string): string {
+  return `tachireel-private-media:${String(storageId)}`;
 }
 
 export async function mediaUrl(ctx: any, value: string | null | undefined): Promise<string | null> {
   if (!value) return null;
-  if (/^https?:\/\//i.test(value)) return value;
   const storageId = convexStorageId(value);
   if (!storageId) return null;
   const metadata = await ctx.db.system.get("_storage", storageId);

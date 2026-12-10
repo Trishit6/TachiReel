@@ -48,7 +48,7 @@ export const SUPPORT_ARTICLES: SupportArticle[] = [
     sections: [
       { heading: 'Review is intentional', body: 'Every new post and Reelyx video starts with a pending review status. Only items marked safe are visible in feeds. This keeps the feed consistent and protects younger members.' },
       { heading: 'Your post is not lost', body: 'A pending post is still stored. You can see your own uploads from your profile while they wait. If it stays pending for an unusually long time, open a ticket with the post title and approximate upload time.' },
-      { heading: 'Do not change the rules', body: 'Do not loosen database access rules to make a post appear. Review decisions are enforced in Postgres and should stay there.' },
+      { heading: 'Do not change the rules', body: 'Do not loosen database access rules to make a post appear. Review decisions are enforced in Convex and should stay there.' },
     ],
   },
   {
@@ -88,7 +88,7 @@ export const SUPPORT_ARTICLES: SupportArticle[] = [
     sections: [
       { heading: 'Date of birth at signup', body: 'TachiReel needs a valid date of birth when an account is created. It is used to derive whether an account is a teen and to apply the right restrictions. It cannot be edited from the app.' },
       { heading: 'Guardian consent', body: 'A teen account starts with limited access. A guardian request creates a time-limited link that the guardian can open to approve or decline. The link is a possession-based token, so treat it like a private invitation.' },
-      { heading: 'What stays restricted', body: 'Teen accounts cannot be public, cannot enable sensitive content, and cannot use messages until guardian consent is verified. These checks run in Postgres so they cannot be bypassed by changing the app.' },
+      { heading: 'What stays restricted', body: 'Teen accounts cannot be public, cannot enable sensitive content, and cannot use messages until guardian consent is verified. These checks run in Convex so they cannot be bypassed by changing the app.' },
       { heading: 'Need help with consent', body: 'If a guardian link expired or was lost, ask the teen account to request a new one from the guardian consent screen. Do not share another account\'s consent link.' },
     ],
   },
@@ -142,7 +142,7 @@ export const SUPPORT_FAQS: SupportFaq[] = [
   { question: 'How do I move to the next Reelyx video?', answer: 'Swipe, scroll with the mouse wheel, use the arrow keys, or tap the on-screen controls.', articleSlug: 'reelyx' },
   { question: 'Can a teen account be public?', answer: 'No. Teen accounts cannot be public and sensitive content stays off.', articleSlug: 'teen-safety' },
   { question: 'How do I change who follows me?', answer: 'Change profile visibility in Settings → Privacy to Everyone, Followers or Only me.', articleSlug: 'privacy' },
-  { question: 'Why is my Inbox empty or failing to load?', answer: 'Messages need an active eligible account and the conversation helper in the database.', articleSlug: 'messages' },
+  { question: 'Why is my Inbox empty or failing to load?', answer: 'Messages need an active eligible account and a working Convex connection.', articleSlug: 'messages' },
   { question: 'Can I attach a screenshot to a ticket?', answer: 'Yes. Images and PDFs up to 10 MB stay private to your ticket.', articleSlug: 'attachments' },
   { question: 'Does voice chat work everywhere?', answer: 'Only where the browser supports the Web Speech API and permission is granted; typing always works.', articleSlug: 'voice-support' },
 ];
@@ -150,8 +150,7 @@ export const SUPPORT_FAQS: SupportFaq[] = [
 export type SupportSearchResult = { article: SupportArticle; score: number };
 
 // Admin-published help content is layered in front of the built-in guides when
-// neon/admin_schema.sql has been applied. The static guides remain the safe
-// fallback in Preview mode and while the migration is not deployed.
+// the Convex support content is available. Static guides remain the fallback.
 let publishedArticles: SupportArticle[] = [];
 let publishedFaqs: SupportFaq[] = [];
 

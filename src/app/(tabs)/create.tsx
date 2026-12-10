@@ -70,11 +70,7 @@ export default function CreateScreen() {
       setDragOver(false);
       const file = event.dataTransfer?.files?.[0];
       if (!file) return;
-      if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) {
-        setFeedback({ tone: 'error', text: 'Choose a photo or video file.' });
-        return;
-      }
-      setMedia({
+      const asset = {
         uri: URL.createObjectURL(file),
         file,
         fileName: file.name,
@@ -82,7 +78,13 @@ export default function CreateScreen() {
         type: file.type.startsWith('video') ? 'video' : 'image',
         width: 0,
         height: 0,
-      } as unknown as ImagePicker.ImagePickerAsset);
+      } as unknown as ImagePicker.ImagePickerAsset;
+      const problem = validateAsset(asset);
+      if (problem) {
+        setFeedback({ tone: 'error', text: problem });
+        return;
+      }
+      setMedia(asset);
       setPostType(file.type.startsWith('video') ? 'video' : 'photo');
       setFeedback(null);
     };
@@ -179,17 +181,33 @@ export default function CreateScreen() {
         ...(topic ? { topic } : {}),
         media_type: media.type === 'video' ? 'video' : 'image',
         media_storage_id: uploaded.path,
+        visibility: effectiveVisibility,
       });
       setMedia(null);
       setCaption('');
       setTopic(null);
       setFeedback({ tone: 'success', text: 'Your moment is in! It will appear once the safety review is complete.' });
     } catch (error) {
-      if (uploadedPath) await deleteMedia(backend, 'post-media', [uploadedPath]).catch(() => undefined);
+      let cleanupFailure: unknown = null;
+      if (uploadedPath) {
+        try {
+          await deleteMedia(backend, 'post-media', [uploadedPath]);
+        } catch (cleanupError) {
+          cleanupFailure = cleanupError;
+        }
+      }
       if (isUploadCancelled(error)) {
-        setFeedback({ tone: 'info', text: 'Upload cancelled. Your media is still here when you are ready.' });
+        setFeedback({
+          tone: cleanupFailure ? 'error' : 'info',
+          text: cleanupFailure
+            ? `Upload cancelled, but the file could not be cleaned up: ${cleanupFailure instanceof Error ? cleanupFailure.message : 'unknown cleanup error'}`
+            : 'Upload cancelled. Your media is still here when you are ready.',
+        });
       } else {
-        setFeedback({ tone: 'error', text: error instanceof Error ? error.message : 'Could not share this post. Please try again.' });
+        const message = error instanceof Error ? error.message : 'Could not share this post. Please try again.';
+        setFeedback({ tone: 'error', text: cleanupFailure
+          ? `${message} The uploaded file could not be cleaned up: ${cleanupFailure instanceof Error ? cleanupFailure.message : 'unknown cleanup error'}`
+          : message });
       }
     } finally {
       uploadAbortRef.current = null;
@@ -234,7 +252,9 @@ export default function CreateScreen() {
       ? `Uploading ${Math.round(progress * 100)}%…`
       : stage === 'saving'
         ? 'Sharing your moment…'
-        : 'Publish post';
+        : feedback?.tone === 'error' && media
+          ? 'Retry publish'
+          : 'Publish post';
   const canPublish = Boolean(media) && Boolean(caption.trim()) && !stage;
 
   const mediaPanel = (
@@ -365,8 +385,6 @@ export default function CreateScreen() {
         <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
           <Chip label="Photo" icon="image" active={postType === 'photo'} onPress={() => { setPostType('photo'); setMedia(null); }} />
           <Chip label="Video" icon="video" active={postType === 'video'} onPress={() => { setPostType('video'); setMedia(null); }} />
-          <Chip label="Story" icon="circle" onPress={() => setFeedback({ tone: 'info', text: 'Stories need a story table and expiry job in the backend. They are not available yet.' })} />
-          <Chip label="Go Live" icon="radio" onPress={() => setFeedback({ tone: 'info', text: 'Live streaming needs a video provider such as Mux. It is not available yet.' })} />
         </View>
         <PressableScale onPress={() => void chooseMedia(postType)} style={{ marginTop: 14 }}>
           <View style={{ height: 44, borderRadius: 14, backgroundColor: colors.backgroundAlt, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7 }}>

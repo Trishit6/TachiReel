@@ -1,9 +1,12 @@
 import { ConvexError, v } from "convex/values";
-import { mutation, query } from "./_generated/server";
-import { requireUser, requireUserOrNull } from "./lib/guards";
+import { internalQuery, mutation, query } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
+import { can as hasAdminPermission } from "./admin";
+import { canViewPost, requireUser, requireUserOrNull } from "./lib/guards";
 import {
   convexStorageId,
   mediaUrl,
+  privateMediaReference,
   requireOwnedUpload,
   uploadForStorageId,
 } from "./lib/storage";
@@ -46,8 +49,28 @@ const ALLOWED_TYPES = [
   "text/plain",
 ];
 
+const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
+const SUPPORT_MAX_BYTES = 10 * 1024 * 1024;
+const POST_MAX_BYTES = 50 * 1024 * 1024;
+
+function isAllowedType(bucket: Bucket, contentType: string): boolean {
+  if (bucket === "avatars") {
+    return ["image/jpeg", "image/png", "image/webp"].includes(contentType);
+  }
+  if (bucket === "support-attachments") {
+    return ["image/jpeg", "image/png", "image/webp", "application/pdf", "text/plain"].includes(contentType);
+  }
+  return ALLOWED_TYPES.includes(contentType);
+}
+
+function maxBytesFor(bucket: Bucket): number {
+  if (bucket === "avatars") return AVATAR_MAX_BYTES;
+  if (bucket === "support-attachments") return SUPPORT_MAX_BYTES;
+  return POST_MAX_BYTES;
+}
+
 /** Find the post that uses `key` as its media or thumbnail. */
-async function findPostByStorageId(ctx: any, key: string): Promise<any | null> {
+async function findPostByStorageId(ctx: any, key: Id<"_storage">): Promise<any | null> {
   return await ctx.db
     .query("posts")
     .filter((q: any) =>
@@ -60,33 +83,18 @@ async function findPostByStorageId(ctx: any, key: string): Promise<any | null> {
 }
 
 /** The user (if any) whose avatar is exactly this object key. */
-async function findAvatarOwner(ctx: any, key: string): Promise<any | null> {
+async function findAvatarOwner(ctx: any, key: Id<"_storage">): Promise<any | null> {
   return await ctx.db
     .query("users")
     .filter((q: any) => q.eq(q.field("avatar_storage_id"), key))
     .first();
 }
 
-async function findAttachmentByStorageId(ctx: any, key: string): Promise<any | null> {
+async function findAttachmentByStorageId(ctx: any, key: Id<"_storage">): Promise<any | null> {
   return await ctx.db
     .query("support_ticket_attachments")
     .withIndex("by_storage_id", (q: any) => q.eq("storage_id", key))
     .first();
-}
-
-/** True when a block exists between the two users in either direction. */
-async function isBlockedPair(ctx: any, a: any, b: any): Promise<boolean> {
-  if (!a || !b || a === b) return false;
-  const one = await ctx.db
-    .query("blocks")
-    .withIndex("by_blocker", (q: any) => q.eq("blocker_id", a).eq("blocked_id", b))
-    .first();
-  if (one) return true;
-  const two = await ctx.db
-    .query("blocks")
-    .withIndex("by_blocker", (q: any) => q.eq("blocker_id", b).eq("blocked_id", a))
-    .first();
-  return Boolean(two);
 }
 
 /**
@@ -102,8 +110,8 @@ export const createUploadUrl = mutation({
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
     const contentType = args.contentType.toLowerCase();
-    if (!ALLOWED_TYPES.includes(contentType)) {
-      throw new ConvexError("Choose an image, video, PDF or text file.");
+    if (!isAllowedType(args.bucket, contentType)) {
+      throw new ConvexError("This file type is not allowed for the selected media.");
     }
     const uploadUrl = await ctx.storage.generateUploadUrl();
     const uploadId = await ctx.db.insert("media_uploads", {
@@ -134,7 +142,7 @@ export const registerUpload = mutation({
       !metadata ||
       metadata._creationTime < upload._creationTime ||
       metadata._creationTime > upload.expires_at ||
-      metadata.size > 50 * 1024 * 1024 ||
+      metadata.size > maxBytesFor(upload.bucket) ||
       (metadata.contentType && metadata.contentType.toLowerCase() !== upload.content_type)
     ) {
       throw new ConvexError("MEDIA_UPLOAD_INVALID");
@@ -147,9 +155,41 @@ export const registerUpload = mutation({
   },
 });
 
+/** Internal authorization check used by the authenticated media HTTP action. */
+export const authorizePrivateMedia = internalQuery({
+  args: { storageId: v.id("_storage"), subject: v.string() },
+  handler: async (ctx, args) => {
+    const viewer = await ctx.db
+      .query("users")
+      .withIndex("by_clerk_user_id", (q: any) => q.eq("clerk_user_id", args.subject))
+      .first();
+    if (!viewer) return null;
+
+    const post = await findPostByStorageId(ctx, args.storageId);
+    if (post) {
+      if (!(await canViewPost(ctx, viewer, post))) return null;
+    } else {
+      const attachment = await findAttachmentByStorageId(ctx, args.storageId);
+      if (attachment) {
+        const ticket = await ctx.db.get(attachment.ticket_id as Id<"support_tickets">);
+        if (
+          !ticket ||
+          (String(ticket.user_id) !== String(viewer._id) && !hasAdminPermission(viewer, "tickets.view"))
+        ) return null;
+      } else {
+        const upload = await uploadForStorageId(ctx, args.storageId);
+        if (!upload || String(upload.user_id) !== String(viewer._id)) return null;
+      }
+    }
+
+    const metadata = await ctx.db.system.get("_storage", args.storageId);
+    return metadata ? { contentType: metadata.contentType ?? "application/octet-stream" } : null;
+  },
+});
+
 /** Remove an upload when the client cannot complete its registration. */
 export const discardUpload = mutation({
-  args: { uploadId: v.id("media_uploads"), storageId: v.id("_storage") },
+  args: { uploadId: v.id("media_uploads"), storageId: v.optional(v.id("_storage")) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
@@ -157,12 +197,13 @@ export const discardUpload = mutation({
     if (!upload || String(upload.user_id) !== String(user._id)) {
       throw new ConvexError("MEDIA_UPLOAD_NOT_FOUND");
     }
-    if (upload.storage_id && String(upload.storage_id) !== String(args.storageId)) {
+    if (args.storageId && upload.storage_id && upload.storage_id !== args.storageId) {
       throw new ConvexError("MEDIA_UPLOAD_NOT_FOUND");
     }
-    const metadata = await ctx.db.system.get("_storage", args.storageId);
+    const storageId = args.storageId ?? upload.storage_id;
+    const metadata = storageId ? await ctx.db.system.get("_storage", storageId) : null;
     if (metadata && metadata._creationTime >= upload._creationTime) {
-      await ctx.storage.delete(args.storageId);
+      await ctx.storage.delete(storageId!);
     }
     await ctx.db.delete(upload._id);
     return null;
@@ -175,54 +216,48 @@ export const discardUpload = mutation({
  */
 export const getUrl = query({
   args: { storageIds: v.array(v.string()) },
-  handler: async (ctx, args: { storageIds: string[] }) => {
+  handler: async (ctx, args) => {
     const result: Record<string, string | null> = {};
-    const unique = Array.from(new Set(args.storageIds.filter(Boolean)));
+    const unique = Array.from(new Set(args.storageIds));
     const viewer = await requireUserOrNull(ctx);
     if (!viewer) {
-      for (const key of unique) result[key] = null;
+      for (const storageId of unique) result[String(storageId)] = null;
       return result;
     }
-    const isStaff = Boolean(viewer.is_staff);
-
     for (const key of unique) {
-      // Avatars are always readable.
-      const avatarOwner = await findAvatarOwner(ctx, key);
-      if (avatarOwner) {
-        result[key] = await mediaUrl(ctx, key);
-        continue;
-      }
-
-      const post = await findPostByStorageId(ctx, key);
-      if (post) {
-        const blocked = await isBlockedPair(ctx, viewer._id, post.author_id);
-        const readable =
-          post.sensitive_review_status === "safe" ||
-          String(post.author_id) === String(viewer._id) ||
-          (isStaff && !blocked);
-        result[key] = readable && !blocked ? await mediaUrl(ctx, key) : null;
-        continue;
-      }
-
-      const attachment = await findAttachmentByStorageId(ctx, key);
-      if (attachment) {
-        const ticket = (await ctx.db.get(attachment.ticket_id)) as any;
-        result[key] =
-          ticket && (isStaff || String(ticket.user_id) === String(viewer._id))
-            ? await mediaUrl(ctx, key)
-            : null;
-        continue;
-      }
-
       const storageId = convexStorageId(key);
       if (!storageId) {
         result[key] = null;
         continue;
       }
+      // Avatars are always readable.
+      const avatarOwner = await findAvatarOwner(ctx, storageId);
+      if (avatarOwner) {
+        result[key] = await mediaUrl(ctx, key);
+        continue;
+      }
+
+      const post = await findPostByStorageId(ctx, storageId);
+      if (post) {
+        result[key] = (await canViewPost(ctx, viewer, post)) ? privateMediaReference(storageId) : null;
+        continue;
+      }
+
+      const attachment = await findAttachmentByStorageId(ctx, storageId);
+      if (attachment) {
+        const ticket = await ctx.db.get(attachment.ticket_id as Id<"support_tickets">);
+        result[key] =
+          ticket &&
+          (String(ticket.user_id) === String(viewer._id) || hasAdminPermission(viewer, "tickets.view"))
+            ? privateMediaReference(storageId)
+            : null;
+        continue;
+      }
+
       const upload = await uploadForStorageId(ctx, storageId);
       result[key] =
         upload && String(upload.user_id) === String(viewer._id)
-          ? await mediaUrl(ctx, String(storageId))
+          ? privateMediaReference(storageId)
           : null;
     }
 
@@ -234,20 +269,19 @@ export const getUrl = query({
  * Delete an unreferenced upload, primarily for failed post creation cleanup.
  */
 export const deleteStorage = mutation({
-  args: { storageId: v.string() },
+  args: { storageId: v.id("_storage") },
   returns: v.object({ deleted: v.boolean() }),
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
-    const storageId = convexStorageId(args.storageId);
-    if (!storageId) throw new ConvexError("MEDIA_UPLOAD_NOT_FOUND");
+    const storageId = args.storageId;
     const upload = await uploadForStorageId(ctx, storageId);
     if (!upload || (!user.is_staff && String(upload.user_id) !== String(user._id))) {
       throw new ConvexError("FORBIDDEN");
     }
     if (
-      (await findAvatarOwner(ctx, args.storageId)) ||
-      (await findPostByStorageId(ctx, args.storageId)) ||
-      (await findAttachmentByStorageId(ctx, args.storageId))
+      (await findAvatarOwner(ctx, storageId)) ||
+      (await findPostByStorageId(ctx, storageId)) ||
+      (await findAttachmentByStorageId(ctx, storageId))
     ) {
       throw new ConvexError("MEDIA_IN_USE");
     }
@@ -256,42 +290,6 @@ export const deleteStorage = mutation({
     await ctx.storage.delete(storageId);
     await ctx.db.delete(upload._id);
     return { deleted: true };
-  },
-});
-
-/** Point the caller's avatar at an uploaded object key. */
-export const setAvatar = mutation({
-  args: { storageId: v.string() },
-  returns: v.object({ avatar_url: v.string() }),
-  handler: async (ctx, args) => {
-    const user = await requireUser(ctx);
-    const { storageId } = await requireOwnedUpload(ctx, user, args.storageId, "avatars");
-    const url = (await mediaUrl(ctx, args.storageId)) ?? "";
-    if (!url) throw new ConvexError("MEDIA_UPLOAD_NOT_FOUND");
-
-    const previous = user.avatar_storage_id;
-    await ctx.db.patch(user._id, {
-      avatar_storage_id: String(storageId),
-      avatar_url: url,
-    });
-
-    if (previous && previous !== String(storageId)) {
-      const previousId = convexStorageId(previous);
-      const previousUpload = previousId ? await uploadForStorageId(ctx, previousId) : null;
-      if (
-        previousId &&
-        previousUpload &&
-        previousUpload.bucket === "avatars" &&
-        String(previousUpload.user_id) === String(user._id) &&
-        !(await findPostByStorageId(ctx, previous)) &&
-        !(await findAttachmentByStorageId(ctx, previous))
-      ) {
-        const previousMetadata = await ctx.db.system.get("_storage", previousId);
-        if (previousMetadata) await ctx.storage.delete(previousId);
-        await ctx.db.delete(previousUpload._id);
-      }
-    }
-    return { avatar_url: url };
   },
 });
 
@@ -304,8 +302,8 @@ export const savePostMedia = mutation({
   args: {
     caption: v.string(),
     mediaType: v.union(v.literal("image"), v.literal("video")),
-    mediaStorageId: v.string(),
-    thumbnailStorageId: v.optional(v.string()),
+    mediaStorageId: v.id("_storage"),
+    thumbnailStorageId: v.optional(v.id("_storage")),
     topic: v.optional(v.string()),
   },
   returns: v.id("posts"),
@@ -320,8 +318,8 @@ export const savePostMedia = mutation({
       caption: args.caption,
       topic: args.topic,
       media_type: args.mediaType,
-      media_storage_id: String(mediaStorageId),
-      thumbnail_storage_id: thumbnailStorageId ? String(thumbnailStorageId) : undefined,
+      media_storage_id: mediaStorageId,
+      thumbnail_storage_id: thumbnailStorageId,
       sensitive_review_status: "pending",
       view_count: 0,
       share_count: 0,

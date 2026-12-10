@@ -122,7 +122,7 @@ export default function AdminSecurityScreen() {
           <AdminCard>
             <Text style={[type.h3, { color: colors.ink }]}>Administrator access</Text>
             <Text style={[type.small, { color: colors.muted }]}>
-              Roles are enforced by Postgres. The protected bootstrap Super Admin cannot be demoted, deactivated or removed by another administrator.
+              Roles are enforced by Convex. The protected bootstrap Super Admin cannot be demoted, deactivated or removed by another administrator.
             </Text>
             <DataTable
               columns={[

@@ -50,6 +50,16 @@ export const block_user = mutation({
         blocked_id: args.user_id,
       });
     }
+    const relationships = await ctx.db
+      .query("follows")
+      .withIndex("by_follower", (q: any) => q.eq("follower_id", user._id).eq("followed_id", args.user_id))
+      .first();
+    const reverse = await ctx.db
+      .query("follows")
+      .withIndex("by_follower", (q: any) => q.eq("follower_id", args.user_id).eq("followed_id", user._id))
+      .first();
+    if (relationships) await ctx.db.delete(relationships._id);
+    if (reverse) await ctx.db.delete(reverse._id);
     return null;
   },
 });

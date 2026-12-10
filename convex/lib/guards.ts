@@ -137,7 +137,7 @@ export async function avatarUrlFor(ctx: any, user: UserDoc): Promise<string | nu
     const url = await mediaUrl(ctx, user.avatar_storage_id);
     if (url) return url;
   }
-  return user.avatar_url ?? null;
+  return null;
 }
 
 /** Minimal author projection shared by posts/comments/reelyx rows. */

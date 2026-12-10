@@ -2,6 +2,7 @@ import type { ImagePickerAsset } from 'expo-image-picker';
 import type { Id } from '../../convex/_generated/dataModel';
 import { api, type BackendClient } from './convex';
 import { fileExtension, readAssetBody } from './upload';
+import { privateMediaUrl } from './media';
 
 export type SupportCategory = 'account' | 'safety' | 'content' | 'reelyx' | 'other';
 export type SupportStatus = 'open' | 'pending' | 'resolved' | 'closed';
@@ -124,7 +125,7 @@ export async function createSupportTicket(options: {
 
 export async function fetchSupportTicketDetail(client: BackendClient | null, ticketId: string) {
   const active = requireClient(client);
-  return (await active.query(api.support.ticketDetail, {
+  const detail = (await active.query(api.support.ticketDetail, {
     ticketId: ticketId as Id<'support_tickets'>,
   })) as {
     ticket: {
@@ -138,6 +139,15 @@ export async function fetchSupportTicketDetail(client: BackendClient | null, tic
     };
     messages: SupportTicketMessage[];
     attachments: SupportAttachment[];
+  };
+  return {
+    ...detail,
+    attachments: detail.attachments.map((attachment) => ({
+      ...attachment,
+      signed_url: attachment.signed_url?.startsWith('tachireel-private-media:')
+        ? privateMediaUrl(attachment.storage_path)
+        : null,
+    })),
   };
 }
 
@@ -172,7 +182,7 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 async function storeAttachment(
   client: BackendClient,
   ticketId: string,
-  storageId: string,
+  storageId: Id<'_storage'>,
   name: string,
   contentType: string,
   size: number,

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
-import { Image } from 'expo-image';
+import { MediaImage } from './MediaImage';
 import Feather from '@expo/vector-icons/Feather';
 import { GlobalLikeButton } from './GlobalLikeButton';
 import { LikeTapArea } from './LikeBurst';
@@ -148,14 +148,14 @@ export function PostCard({
       >
         {post.media_type === 'video' ? (
           post.poster_url ? (
-            <Image source={{ uri: post.poster_url }} style={{ width: '100%', height: '100%' }} contentFit="cover" transition={220} />
+            <MediaImage uri={post.poster_url} style={{ width: '100%', height: '100%' }} contentFit="cover" transition={220} />
           ) : (
             <View style={{ flex: 1, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }}>
               <Feather name="video" size={28} color={colors.surface} />
             </View>
           )
         ) : post.media_url ? (
-          <Image source={{ uri: post.media_url }} style={{ width: '100%', height: '100%' }} contentFit="cover" transition={260} />
+          <MediaImage uri={post.media_url} style={{ width: '100%', height: '100%' }} contentFit="cover" transition={260} />
         ) : (
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 }}>
             <Feather name="image" size={26} color={colors.muted} />

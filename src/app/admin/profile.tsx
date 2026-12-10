@@ -1,5 +1,5 @@
 import { adminPageMetadata } from '../../lib/seo';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { Avatar, ClayButton, ClayInput, ConfirmDialog, Notice, useToast } from '../../components/ui';
@@ -15,8 +15,9 @@ import {
 } from '../../lib/admin';
 import { useSession } from '../../lib/session';
 import { api, backend } from '../../lib/convex';
-import { uploadAsset, validateAsset } from '../../lib/upload';
+import { deleteMedia, invalidateAvatarUrl, isUploadCancelled, uploadAsset, validateAvatarAsset } from '../../lib/upload';
 import { useTheme } from '../../theme/theme';
+import type { Id } from '../../../convex/_generated/dataModel';
 
 const USERNAME_PATTERN = /^[A-Za-z0-9._]{3,30}$/;
 
@@ -30,6 +31,9 @@ export default function AdminProfileScreen() {
   const [bio, setBio] = useState(profile?.bio ?? '');
   const [avatar, setAvatar] = useState<ImagePicker.ImagePickerAsset | null>(null);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const uploadController = useRef<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [logoutOpen, setLogoutOpen] = useState(false);
 
@@ -38,7 +42,7 @@ export default function AdminProfileScreen() {
       mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.85,
     });
     if (result.canceled || !result.assets[0]) return;
-    const problem = validateAsset(result.assets[0]);
+    const problem = validateAvatarAsset(result.assets[0]);
     if (problem) { toast.show(problem, 'error'); return; }
     setAvatar(result.assets[0]);
   };
@@ -57,24 +61,47 @@ export default function AdminProfileScreen() {
     if (!client || !userId) { setError('A connected Convex account is required to save.'); return; }
 
     setBusy(true);
+    setUploadProgress(0);
+    const controller = new AbortController();
+    uploadController.current = controller;
+    let uploadedPath: Id<'_storage'> | null = null;
+    let avatarSaved = false;
     try {
       if (avatar) {
-        const uploaded = await uploadAsset(client, userId, avatar, 'avatars');
-        await client.mutation(api.profiles.setAvatar, {
-          storageId: uploaded.path,
+        setUploading(true);
+        const uploaded = await uploadAsset(client, userId, avatar, 'avatars', {
+          signal: controller.signal,
+          onProgress: setUploadProgress,
         });
+        uploadedPath = uploaded.path;
+        setUploading(false);
       }
       await client.mutation(api.profiles.update, {
         display_name: displayName.trim(),
         username: username.trim().toLowerCase(),
         bio: bio.trim(),
       });
+      if (uploadedPath) {
+        await client.mutation(api.profiles.setAvatar, { storageId: uploadedPath });
+        avatarSaved = true;
+        invalidateAvatarUrl(profile.avatar_url);
+      }
       await refresh();
       setAvatar(null);
       toast.show('Admin profile updated.', 'success');
     } catch (caught) {
-      setError(friendlyError(caught));
+      if (uploadedPath && !avatarSaved) {
+        try {
+          await deleteMedia(client, 'avatars', [uploadedPath]);
+        } catch (cleanupError) {
+          setError(`${friendlyError(caught)} The uploaded picture could not be cleaned up: ${friendlyError(cleanupError)}`);
+          return;
+        }
+      }
+      setError(isUploadCancelled(caught) ? 'Picture upload cancelled. Your profile was not changed.' : friendlyError(caught));
     } finally {
+      setUploading(false);
+      uploadController.current = null;
       setBusy(false);
     }
   };
@@ -100,7 +127,7 @@ export default function AdminProfileScreen() {
           <AdminCard>
             <View style={{ alignItems: 'center', gap: 10, paddingVertical: 6 }}>
               <Avatar uri={avatarUri ?? profile?.avatar_url ?? null} name={displayName || email || 'Admin'} size={72} />
-              <ClayButton label="Change photo" size="sm" variant="outline" icon="camera" onPress={() => void chooseAvatar()} />
+              <ClayButton label="Change photo" size="sm" variant="outline" icon="camera" disabled={busy} onPress={() => void chooseAvatar()} />
               <Text style={[type.h3, { color: colors.ink }]}>{profile?.display_name ?? 'Administrator'}</Text>
               <Text style={[type.small, { color: colors.muted }]}>@{profile?.username ?? 'unknown'} · {email ?? 'No email'}</Text>
               {access ? <StatusBadge status={access.role} /> : null}
@@ -109,8 +136,10 @@ export default function AdminProfileScreen() {
             <ClayInput label="Display name" value={displayName} onChangeText={setDisplayName} maxLength={60} />
             <ClayInput label="Username" value={username} onChangeText={setUsername} maxLength={30} autoCapitalize="none" />
             <ClayInput label="Bio" value={bio} onChangeText={setBio} maxLength={160} multiline />
+            {avatar && uploading ? <Text style={[type.small, { color: colors.muted }]}>Uploading picture · {Math.round(uploadProgress * 100)}%</Text> : null}
             {error ? <Notice text={error} tone="error" /> : null}
-            <ClayButton label="Save profile" icon="save" loading={busy} onPress={() => void save()} />
+            <ClayButton label="Save profile" icon="save" loading={busy} disabled={busy} onPress={() => void save()} />
+            {uploading ? <ClayButton label="Cancel upload" variant="ghost" onPress={() => uploadController.current?.abort()} /> : null}
           </AdminCard>
         </View>
 

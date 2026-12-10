@@ -1,7 +1,8 @@
 import { adminPageMetadata } from '../../lib/seo';
 import { useCallback, useEffect, useState } from 'react';
-import { Linking, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { Avatar, ClayButton, ClayInput, Dropdown, ModalCard, SearchField, Select, useToast, type DropdownItem } from '../../components/ui';
+import { useAuth } from '@clerk/expo';
 import { useAdmin } from '../../components/admin/AdminProvider';
 import {
   AdminCard,
@@ -28,6 +29,7 @@ import {
   type AdminTicketDetail,
 } from '../../lib/admin';
 import { useTheme } from '../../theme/theme';
+import { openPrivateMedia } from '../../lib/media';
 
 const PAGE_SIZE = 25;
 const STATUSES = ['open', 'in_progress', 'waiting_for_user', 'pending', 'resolved', 'closed'];
@@ -37,6 +39,7 @@ type TicketAction = 'status' | 'priority' | 'assign' | 'reply' | 'internal_note'
 
 export default function AdminTicketsScreen() {
   const { can } = useAdmin();
+  const { getToken } = useAuth();
   const toast = useToast();
   const { colors, type } = useTheme();
   const [search, setSearch] = useState('');
@@ -60,6 +63,21 @@ export default function AdminTicketsScreen() {
   const [pending, setPending] = useState<{ ticket: AdminTicket; action: TicketAction; value: string | null } | null>(null);
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const openAttachment = async (storagePath: string, fileName: string, contentType: string) => {
+    const url = attachmentUrls[storagePath];
+    if (!url) {
+      toast.show('This attachment is no longer available.', 'error');
+      return;
+    }
+    try {
+      const token = await getToken({ template: 'convex' });
+      if (!token) throw new Error('Your session is not ready to open attachments.');
+      await openPrivateMedia(url, token, fileName, contentType);
+    } catch (caught) {
+      toast.show(friendlyError(caught), 'error');
+    }
+  };
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -334,11 +352,7 @@ export default function AdminTicketsScreen() {
                       variant="outline"
                       size="sm"
                       icon="paperclip"
-                      onPress={() => {
-                        const url = attachmentUrls[attachment.storage_path];
-                        if (url) void Linking.openURL(url);
-                        else toast.show('This attachment is no longer available.', 'error');
-                      }}
+                      onPress={() => void openAttachment(attachment.storage_path, attachment.file_name, attachment.content_type)}
                     />
                   ))}
                 </View>

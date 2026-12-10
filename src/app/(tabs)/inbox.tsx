@@ -13,12 +13,12 @@ import Feather from '@expo/vector-icons/Feather';
 import { Avatar, ClayButton, ClayCard, ClayInput, Dialog, EmptyState, ErrorState, LoadingState, PageHeader, SearchField } from '../../components/ui';
 import { ChatWindow } from '../../components/ChatWindow';
 import { DEMO_CONVERSATIONS, DEMO_PEOPLE, isDemoMode } from '../../lib/demo-data';
-import { activeRecently, fetchConversations, startConversation, type Conversation } from '../../lib/messages';
+import { fetchConversations, mapConversationRows, markConversationRead, startConversation, type Conversation } from '../../lib/messages';
 import { fetchSuggestedPeople } from '../../lib/posts';
 import { formatRelativeTime } from '../../lib/format';
 import { useSession } from '../../lib/session';
 import { readPreference, writePreference } from '../../lib/storage';
-import { backend } from '../../lib/convex';
+import { api, backend } from '../../lib/convex';
 import { useTheme } from '../../theme/theme';
 
 type Person = { id: string; username: string; display_name: string; avatar_url: string | null };
@@ -55,6 +55,7 @@ export default function InboxScreen() {
         lastMessage: conversation.last_message,
         lastMessageAt: conversation.last_message_at,
         lastSenderId: conversation.last_message.startsWith('You:') ? 'demo-me' : conversation.peer.id,
+        unreadCount: conversation.last_message.startsWith('You:') ? 0 : 1,
       }));
       setConversations(mapped);
       setSelectedId((current) => current ?? mapped[0]?.id ?? null);
@@ -94,7 +95,32 @@ export default function InboxScreen() {
     };
   }, [load, readKey]);
 
+  useEffect(() => {
+    if (isDemoMode || !backend || !userId) return;
+    const watch = backend.watchQuery(api.messages.get_my_conversations, {});
+    const unsubscribe = watch.onUpdate(() => {
+      try {
+        const rows = watch.localQueryResult();
+        if (!rows) return;
+        const next = mapConversationRows(rows, userId);
+        setConversations(next);
+        setSelectedId((current) => current && next.some((row) => row.id === current) ? current : next[0]?.id ?? null);
+        setError(null);
+        setLoading(false);
+      } catch (watchError) {
+        setError(watchError instanceof Error ? watchError.message : 'Could not load your conversations.');
+        setLoading(false);
+      }
+    });
+    return unsubscribe;
+  }, [userId]);
+
   const markRead = useCallback((id: string) => {
+    if (!isDemoMode && backend) {
+      void markConversationRead(backend, id).catch((readError) => {
+        setNotice(readError instanceof Error ? readError.message : 'Could not update the conversation read status.');
+      });
+    }
     setReadMap((current) => {
       if (current[id]) return current;
       const next = { ...current, [id]: new Date().toISOString() };
@@ -150,6 +176,7 @@ export default function InboxScreen() {
         lastMessage: 'No messages yet',
         lastMessageAt: new Date().toISOString(),
         lastSenderId: null,
+        unreadCount: 0,
       };
       setConversations((current) => [conversation, ...current]);
       setSelectedId(id);
@@ -184,6 +211,7 @@ export default function InboxScreen() {
   });
 
   const isUnread = (conversation: Conversation) => {
+    if (!isDemoMode) return conversation.unreadCount > 0;
     if (conversation.lastSenderId === userId) return false;
     const readAt = readMap[conversation.id];
     return !readAt || new Date(conversation.lastMessageAt).getTime() > new Date(readAt).getTime();
@@ -214,7 +242,6 @@ export default function InboxScreen() {
           {filtered.map((conversation) => {
             const active = conversation.id === selectedId && wide;
             const unread = isUnread(conversation);
-            const recent = activeRecently(conversation.lastMessageAt);
             return (
               <Pressable
                 key={conversation.id}
@@ -238,9 +265,6 @@ export default function InboxScreen() {
               >
                 <View style={{ position: 'relative' }}>
                   <Avatar uri={conversation.avatarUrl} name={conversation.name} size={44} />
-                  {recent ? (
-                    <View style={{ position: 'absolute', right: 0, bottom: 0, width: 11, height: 11, borderRadius: 6, backgroundColor: colors.success, borderWidth: 2, borderColor: colors.surface }} />
-                  ) : null}
                 </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -251,7 +275,11 @@ export default function InboxScreen() {
                     {conversation.lastMessage}
                   </Text>
                 </View>
-                {unread ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.accent, alignSelf: 'center' }} /> : null}
+                {unread ? (
+                  conversation.unreadCount > 1 && !isDemoMode
+                    ? <Text style={{ color: colors.accentContrast, backgroundColor: colors.accent, borderRadius: 10, overflow: 'hidden', paddingHorizontal: 6, paddingVertical: 2, fontSize: 9 }}>{conversation.unreadCount}</Text>
+                    : <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.accent, alignSelf: 'center' }} />
+                ) : null}
               </Pressable>
             );
           })}
@@ -266,11 +294,10 @@ export default function InboxScreen() {
       conversationId={selected.id}
       peer={{ name: selected.name, username: selected.username, avatarUrl: selected.avatarUrl }}
       demoMessages={demoConversation?.messages}
-      lastActivity={selected.lastMessageAt}
       onRead={handleRead}
       onSent={(message) => {
         setConversations((current) => current.map((conversation) => conversation.id === selected.id
-          ? { ...conversation, lastMessage: `You: ${message}`, lastMessageAt: new Date().toISOString(), lastSenderId: userId ?? 'demo-me' }
+          ? { ...conversation, lastMessage: `You: ${message}`, lastMessageAt: new Date().toISOString(), lastSenderId: userId ?? 'demo-me', unreadCount: 0 }
           : conversation));
       }}
     />

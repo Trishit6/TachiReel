@@ -10,6 +10,7 @@ import {
   avatarUrlFor,
   iso,
 } from "./lib/guards";
+import { insertNotification } from "./lib/notifications";
 
 /**
  * Follows, follower lists and suggested people. Public accounts are followed
@@ -36,16 +37,17 @@ export const follow = mutation({
     if (await areBlocked(ctx, me._id, args.followedId)) throw new Error("This account is unavailable.");
 
     const target = await ctx.db.get(args.followedId);
-    if (!target) throw new Error("That account does not exist.");
+    if (!target || target.account_status !== "active") throw new Error("That account is unavailable.");
 
     const existing = await followRow(ctx, me._id, args.followedId);
     const immediate = (target.profile_visibility ?? "public") === "public";
     const status = immediate ? "accepted" : "pending";
 
+    let followId = existing?._id;
     if (existing) {
       if (existing.status !== status) await ctx.db.patch(existing._id, { status });
     } else {
-      await ctx.db.insert("follows", {
+      followId = await ctx.db.insert("follows", {
         follower_id: me._id,
         followed_id: args.followedId,
         status,
@@ -56,13 +58,13 @@ export const follow = mutation({
     const createdRequest = status === "pending" && !existing;
     if (becameFollow || createdRequest) {
       const actorName = me.username ? `@${me.username}` : me.display_name ?? "Someone";
-      await ctx.db.insert("notifications", {
+      await insertNotification(ctx, {
         user_id: target._id,
         type: status === "accepted" ? "follow" : "follow_request",
         body: status === "accepted" ? `${actorName} followed you.` : `${actorName} requested to follow you.`,
         actor_id: me._id,
         target_id: String(me._id),
-        read: false,
+        dedupe_key: `${status === "accepted" ? "follow" : "follow-request"}:${followId}`,
       });
     }
 
@@ -134,6 +136,11 @@ export const myRequests = query({
     return Promise.all(
       rows.map(async (row: any) => {
         const follower = (await ctx.db.get(row.follower_id)) as any;
+        if (
+          !follower ||
+          follower.account_status !== "active" ||
+          await areBlocked(ctx, me._id, follower._id)
+        ) return null;
         return {
           follower_id: row.follower_id,
           display_name: follower?.display_name ?? follower?.username ?? "Member",
@@ -142,7 +149,7 @@ export const myRequests = query({
           created_at: iso(row._creationTime),
         };
       }),
-    );
+    ).then((requests) => requests.filter((request): request is NonNullable<typeof request> => request !== null));
   },
 });
 
@@ -155,8 +162,25 @@ export const respond = mutation({
     if (!row || row.followed_id !== me._id || row.status !== "pending") {
       throw new Error("That follow request no longer exists.");
     }
+    if (await areBlocked(ctx, args.followerId, me._id)) {
+      throw new Error("That follow request is no longer available.");
+    }
     if (args.accept) await ctx.db.patch(row._id, { status: "accepted" });
     else await ctx.db.delete(row._id);
+    if (args.accept) {
+      const requester = await ctx.db.get(args.followerId);
+      if (requester && requester.account_status === "active" && me.account_status === "active") {
+        const actorName = me.username ? `@${me.username}` : me.display_name ?? "Someone";
+        await insertNotification(ctx, {
+          user_id: requester._id,
+          type: "follow_accepted",
+          body: `${actorName} accepted your follow request.`,
+          actor_id: me._id,
+          target_id: String(me._id),
+          dedupe_key: `follow-accepted:${row._id}`,
+        });
+      }
+    }
   },
 });
 

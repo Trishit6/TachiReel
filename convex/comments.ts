@@ -7,6 +7,8 @@ import {
   authorOf,
   iso,
 } from "./lib/guards";
+import { insertNotification } from "./lib/notifications";
+import type { Doc, Id } from "./_generated/dataModel";
 
 /**
  * Comments and one-level replies. Reads require the caller to be able to see
@@ -89,19 +91,37 @@ export const create = mutation({
     if (!body) throw new ConvexError("EMPTY_COMMENT");
     if (body.length > 1000) throw new ConvexError("COMMENT_TOO_LONG");
 
+    let parent: Doc<"comments"> | null = null;
     if (args.replyTo) {
-      const parent = await ctx.db.get(args.replyTo);
+      parent = await ctx.db.get(args.replyTo);
       if (!parent || String(parent.post_id) !== String(args.postId)) {
         throw new ConvexError("REPLY_TARGET_NOT_FOUND");
       }
     }
 
-    return await ctx.db.insert("comments", {
+    const commentId = await ctx.db.insert("comments", {
       post_id: args.postId,
       author_id: viewer._id,
       body,
       ...(args.replyTo ? { reply_to: args.replyTo } : {}),
     });
+    const recipients: Id<"users">[] = [post.author_id];
+    if (parent) recipients.push(parent.author_id);
+    const actorName = viewer.username ? `@${viewer.username}` : viewer.display_name ?? "Someone";
+    for (const recipientId of recipients) {
+      if (String(recipientId) === String(viewer._id)) continue;
+      const recipient = await ctx.db.get(recipientId);
+      if (!recipient || recipient.account_status !== "active") continue;
+      await insertNotification(ctx, {
+        user_id: recipient._id,
+        type: "comment",
+        body: `${actorName} commented on your post.`,
+        actor_id: viewer._id,
+        target_id: String(post._id),
+        dedupe_key: `comment:${commentId}:${recipient._id}`,
+      });
+    }
+    return commentId;
   },
 });
 

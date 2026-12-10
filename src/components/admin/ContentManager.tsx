@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Image, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
+import { MediaImage } from '../MediaImage';
 import { ClayButton, ClayInput, Dropdown, ModalCard, Notice, SearchField, Select, useToast } from '../ui';
 import { useAdmin } from './AdminProvider';
 import {
@@ -226,7 +227,7 @@ export function ContentManager({
                 {
                   key: 'media', label: 'Media', width: 90,
                   render: (row) => signed[mediaKey(row)]
-                    ? <Image source={{ uri: signed[mediaKey(row)] }} style={{ width: 54, height: 54, borderRadius: 10, backgroundColor: colors.backgroundAlt }} resizeMode="cover" />
+                    ? <MediaImage uri={signed[mediaKey(row)]} style={{ width: 54, height: 54, borderRadius: 10, backgroundColor: colors.backgroundAlt }} contentFit="cover" />
                     : <View style={{ width: 54, height: 54, borderRadius: 10, backgroundColor: colors.backgroundAlt, alignItems: 'center', justifyContent: 'center' }}><View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: colors.line }} /></View>,
                 },
                 { key: 'caption', label: 'Caption', width: 290, render: (row) => <Text style={[type.smallMedium, { color: colors.ink }]} numberOfLines={2}>{truncate(row.caption, 100)}</Text> },
@@ -303,8 +304,8 @@ function ContentActions({
   onAction: (row: AdminContent, action: ContentAction, value?: string | null) => void;
   onHistory: (row: AdminContent) => void;
 }) {
-  // Backend RPCs repeat every one of these checks. The menu only hides actions
-  // that Postgres would reject anyway.
+  // Backend functions repeat every one of these checks. The menu only hides
+  // actions the server would reject anyway.
   const items: { key: string; label: string; icon: 'eye' | 'rotate-ccw' | 'trash-2' | 'check-circle' | 'alert-circle' | 'clock' | 'star' | 'slash' | 'eye-off'; tone?: 'danger'; onPress: () => void }[] = [
     { key: 'history', label: 'View history', icon: 'clock', onPress: () => onHistory(row) },
   ];

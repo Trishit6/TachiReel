@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Image } from 'expo-image';
+import { MediaImage } from './MediaImage';
 import { Avatar, Badge, ClayButton, ClayCard, EmptyState, PressableScale } from './ui';
 import type { FeedPost, FollowRequest, FollowState } from '../lib/posts';
 import { useTheme } from '../theme/theme';
@@ -302,7 +302,7 @@ function ProfileTile({ post, onPress }: { post: FeedPost; onPress: () => void })
     <PressableScale onPress={onPress} accessibilityLabel="Open post" style={{ width: '32.4%' }}>
       <View style={{ aspectRatio: 1, borderRadius: 14, overflow: 'hidden', backgroundColor: colors.surfaceDeep, borderWidth: 1, borderColor: colors.highlight }}>
         {image ? (
-          <Image source={{ uri: image }} style={{ width: '100%', height: '100%' }} contentFit="cover" transition={220} />
+          <MediaImage uri={image} style={{ width: '100%', height: '100%' }} contentFit="cover" transition={220} />
         ) : (
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
             <Feather name={post.media_type === 'video' ? 'video' : 'image'} size={20} color={colors.muted} />

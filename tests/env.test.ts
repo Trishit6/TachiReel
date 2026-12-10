@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getPublicEnv } from '../src/lib/env.ts';
+import { getMissingProductionEnv, getPublicEnv } from '../src/lib/env.ts';
 
 const PUBLIC_KEYS = [
   'EXPO_PUBLIC_CONVEX_URL',
@@ -28,4 +28,13 @@ test('getPublicEnv rejects malformed Convex URLs', () => {
   assert.throws(() => getPublicEnv(), /EXPO_PUBLIC_CONVEX_URL/);
   if (old === undefined) delete process.env.EXPO_PUBLIC_CONVEX_URL;
   else process.env.EXPO_PUBLIC_CONVEX_URL = old;
+});
+
+test('production configuration requires the Convex HTTP origin for protected media', () => {
+  const old = { ...process.env };
+  process.env.EXPO_PUBLIC_CONVEX_URL = 'https://example.convex.cloud';
+  process.env.EXPO_PUBLIC_APP_URL = 'https://tachireel.example';
+  delete process.env.EXPO_PUBLIC_CONVEX_SITE_URL;
+  assert.deepEqual(getMissingProductionEnv(), ['EXPO_PUBLIC_CONVEX_SITE_URL']);
+  process.env = old;
 });
