@@ -16,7 +16,7 @@ export default defineSchema({
     username: v.optional(v.string()),
     display_name: v.optional(v.string()),
     avatar_url: v.optional(v.string()),
-    // R2 object key (e.g. avatars/<userId>/<id>.jpg), never a public URL.
+    // Convex storage id, never a public URL.
     avatar_storage_id: v.optional(v.string()),
     bio: v.optional(v.string()),
     date_of_birth: v.optional(v.string()),
@@ -107,7 +107,7 @@ export default defineSchema({
     .index("by_comment", ["comment_id"])
     .index("by_user", ["user_id", "comment_id"]),
 
-  // Attachments live in Cloudflare R2; the row carries the object key + metadata.
+  // The row carries a Convex storage id and attachment metadata.
   support_ticket_attachments: defineTable({
     ticket_id: v.id("support_tickets"),
     message_id: v.optional(v.id("support_ticket_messages")),
@@ -115,7 +115,25 @@ export default defineSchema({
     name: v.optional(v.string()),
     content_type: v.optional(v.string()),
     size: v.optional(v.number()),
-  }).index("by_ticket", ["ticket_id"]),
+  })
+    .index("by_ticket", ["ticket_id"])
+    .index("by_storage_id", ["storage_id"]),
+
+  // Tracks who uploaded each file so unreferenced uploads can be authorized
+  // and cleaned up without trusting storage IDs as secrets.
+  media_uploads: defineTable({
+    user_id: v.id("users"),
+    bucket: v.union(
+      v.literal("avatars"),
+      v.literal("post-media"),
+      v.literal("support-attachments"),
+    ),
+    content_type: v.string(),
+    expires_at: v.number(),
+    storage_id: v.optional(v.id("_storage")),
+  })
+    .index("by_storage_id", ["storage_id"])
+    .index("by_user", ["user_id"]),
 
   saved_posts: defineTable({
     post_id: v.id("posts"),

@@ -8,6 +8,7 @@ import {
   iso,
 } from "./lib/guards";
 import { normalizeUsername, RESERVED_USERNAMES, USERNAME_PATTERN } from "./lib/usernames";
+import { convexStorageId, mediaUrl, requireOwnedUpload, uploadForStorageId } from "./lib/storage";
 
 /**
  * Profile reads and completion. The `users` table is the profile: reads are
@@ -159,8 +160,8 @@ export const completeProfile = mutation({
 });
 
 /**
- * Set the caller's avatar. `storageId` is a Cloudflare R2 object key from
- * `api.media.createUploadUrl`; `url` is accepted for external images.
+ * Set the caller's avatar. Uploaded storage IDs must belong to this user;
+ * `url` remains available for external profile images.
  */
 export const setAvatar = mutation({
   args: {
@@ -170,10 +171,33 @@ export const setAvatar = mutation({
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
     if (!args.storageId && !args.url) throw new Error("Choose an image first.");
+    let storageId: string | undefined;
+    let avatarUrl = args.url;
+    if (args.storageId) {
+      const upload = await requireOwnedUpload(ctx, user, args.storageId, "avatars");
+      storageId = String(upload.storageId);
+      avatarUrl = await mediaUrl(ctx, storageId) ?? undefined;
+      if (!avatarUrl) throw new Error("The uploaded profile picture could not be found.");
+    }
+    const previous = user.avatar_storage_id;
     await ctx.db.patch(user._id, {
-      avatar_storage_id: args.storageId ?? undefined,
-      avatar_url: args.storageId ? undefined : args.url,
+      avatar_storage_id: storageId,
+      avatar_url: avatarUrl,
     });
+    if (previous && previous !== storageId) {
+      const previousId = convexStorageId(previous);
+      const previousUpload = previousId ? await uploadForStorageId(ctx, previousId) : null;
+      if (
+        previousId &&
+        previousUpload &&
+        previousUpload.bucket === "avatars" &&
+        String(previousUpload.user_id) === String(user._id)
+      ) {
+        const metadata = await ctx.db.system.get("_storage", previousId);
+        if (metadata) await ctx.storage.delete(previousId);
+        await ctx.db.delete(previousUpload._id);
+      }
+    }
     const updated = await ctx.db.get(user._id);
     return fullProfile(updated, await avatarUrlFor(ctx, updated));
   },

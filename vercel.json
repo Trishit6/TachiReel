@@ -3,6 +3,20 @@
   "buildCommand": "npx expo export --platform web",
   "outputDirectory": "dist",
   "cleanUrls": true,
+  "rewrites": [
+    {
+      "source": "/user/:username",
+      "destination": "/user/[username]"
+    },
+    {
+      "source": "/user/:username/followers",
+      "destination": "/user/[username]/followers"
+    },
+    {
+      "source": "/user/:username/following",
+      "destination": "/user/[username]/following"
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",

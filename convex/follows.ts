@@ -51,6 +51,21 @@ export const follow = mutation({
         status,
       });
     }
+
+    const becameFollow = status === "accepted" && existing?.status !== "accepted";
+    const createdRequest = status === "pending" && !existing;
+    if (becameFollow || createdRequest) {
+      const actorName = me.username ? `@${me.username}` : me.display_name ?? "Someone";
+      await ctx.db.insert("notifications", {
+        user_id: target._id,
+        type: status === "accepted" ? "follow" : "follow_request",
+        body: status === "accepted" ? `${actorName} followed you.` : `${actorName} requested to follow you.`,
+        actor_id: me._id,
+        target_id: String(me._id),
+        read: false,
+      });
+    }
+
     return immediate ? "following" : "requested";
   },
 });

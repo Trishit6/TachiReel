@@ -72,7 +72,8 @@
           }
         }
       ],
-      "@clerk/expo"
+      "@clerk/expo",
+      "@react-native-community/datetimepicker"
     ],
     "experiments": {
       "typedRoutes": true

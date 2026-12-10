@@ -287,7 +287,10 @@ export default function NotificationsScreen() {
                       ? 'accepted your follow request.'
                       : item.type === 'follow_rejected'
                         ? 'declined your follow request.'
-                        : 'started following you.';
+                          : 'followed you.';
+            const actorLabel = item.type.startsWith('follow') && item.actorUsername
+              ? `@${item.actorUsername}`
+              : item.actorName;
             return (
               <Pressable
                 key={item.id}
@@ -333,7 +336,7 @@ export default function NotificationsScreen() {
                     </>
                   ) : (
                     <Text style={[type.small, { color: colors.inkSoft }]}>
-                      <Text style={[type.smallMedium, { color: colors.ink }]}>{item.actorName}</Text> {text}
+                      <Text style={[type.smallMedium, { color: colors.ink }]}>{actorLabel}</Text> {text}
                     </Text>
                   )}
                   {item.postCaption ? (

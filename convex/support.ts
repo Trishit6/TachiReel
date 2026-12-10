@@ -1,13 +1,13 @@
 import { mutation, query } from "./_generated/server";
 import { v, ConvexError } from "convex/values";
 import { requireUser, iso } from "./lib/guards";
-import { mediaUrl } from "./lib/r2";
+import { mediaUrl, requireOwnedUpload } from "./lib/storage";
 import { internal } from "./_generated/api";
 import { renderEmail } from "./email";
 
 /**
  * Support tickets. Users only ever see their own tickets; staff see all of
- * them through the admin module. Attachments are Cloudflare R2 object keys.
+ * them through the admin module. Attachments use Convex storage IDs.
  */
 
 const CATEGORY = v.union(
@@ -173,7 +173,7 @@ export const ticketDetail = query({
         byte_size: row.size ?? 0,
         created_at: iso(row._creationTime),
         storage_path: row.storage_id,
-        signed_url: await mediaUrl(row.storage_id),
+        signed_url: await mediaUrl(ctx, row.storage_id),
       })),
     );
 
@@ -244,9 +244,10 @@ export const addAttachment = mutation({
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
     await ownedTicket(ctx, args.ticketId, user._id, Boolean(user.is_staff));
+    const upload = await requireOwnedUpload(ctx, user, args.storageId, "support-attachments");
     return await ctx.db.insert("support_ticket_attachments", {
       ticket_id: args.ticketId,
-      storage_id: args.storageId,
+      storage_id: String(upload.storageId),
       name: args.name,
       content_type: args.content_type,
       size: args.size,

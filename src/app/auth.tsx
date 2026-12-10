@@ -18,11 +18,13 @@ import { ClayHeart } from '../components/ClayIllustration';
 import { TachiReelMark, TachiReelWordmark } from '../components/Brand';
 import { SemanticHeading } from '../components/SemanticHeading';
 import { Checkbox, ClayButton, ClayCard, ClayInput, Dialog, IconButton, Notice, PasswordInput, useToast } from '../components/ui';
+import DateOfBirthField from '../components/DateOfBirthField';
 import { useSignIn, useSignUp } from '@clerk/expo/legacy';
 import { useAuth } from '@clerk/expo';
 import { useConvexAuth, useQuery } from 'convex/react';
 import { api, backend , isTeen as checkIsTeen } from '../lib/convex';
 import { generateUsernameSuggestions, isReservedUsername, isValidUsername, normalizeUsername, usernameProblem } from '../lib/username';
+import { getPasswordStrength, isValidDateOfBirth } from '../lib/signup-validation';
 
 import { isKeyboardFocus } from '../lib/a11y';
 import { writePreference } from '../lib/storage';
@@ -137,12 +139,13 @@ export default function AuthScreen() {
         return usernameProblem(username);
       case 'password':
         if (!password) return 'Enter your password to continue.';
-        return signUpView && password.length < 15 ? 'Use at least 15 characters for your password.' : null;
+        return (signUpView || (step === 'code' && codePurpose === 'reset')) && password.length < 8
+          ? 'Use at least 8 characters for your password.'
+          : null;
       case 'confirmPassword':
         return password === confirmPassword ? null : 'The two passwords do not match.';
       case 'birthDate':
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) return 'Enter your date of birth in YYYY-MM-DD format.';
-        if (Number.isNaN(new Date(`${birthDate}T00:00:00`).getTime())) return 'That date of birth is not valid.';
+        if (!isValidDateOfBirth(birthDate)) return 'Choose a valid date of birth that is not in the future.';
         return null;
       default:
         return null;
@@ -490,8 +493,10 @@ export default function AuthScreen() {
         }
         throw new Error('Verification did not complete. Try again.');
       }
-      if (!password) {
-        setError('Enter your new password.');
+      const passwordError = validateField('password');
+      if (passwordError) {
+        setFieldErrors((current) => ({ ...current, password: passwordError }));
+        setError(passwordError);
         return;
       }
       const result = await signIn.attemptFirstFactor({
@@ -713,11 +718,12 @@ export default function AuthScreen() {
             value={password}
             onChangeText={(value) => { setPassword(value); clearFieldError('password'); }}
             onBlur={() => validateFieldOnBlur('password')}
-            placeholder={signUpView ? 'At least 15 characters' : 'Your password'}
+            placeholder={signUpView ? 'At least 8 characters' : 'Your password'}
             autoComplete={signUpView ? 'new-password' : 'current-password'}
             error={field('password', undefined)}
           />
         ) : null}
+        {signUpView && !needsProfile ? <PasswordStrengthMeter password={password} /> : null}
         {signUpView ? (
           <>
             {!needsProfile ? (
@@ -731,15 +737,9 @@ export default function AuthScreen() {
                 error={field('confirmPassword', undefined)}
               />
             ) : null}
-            <ClayInput
-              label="Date of birth"
+            <DateOfBirthField
               value={birthDate}
-              onChangeText={(value) => { setBirthDate(value); clearFieldError('birthDate'); }}
-              onBlur={() => validateFieldOnBlur('birthDate')}
-              placeholder="YYYY-MM-DD"
-              keyboardType="numbers-and-punctuation"
-              autoComplete="birthdate-full"
-              icon="calendar"
+              onChange={(value) => { setBirthDate(value); clearFieldError('birthDate'); }}
               error={field('birthDate', undefined)}
             />
             <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 7, paddingHorizontal: 2 }}>
@@ -885,15 +885,18 @@ export default function AuthScreen() {
           error={field('code', undefined)}
         />
         {codePurpose === 'reset' ? (
-          <PasswordInput
-            label="New password"
-            value={password}
-            onChangeText={(value) => { setPassword(value); clearFieldError('password'); }}
-            onBlur={() => validateFieldOnBlur('password')}
-            placeholder="At least 15 characters"
-            autoComplete="new-password"
-            error={field('password', undefined)}
-          />
+          <>
+            <PasswordInput
+              label="New password"
+              value={password}
+              onChangeText={(value) => { setPassword(value); clearFieldError('password'); }}
+              onBlur={() => validateFieldOnBlur('password')}
+              placeholder="At least 8 characters"
+              autoComplete="new-password"
+              error={field('password', undefined)}
+            />
+            <PasswordStrengthMeter password={password} />
+          </>
         ) : null}
       </View>
       {error ? <View style={{ marginTop: 12 }}><Notice text={error} tone="error" /></View> : null}
@@ -1038,6 +1041,35 @@ export default function AuthScreen() {
         onConfirm={() => setLegal(null)}
         onCancel={() => setLegal(null)}
       />
+    </View>
+  );
+}
+
+function PasswordStrengthMeter({ password }: { password: string }) {
+  const { colors, type } = useTheme();
+  const { score, label } = getPasswordStrength(password);
+  const activeColor =
+    score >= 4 ? colors.success : score >= 3 ? colors.accent : score >= 2 ? colors.muted : colors.danger;
+
+  return (
+    <View accessibilityLabel={`Password strength: ${label}`} style={{ gap: 6 }}>
+      <View style={{ flexDirection: 'row', gap: 4 }}>
+        {[1, 2, 3, 4].map((segment) => (
+          <View
+            key={segment}
+            style={{
+              flex: 1,
+              height: 4,
+              borderRadius: 2,
+              backgroundColor: segment <= score ? activeColor : colors.line,
+            }}
+          />
+        ))}
+      </View>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
+        <Text style={[type.caption, { color: colors.muted }]}>Use at least 8 characters.</Text>
+        <Text style={[type.caption, { color: activeColor }]}>{label}</Text>
+      </View>
     </View>
   );
 }

@@ -1,5 +1,5 @@
 import { ConvexError } from "convex/values";
-import { mediaUrl } from "./r2";
+import { mediaUrl } from "./storage";
 
 /**
  * Shared access-control helpers for the content core.
@@ -132,10 +132,9 @@ export async function profileVisibleTo(ctx: any, viewer: UserDoc | null, profile
 
 /** The resolved avatar URL for a users document (storage id first). */
 export async function avatarUrlFor(ctx: any, user: UserDoc): Promise<string | null> {
-  void ctx;
   if (!user) return null;
   if (user.avatar_storage_id) {
-    const url = await mediaUrl(user.avatar_storage_id);
+    const url = await mediaUrl(ctx, user.avatar_storage_id);
     if (url) return url;
   }
   return user.avatar_url ?? null;

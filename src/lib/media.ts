@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 import type { ImagePickerAsset } from 'expo-image-picker';
+import type { Id } from '../../convex/_generated/dataModel';
 import { api, backend, isConvexConfigured, type BackendClient } from './convex';
 
 export type MediaBucket = 'avatars' | 'post-media' | 'support-attachments';
@@ -63,8 +64,8 @@ export function validateAsset(asset: ImagePickerAsset): string | null {
 }
 
 /**
- * Read the bytes to send. S3 (the old path) rejected Blob/FormData on native,
- * and React Native's fetch still cannot serialize a Blob body reliably, so
+ * Read the bytes to send. React Native's fetch cannot serialize a Blob body
+ * reliably, so
  * native keeps the ArrayBuffer from `expo-file-system`'s File. Web sends the
  * Blob/File directly.
  */
@@ -84,21 +85,21 @@ function requireMediaClient(client: BackendClient | null): BackendClient {
   return client;
 }
 
-/** Ask the backend for a presigned PUT URL for one object. */
+/** Ask the backend for a one-time Convex upload URL. */
 export async function createUploadUrl(
   client: BackendClient | null,
   bucket: MediaBucket = 'post-media',
   _path?: string,
   contentType?: string,
-): Promise<{ url: string; key: string }> {
+): Promise<{ url: string; uploadId: Id<'media_uploads'> }> {
   const active = requireMediaClient(client);
   const resolvedType = (contentType ?? 'application/octet-stream').toLowerCase();
   const result = (await active.mutation(api.media.createUploadUrl, {
     bucket,
     contentType: resolvedType,
-  })) as { uploadUrl: string; key: string };
-  if (!result?.uploadUrl || !result?.key) throw new Error('Could not create an upload link.');
-  return { url: result.uploadUrl, key: result.key };
+  })) as { uploadUrl: string; uploadId: Id<'media_uploads'> };
+  if (!result?.uploadUrl || !result?.uploadId) throw new Error('Could not create an upload link.');
+  return { url: result.uploadUrl, uploadId: result.uploadId };
 }
 
 /** Resolve storage ids to readable URLs, skipping ids the caller may not see. */
@@ -250,7 +251,7 @@ function postObject(
 
   if (typeof XMLHttpRequest === 'undefined') {
     return fetch(url, {
-      method: 'PUT',
+      method: 'POST',
       headers: { 'content-type': contentType },
       body: body as BodyInit,
       signal: options.signal,
@@ -271,7 +272,7 @@ function postObject(
     };
     const onAbort = () => xhr.abort();
 
-    xhr.open('PUT', url);
+    xhr.open('POST', url);
     xhr.setRequestHeader('content-type', contentType);
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) {
@@ -307,7 +308,7 @@ function postObject(
 
 
 /**
- * PUT-free upload: get a one-shot URL from the backend, POST the raw body,
+ * Upload: get a one-shot URL from the backend, POST the raw body,
  * return the Convex storage id. The id is the new "path" every consumer
  * stores (media_key, avatar reference, attachment reference).
  */
@@ -318,9 +319,32 @@ async function uploadBody(
   contentType: string,
   options: UploadOptions,
 ): Promise<{ storageId: string; contentType: string }> {
-  const { url, key } = await createUploadUrl(client, bucket, '', contentType);
-  await postObject(url, body, contentType, options);
-  return { storageId: key, contentType };
+  const active = requireMediaClient(client);
+  const { url, uploadId } = await createUploadUrl(active, bucket, '', contentType);
+  const response = await postObject(url, body, contentType, options);
+  let storageId: Id<'_storage'>;
+  try {
+    const parsed: unknown = JSON.parse(response);
+    if (
+      typeof parsed !== 'object' ||
+      parsed === null ||
+      !('storageId' in parsed) ||
+      typeof parsed.storageId !== 'string'
+    ) {
+      throw new Error('The upload service returned an invalid storage ID.');
+    }
+    storageId = parsed.storageId as Id<'_storage'>;
+  } catch (error) {
+    throw new Error('Could not confirm the uploaded file with Convex.', { cause: error });
+  }
+  try {
+    if (options.signal?.aborted) throw new UploadCancelledError();
+    await active.mutation(api.media.registerUpload, { uploadId, storageId });
+  } catch (error) {
+    await active.mutation(api.media.discardUpload, { uploadId, storageId }).catch(() => undefined);
+    throw error;
+  }
+  return { storageId, contentType };
 }
 
 export async function uploadFile(

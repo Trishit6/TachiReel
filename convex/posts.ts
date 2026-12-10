@@ -9,6 +9,7 @@ import {
   authorOf,
   iso,
 } from "./lib/guards";
+import { requireOwnedUpload } from "./lib/storage";
 
 /**
  * Post reads, likes, saves and the creator's own-post views.
@@ -176,13 +177,17 @@ export const create = mutation({
     const caption = args.caption.trim();
     if (!caption) throw new Error("Write a caption first.");
     if (caption.length > 2200) throw new Error("Captions must be 2,200 characters or fewer.");
+    const media = await requireOwnedUpload(ctx, viewer, args.media_storage_id, "post-media");
+    const thumbnail = args.thumbnail_storage_id
+      ? await requireOwnedUpload(ctx, viewer, args.thumbnail_storage_id, "post-media")
+      : null;
     return await ctx.db.insert("posts", {
       author_id: viewer._id,
       caption,
       topic: args.topic?.trim().replace(/^#/, "") || undefined,
       media_type: args.media_type,
-      media_storage_id: args.media_storage_id,
-      ...(args.thumbnail_storage_id ? { thumbnail_storage_id: args.thumbnail_storage_id } : {}),
+      media_storage_id: String(media.storageId),
+      ...(thumbnail ? { thumbnail_storage_id: String(thumbnail.storageId) } : {}),
       sensitive_review_status: "pending",
       visibility: args.visibility ?? "public",
       publish_status: args.publish_status ?? "published",
