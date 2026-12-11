@@ -107,6 +107,7 @@ export default function EditProfileScreen() {
     const controller = new AbortController();
     uploadController.current = controller;
     let uploadedPath: string | null = null;
+    let avatarUploadError: string | null = null;
     try {
       if (avatar) {
         setUploading(true);
@@ -118,8 +119,7 @@ export default function EditProfileScreen() {
           });
           uploadedPath = uploaded.path;
         } catch (uploadError) {
-          setError(friendlyMediaError(uploadError, 'Could not upload your picture. Please try again.'));
-          return;
+          avatarUploadError = friendlyMediaError(uploadError, 'Could not upload your picture. Please try again.');
         } finally {
           setUploading(false);
         }
@@ -162,8 +162,11 @@ export default function EditProfileScreen() {
         }
       }
       await refresh();
-      setAvatar(null);
-      setSuccess('Profile updated. Your corner looks good.');
+      if (!avatarUploadError) setAvatar(null);
+      setSuccess(avatarUploadError
+        ? 'Profile details saved, but your picture was not uploaded.'
+        : 'Profile updated. Your corner looks good.');
+      if (avatarUploadError) setError(avatarUploadError);
     } finally {
       setUploading(false);
       uploadController.current = null;
