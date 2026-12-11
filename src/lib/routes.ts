@@ -66,6 +66,6 @@ export function publicReelyxId(id: string): string {
   return id.startsWith('demo-post-') ? id.replace('demo-post-', 'demo/post-') : id;
 }
 
-export function callHref(peerId: string, type: 'audio' | 'video'): Href {
-  return { pathname: '/(tabs)/call', params: { peerId, type } } as Href;
+export function callHref(conversationId: string, type: 'audio' | 'video'): Href {
+  return { pathname: '/(tabs)/call', params: { conversationId, type } } as Href;
 }

@@ -25,7 +25,7 @@ import { ToastProvider } from '../components/ui';
 import { ThemeProvider, useTheme } from '../theme/theme';
 import { dark, light } from '../theme/colors';
 import { clerkIdentityKey } from '../lib/auth-routing';
-import { CallOverlay } from '../components/CallOverlay';
+import { CallProvider } from '../components/Call';
 
 const FEATHER_FAMILY = Feather.getFontFamily();
 const FEATHER_SOURCE = Feather.font[FEATHER_FAMILY];
@@ -90,10 +90,11 @@ function AppProviders() {
             <ClerkConvexProvider client={backend}>
               <ToastProvider>
                 <SessionProvider>
-                  <AuthRouter>
-                    <RootStack />
-                  </AuthRouter>
-                  <CallOverlay />
+                  <CallProvider>
+                    <AuthRouter>
+                      <RootStack />
+                    </AuthRouter>
+                  </CallProvider>
                 </SessionProvider>
               </ToastProvider>
             </ClerkConvexProvider>

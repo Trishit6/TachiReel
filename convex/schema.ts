@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { callSignalsTable, callsTable } from "./calls/schema";
 
 /**
  * The full TachiReel data model. The `users` table doubles as the profile
@@ -332,21 +333,6 @@ export default defineSchema({
     count: v.number(),
   }).index("by_key", ["key"]),
 
-  // WebRTC voice/video calls. Signaling state is stored in Convex for real-time sync.
-  calls: defineTable({
-    caller_id: v.id("users"),
-    callee_id: v.id("users"),
-    conversation_id: v.optional(v.id("conversations")),
-    type: v.union(v.literal("audio"), v.literal("video")),
-    status: v.union(v.literal("ringing"), v.literal("accepted"), v.literal("rejected"), v.literal("ended"), v.literal("missed")),
-    offer: v.optional(v.string()),
-    answer: v.optional(v.string()),
-    caller_candidates: v.array(v.string()),
-    callee_candidates: v.array(v.string()),
-    created_at: v.number(),
-    ended_at: v.optional(v.number()),
-  })
-    .index("by_callee_status", ["callee_id", "status"])
-    .index("by_caller_id", ["caller_id"])
-    .index("by_conversation_id", ["conversation_id"]),
+  calls: callsTable,
+  call_signals: callSignalsTable,
 });

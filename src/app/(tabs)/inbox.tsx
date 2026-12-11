@@ -7,7 +7,6 @@ import {
   Text,
   View,
   useWindowDimensions,
-  Platform,
 } from 'react-native';
 import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
@@ -22,7 +21,8 @@ import { readPreference, writePreference } from '../../lib/storage';
 import { api, backend } from '../../lib/convex';
 import { isPresenceOnline, isTypingRecent } from '../../lib/presence';
 import { useTheme } from '../../theme/theme';
-import { ROUTES, callHref } from '../../lib/routes';
+import { useCallContext } from '../../components/Call';
+import type { Id } from '../../../convex/_generated/dataModel';
 
 type Person = { id: string; username: string; display_name: string; avatar_url: string | null };
 type ReadMap = Record<string, string>;
@@ -31,6 +31,7 @@ export default function InboxScreen() {
   const { colors, type, radii } = useTheme();
   const { width } = useWindowDimensions();
   const { userId } = useSession();
+  const { startCall, busy: callBusy, activeCall, isSupported } = useCallContext();
   const wide = width >= 1024;
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -45,6 +46,14 @@ export default function InboxScreen() {
   const [composeSearch, setComposeSearch] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+
+  const beginCall = async (conversationId: string, callType: 'audio' | 'video') => {
+    try {
+      await startCall(conversationId as Id<'conversations'>, callType);
+    } catch (callError) {
+      setNotice(callError instanceof Error ? callError.message : 'Could not start the call.');
+    }
+  };
 
   // Re-evaluate presence locally so a peer who stops heart-beating drops
   // offline even though no new Convex write arrives.
@@ -321,9 +330,10 @@ export default function InboxScreen() {
                   <View style={{ flexDirection: 'row', gap: 6, marginLeft: 8 }}>
                     <PressableScale
                       onPress={(e) => {
-                        e?.stopPropagation();
-                        router.push(callHref(conversation.peerId, 'audio'));
+                        e?.stopPropagation?.();
+                        void beginCall(conversation.id, 'audio');
                       }}
+                      disabled={!isSupported || callBusy || Boolean(activeCall)}
                       accessibilityLabel="Voice call"
                       style={{ padding: 8 }}
                     >
@@ -331,9 +341,10 @@ export default function InboxScreen() {
                     </PressableScale>
                     <PressableScale
                       onPress={(e) => {
-                        e?.stopPropagation();
-                        router.push(callHref(conversation.peerId, 'video'));
+                        e?.stopPropagation?.();
+                        void beginCall(conversation.id, 'video');
                       }}
+                      disabled={!isSupported || callBusy || Boolean(activeCall)}
                       accessibilityLabel="Video call"
                       style={{ padding: 8 }}
                     >

@@ -10,8 +10,14 @@
 
 import type * as admin from "../admin.js";
 import type * as b2 from "../b2.js";
-import type * as calls from "../calls.js";
+import type * as calls_actions from "../calls/actions.js";
+import type * as calls_crons from "../calls/crons.js";
+import type * as calls_helpers from "../calls/helpers.js";
+import type * as calls_mutations from "../calls/mutations.js";
+import type * as calls_queries from "../calls/queries.js";
+import type * as calls_validation from "../calls/validation.js";
 import type * as comments from "../comments.js";
+import type * as crons from "../crons.js";
 import type * as email from "../email.js";
 import type * as follows from "../follows.js";
 import type * as guardian from "../guardian.js";
@@ -44,8 +50,14 @@ import type {
 declare const fullApi: ApiFromModules<{
   admin: typeof admin;
   b2: typeof b2;
-  calls: typeof calls;
+  "calls/actions": typeof calls_actions;
+  "calls/crons": typeof calls_crons;
+  "calls/helpers": typeof calls_helpers;
+  "calls/mutations": typeof calls_mutations;
+  "calls/queries": typeof calls_queries;
+  "calls/validation": typeof calls_validation;
   comments: typeof comments;
+  crons: typeof crons;
   email: typeof email;
   follows: typeof follows;
   guardian: typeof guardian;

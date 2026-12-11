@@ -36,10 +36,11 @@ import {
   type SharedContent,
 } from '../lib/messages';
 import { createSignedUrls } from '../lib/media';
-import { postHref, reelyxHref, callHref } from '../lib/routes';
+import { postHref, reelyxHref } from '../lib/routes';
 import { isPresenceOnline, isTypingRecent, presenceLabel, readReceiptLabel } from '../lib/presence';
 import { useSession } from '../lib/session';
 import { api, backend } from '../lib/convex';
+import { useCallContext } from './Call';
 import { surfaceTransition, useTheme } from '../theme/theme';
 
 const EMOJIS = ['😊', '🌿', '✨', '💛', '☕', '🌙', '🫶', '🌼'];
@@ -63,6 +64,7 @@ export function ChatWindow({
 }) {
   const { colors, type } = useTheme();
   const { userId, isDemo } = useSession();
+  const { startCall, busy: callBusy, activeCall, isSupported } = useCallContext();
   const insets = useSafeAreaInsets();
   const scrollRef = useRef<ScrollViewInstance | null>(null);
   const nearBottomRef = useRef(true);
@@ -121,6 +123,14 @@ export function ChatWindow({
   const [confirmUnsend, setConfirmUnsend] = useState<Message | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const { width } = useWindowDimensions();
+
+  const beginCall = async (callType: 'audio' | 'video') => {
+    try {
+      await startCall(conversationId as Id<'conversations'>, callType);
+    } catch (callError) {
+      setNotice(callError instanceof Error ? callError.message : 'Could not start the call.');
+    }
+  };
 
   const applySnapshot = useCallback((snapshot: ChatSnapshot) => {
     setMessages(snapshot.messages ?? []);
@@ -362,14 +372,16 @@ export function ChatWindow({
         {!isDemo && !demoMessages && backend && userId && (
           <View style={{ flexDirection: 'row', gap: 4 }}>
             <PressableScale
-              onPress={() => router.push(callHref(conversationId, 'audio'))}
+                onPress={() => void beginCall('audio')}
+                disabled={!isSupported || callBusy || Boolean(activeCall)}
               accessibilityLabel="Voice call"
               style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.backgroundAlt }}
             >
               <Feather name="phone" size={18} color={colors.success} />
             </PressableScale>
             <PressableScale
-              onPress={() => router.push(callHref(conversationId, 'video'))}
+                onPress={() => void beginCall('video')}
+                disabled={!isSupported || callBusy || Boolean(activeCall)}
               accessibilityLabel="Video call"
               style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.backgroundAlt }}
             >
