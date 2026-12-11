@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { api, backend } from './convex';
 import type { CallType } from '../types/call';
+import type { Id } from '../../convex/_generated/dataModel';
 
 const STUN_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -19,7 +20,7 @@ export function useCall(callbacks: CallCallbacks) {
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
-  const callIdRef = useRef<string>('');
+  const callIdRef = useRef<Id<"calls"> | ''>('');
   const isCallerRef = useRef(false);
   const [muted, setMuted] = useState(false);
   const [videoEnabled, setVideoEnabled] = useState(true);
@@ -39,7 +40,7 @@ export function useCall(callbacks: CallCallbacks) {
       if (!backend) return;
       try {
         await backend.mutation(api.calls.addIceCandidate, {
-          callId: callIdRef.current,
+          callId: callIdRef.current as Id<"calls">,
           candidate,
           isCaller,
         });
@@ -55,7 +56,7 @@ export function useCall(callbacks: CallCallbacks) {
       if (!backend) return;
       try {
         await backend.mutation(api.calls.answerCall, {
-          callId: callIdRef.current,
+          callId: callIdRef.current as Id<"calls">,
           answer,
         });
       } catch (error) {
@@ -68,7 +69,7 @@ export function useCall(callbacks: CallCallbacks) {
   const endCall = useCallback(async () => {
     if (!backend || !callIdRef.current) return;
     try {
-      await backend.mutation(api.calls.endCall, { callId: callIdRef.current });
+      await backend.mutation(api.calls.endCall, { callId: callIdRef.current as Id<"calls"> });
     } catch (error) {
       console.warn('Failed to end call:', error);
     }
@@ -77,7 +78,7 @@ export function useCall(callbacks: CallCallbacks) {
   }, [cleanup]);
 
   const startCall = useCallback(
-    async (type: CallType, calleeId: string, conversationId?: string) => {
+    async (type: CallType, calleeId: Id<"users">, conversationId?: Id<"conversations">) => {
       if (Platform.OS === 'web' && !window.RTCPeerConnection) {
         throw new Error('WebRTC not supported in this browser');
       }
@@ -150,7 +151,7 @@ export function useCall(callbacks: CallCallbacks) {
 
   const handleIncomingCall = useCallback(
     async (callData: {
-      id: string;
+      id: Id<"calls">;
       offer: string;
       type: CallType;
     }) => {
