@@ -26,6 +26,7 @@ import { ThemeProvider, useTheme } from '../theme/theme';
 import { dark, light } from '../theme/colors';
 import { clerkIdentityKey } from '../lib/auth-routing';
 import { CallProvider } from '../components/Call';
+import { MessageBanner } from '../components/MessageBanner';
 
 const FEATHER_FAMILY = Feather.getFontFamily();
 const FEATHER_SOURCE = Feather.font[FEATHER_FAMILY];
@@ -94,6 +95,7 @@ function AppProviders() {
                     <AuthRouter>
                       <RootStack />
                     </AuthRouter>
+                    <MessageBanner />
                   </CallProvider>
                 </SessionProvider>
               </ToastProvider>

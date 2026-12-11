@@ -2,6 +2,23 @@ import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import { requireUser, avatarUrlFor, areBlocked } from "./lib/guards";
 
+// Notification types that should appear in the bell/activity feed (NOT direct messages)
+const SOCIAL_NOTIFICATION_TYPES = new Set([
+  "follow",
+  "follow_request",
+  "follow_accepted",
+  "like",
+  "comment",
+  "shared_reel",
+  "shared_post",
+  "admin_notice",
+  "system",
+]);
+
+function isSocialNotification(type: string): boolean {
+  return SOCIAL_NOTIFICATION_TYPES.has(type);
+}
+
 /** The caller's notifications, newest first, plus the unread count. */
 export const get_my_notifications = query({
   args: {},
@@ -15,6 +32,9 @@ export const get_my_notifications = query({
 
     const visibleRows = [];
     for (const row of rows) {
+      // Filter out direct message notifications entirely
+      if (!isSocialNotification(row.type)) continue;
+      
       if (!row.actor_id) {
         visibleRows.push(row);
         continue;
@@ -76,5 +96,37 @@ export const mark_notifications_read = mutation({
       if (!row.read) await ctx.db.patch(row._id, { read: true });
     }
     return null;
+  },
+});
+
+/** Delete one or more notifications permanently (user can remove any notification). */
+export const delete_notifications = mutation({
+  args: { notification_ids: v.array(v.id("notifications")) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+    for (const id of args.notification_ids) {
+      const row = await ctx.db.get(id);
+      if (row && row.user_id === user._id) {
+        await ctx.db.delete(id);
+      }
+    }
+    return null;
+  },
+});
+
+/** Clean up legacy "message" type notifications (one-time migration). */
+export const cleanup_legacy_message_notifications = mutation({
+  args: {},
+  returns: v.number(),
+  handler: async (ctx) => {
+    const rows = await ctx.db
+      .query("notifications")
+      .filter((q) => q.eq(q.field("type"), "message"))
+      .collect();
+    for (const row of rows) {
+      await ctx.db.delete(row._id);
+    }
+    return rows.length;
   },
 });

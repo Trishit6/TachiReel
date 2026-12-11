@@ -11,11 +11,12 @@ import { useSession } from '../../lib/session';
 import type { Id } from '../../../convex/_generated/dataModel';
 import { api, backend } from '../../lib/convex';
 import { fetchMyNotices, markNoticeRead } from '../../lib/lifecycle';
+import { useToast } from '../../components/ui';
 import { ROUTES } from '../../lib/routes';
 import { useTheme } from '../../theme/theme';
 
-type Category = 'All' | 'Likes' | 'Comments' | 'Followers' | 'Messages' | 'Announcements' | 'Mentions';
-type NotificationType = 'like' | 'comment' | 'follow' | 'follow_request' | 'follow_accepted' | 'follow_rejected' | 'message' | 'announcement';
+type Category = 'All' | 'Likes' | 'Comments' | 'Followers' | 'Announcements' | 'Mentions';
+type NotificationType = 'like' | 'comment' | 'follow' | 'follow_request' | 'follow_accepted' | 'follow_rejected' | 'shared_reel' | 'shared_post' | 'announcement';
 type Notification = {
   id: string;
   type: NotificationType;
@@ -46,7 +47,7 @@ type ServerNotification = {
   created_at: string;
 };
 
-const CATEGORIES: Category[] = ['All', 'Likes', 'Comments', 'Followers', 'Messages', 'Announcements', 'Mentions'];
+const CATEGORIES: Category[] = ['All', 'Likes', 'Comments', 'Followers', 'Announcements', 'Mentions'];
 
 function mapServerRows(rows: ServerNotification[]): Notification[] {
   return rows.map((row) => ({
@@ -67,6 +68,7 @@ function mapServerRows(rows: ServerNotification[]): Notification[] {
 export default function NotificationsScreen() {
   const { colors, type, radii } = useTheme();
   const { userId, isDemo } = useSession();
+  const { show: showToast } = useToast();
   const [demoItems, setDemoItems] = useState<Notification[]>([]);
   const [noticeItems, setNoticeItems] = useState<Notification[]>([]);
   const [category, setCategory] = useState<Category>('All');
@@ -78,6 +80,19 @@ export default function NotificationsScreen() {
     () => isDemoMode ? demoItems : [...noticeItems, ...liveItems],
     [demoItems, liveItems, noticeItems],
   );
+
+  const deleteNotification = useCallback(async (notificationId: string) => {
+    if (isDemoMode) return;
+    if (!backend) return;
+    try {
+      await backend.mutation(api.notifications.delete_notifications, {
+        notification_ids: [notificationId as any],
+      });
+      showToast('Notification removed', 'success');
+    } catch (err) {
+      showToast('Could not remove notification', 'error');
+    }
+  }, [backend, showToast]);
 
   const load = useCallback(async () => {
     if (isDemoMode) {
@@ -183,7 +198,6 @@ export default function NotificationsScreen() {
     const map: Record<Exclude<Category, 'All' | 'Mentions' | 'Followers'>, Notification['type']> = {
       Likes: 'like',
       Comments: 'comment',
-      Messages: 'message',
       Announcements: 'announcement',
     };
     if (category === 'All') return items;
@@ -241,7 +255,7 @@ export default function NotificationsScreen() {
               ? 'bell'
               : item.type === 'like'
                 ? 'heart'
-                : item.type === 'comment' || item.type === 'message'
+                : item.type === 'comment'
                   ? 'message-circle'
                   : item.type === 'follow_request'
                     ? 'user-plus'
@@ -250,8 +264,8 @@ export default function NotificationsScreen() {
                       : item.type === 'follow_rejected'
                         ? 'user-x'
                         : 'user-plus';
-            const tone = announcement ? '#C8341D' : item.type === 'like' ? colors.peach             : item.type === 'comment' || item.type === 'message' ? colors.accent : colors.success;
-            const toneBg = announcement ? colors.dangerSoft : item.type === 'like' ? colors.peachSoft : item.type === 'comment' || item.type === 'message' ? colors.accentSoft : colors.mintSoft;
+            const tone = announcement ? '#C8341D' : item.type === 'like' ? colors.peach             : item.type === 'comment' ? colors.accent : colors.success;
+            const toneBg = announcement ? colors.dangerSoft : item.type === 'like' ? colors.peachSoft : item.type === 'comment' ? colors.accentSoft : colors.mintSoft;
             const text =
               item.type === 'like'
                 ? 'liked your moment.'
@@ -261,8 +275,8 @@ export default function NotificationsScreen() {
                     ? 'requested to follow you.'
                     : item.type === 'follow_accepted'
                       ? 'accepted your follow request.'
-                      : item.type === 'message'
-                        ? 'sent you a message.'
+                      : item.type === 'shared_reel'
+                        ? 'shared a post with you.'
                       : item.type === 'follow_rejected'
                         ? 'declined your follow request.'
                           : 'followed you.';
@@ -276,7 +290,8 @@ export default function NotificationsScreen() {
                   markOne(item);
                   if (announcement) return;
                   if (item.type === 'follow_request') router.push(ROUTES.followRequests);
-                  else if (item.type === 'message' && item.postId) router.push({ pathname: '/(tabs)/chat/[id]', params: { id: item.postId } });
+                  else if (item.type === 'shared_reel' && item.postId) router.push({ pathname: '/(tabs)/reelyx', params: { id: item.postId } });
+                  else if (item.type === 'shared_post' && item.postId) router.push({ pathname: '/(tabs)/post/[postId]', params: { postId: item.postId } });
                   else if (item.type.startsWith('follow') && item.actorUsername) router.push({ pathname: '/(tabs)/user/[username]', params: { username: item.actorUsername } });
                   else if (item.postId) router.push({ pathname: '/(tabs)/post/[postId]', params: { postId: item.postId } });
                 }}
@@ -330,7 +345,22 @@ export default function NotificationsScreen() {
                   ) : null}
                   <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, marginTop: 4 }]}>{formatRelativeTime(item.createdAt)}</Text>
                 </View>
-                {unread ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.accent }} /> : announcement ? null : <Feather name="chevron-right" size={15} color={colors.mutedLight} />}
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  {unread ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.accent }} /> : announcement ? null : <Feather name="chevron-right" size={15} color={colors.mutedLight} />}
+                  {!announcement && !isDemoMode && (
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        deleteNotification(item.id);
+                      }}
+                      accessibilityLabel="Delete notification"
+                      style={{ padding: 6, borderRadius: 8 }}
+                    >
+                      <Feather name="trash-2" size={16} color={colors.muted} />
+                    </Pressable>
+                  )}
+                </View>
               </Pressable>
             );
           })}

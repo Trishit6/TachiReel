@@ -239,20 +239,22 @@ async function deliverMessage(
         unread_count: 1,
       });
     }
-    const actorName = user.username ? `@${user.username}` : user.display_name ?? "Someone";
-    const action = kind === "shared_reel"
-      ? "shared a Reel with you."
-      : kind === "shared_post"
-        ? "shared a post with you."
-        : "sent you a message.";
-    await insertNotification(ctx, {
-      user_id: peerId,
-      type: "message",
-      body: `${actorName} ${action}`,
-      actor_id: user._id,
-      target_id: String(conversation._id),
-      dedupe_key: `message:${id}`,
-    });
+    // Only create notifications for shared posts/reels, NOT for direct messages.
+    // Direct messages appear in the Inbox with unread counts + the in-app banner.
+    if (kind === "shared_reel" || kind === "shared_post") {
+      const actorName = user.username ? `@${user.username}` : user.display_name ?? "Someone";
+      const action = kind === "shared_reel"
+        ? "shared a Reel with you."
+        : "shared a post with you.";
+      await insertNotification(ctx, {
+        user_id: peerId,
+        type: kind === "shared_reel" ? "shared_reel" : "shared_post",
+        body: `${actorName} ${action}`,
+        actor_id: user._id,
+        target_id: String(conversation._id),
+        dedupe_key: `${kind}:${id}`,
+      });
+    }
   }
   return await ctx.db.get(id);
 }

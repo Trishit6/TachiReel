@@ -131,12 +131,16 @@ export function AppShell({ children }: PropsWithChildren) {
 
 function Sidebar({ collapsed, onToggleCollapse }: { collapsed: boolean; onToggleCollapse: () => void }) {
   const { colors, radii, type, reduceMotion } = useTheme();
-  const { profile, email, isDemo } = useSession();
+  const { profile, email, isDemo, userId } = useSession();
   const isActive = useActiveRoute();
   const router = useRouter();
   const name = profile?.display_name ?? 'Your account';
   const handle = profile?.username ? `@${profile.username}` : email ?? '';
   const [widthValue] = useState(() => new Animated.Value(collapsed ? 84 : 252));
+
+  // For unread message count in sidebar Inbox nav item
+  const conversations = useQuery(api.messages.get_my_conversations, userId && !isDemo ? {} : 'skip');
+  const unreadMessages = (conversations ?? []).reduce((total, conversation) => total + (conversation.unread_count ?? 0), 0);
 
   useEffect(() => {
     Animated.timing(widthValue, {
@@ -200,6 +204,8 @@ function Sidebar({ collapsed, onToggleCollapse }: { collapsed: boolean; onToggle
         <View style={{ gap: 5 }}>
           {NAV.map((item) => {
             const active = isActive(item.href);
+            const isInbox = item.label === 'Inbox';
+            const unreadCount = isInbox ? unreadMessages : 0;
             const row = (
               <PressableScale
                 key={item.label}
@@ -233,7 +239,13 @@ function Sidebar({ collapsed, onToggleCollapse }: { collapsed: boolean; onToggle
                       {item.label}
                     </Text>
                   ) : null}
-                  {!collapsed && active ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.accent }} /> : null}
+                  {!collapsed && isInbox && unreadMessages > 0 ? (
+                    <View style={{ minWidth: 18, height: 18, borderRadius: 9, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 }}>
+                      <Text style={{ color: colors.accentContrast, fontSize: 10, fontWeight: '700' }}>
+                        {unreadMessages > 99 ? '99+' : unreadMessages}
+                      </Text>
+                    </View>
+                  ) : (!collapsed && active ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.accent }} /> : null)}
                 </View>
               </PressableScale>
             );

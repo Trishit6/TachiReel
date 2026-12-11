@@ -337,13 +337,77 @@ export function ChatWindow({
         typing: peerTyping,
       });
 
+  const InputBar = () => (
+    <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 7, paddingHorizontal: 12, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 12), borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.surface }}>
+      <Pressable
+        onPress={() => setEmojiOpen((open) => !open)}
+        accessibilityLabel="Add an emoji"
+        style={{ width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: emojiOpen ? colors.accentSoft : colors.backgroundAlt }}
+      >
+        <Feather name="smile" size={17} color={emojiOpen ? colors.accent : colors.muted} />
+      </Pressable>
+      <TextInput
+        {...pointerProps}
+        {...compositionProps}
+        value={text}
+        onChangeText={(value) => {
+          setText(value);
+          if (notice) setNotice(null);
+          if (value.trim()) notifyTyping();
+          else stopTyping();
+        }}
+        placeholder="Write a message…"
+        placeholderTextColor={colors.mutedLight}
+        multiline
+        maxLength={4000}
+        onSubmitEditing={() => {
+          if (Platform.OS !== 'web' && !sending && text.trim()) void send();
+        }}
+        onFocus={(event) => setKeyboardFocus(isKeyboardFocus(event))}
+        onBlur={() => {
+          setKeyboardFocus(false);
+          setPointerFocus(false);
+          setComposing(false);
+        }}
+        onKeyPress={(event) => {
+          if (Platform.OS !== 'web' || composing) return;
+          const native = event.nativeEvent as unknown as { key?: string; shiftKey?: boolean; isComposing?: boolean };
+          if (native.key === 'Enter' && !native.shiftKey && !native.isComposing) {
+            (event as unknown as { preventDefault?: () => void }).preventDefault?.();
+            if (!sending && text.trim()) void send();
+          }
+        }}
+        style={[
+          type.small,
+          surfaceTransition(),
+          {
+            flex: 1,
+            minHeight: 38,
+            maxHeight: 110,
+            color: colors.ink,
+            backgroundColor: colors.backgroundAlt,
+            borderRadius: 14,
+            borderWidth: 1,
+            borderColor: showKeyboardRing ? colors.focus : colors.line,
+            paddingHorizontal: 12,
+            paddingVertical: 9,
+            outlineStyle: 'solid' as const,
+            outlineWidth: showKeyboardRing ? 2 : 0,
+            outlineColor: showKeyboardRing ? colors.focus : 'transparent',
+            outlineOffset: 2,
+          },
+        ]}
+      />
+      <PressableScale onPress={() => void send()} disabled={!text.trim() || sending} accessibilityLabel="Send message">
+        <View style={{ width: 40, height: 40, borderRadius: 14, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', opacity: !text.trim() ? 0.45 : 1 }}>
+          {sending ? <ActivityIndicator size="small" color={colors.accentContrast} /> : <Feather name="arrow-up" size={18} color={colors.accentContrast} />}
+        </View>
+      </PressableScale>
+    </View>
+  );
+
   return (
-    <KeyboardAvoidingView
-      enabled={Platform.OS !== 'web'}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
-      style={{ flex: 1, backgroundColor: colors.surface, minHeight: 0 }}
-    >
+    <View style={{ flex: 1, backgroundColor: colors.surface, minHeight: 0 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.line, backgroundColor: colors.surface }}>
         {onBack ? (
           <Pressable onPress={onBack} accessibilityLabel="Back to messages" style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.backgroundAlt }}>
@@ -372,16 +436,16 @@ export function ChatWindow({
         {!isDemo && !demoMessages && backend && userId && (
           <View style={{ flexDirection: 'row', gap: 4 }}>
             <PressableScale
-                onPress={() => void beginCall('audio')}
-                disabled={!isSupported || callBusy || Boolean(activeCall)}
+              onPress={() => void beginCall('audio')}
+              disabled={!isSupported || callBusy || Boolean(activeCall)}
               accessibilityLabel="Voice call"
               style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.backgroundAlt }}
             >
               <Feather name="phone" size={18} color={colors.success} />
             </PressableScale>
             <PressableScale
-                onPress={() => void beginCall('video')}
-                disabled={!isSupported || callBusy || Boolean(activeCall)}
+              onPress={() => void beginCall('video')}
+              disabled={!isSupported || callBusy || Boolean(activeCall)}
               accessibilityLabel="Video call"
               style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.backgroundAlt }}
             >
@@ -400,16 +464,18 @@ export function ChatWindow({
       ) : error ? (
         <ErrorState message={error} onRetry={() => void again()} />
       ) : messages.length === 0 ? (
-        <EmptyState
-          icon="message-circle"
-          title="Say hello."
-          description="This is the beginning of your conversation. Keep it kind and keep it yours."
-        />
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 }}>
+          <EmptyState
+            icon="message-circle"
+            title="Say hello."
+            description="This is the beginning of your conversation. Keep it kind and keep it yours."
+          />
+        </View>
       ) : (
         <ScrollView
           ref={scrollRef}
-          style={{ flex: 1, height: Platform.OS === 'web' ? '100vh' : undefined }}
-          contentContainerStyle={{ padding: 16, gap: 3, paddingBottom: 20 }}
+          style={{ flex: 1 }}
+          contentContainerStyle={{ padding: 16, gap: 3, paddingBottom: 20, flexGrow: 1 }}
           showsVerticalScrollIndicator={false}
           onScroll={(event) => {
             const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
@@ -529,75 +595,18 @@ export function ChatWindow({
         </View>
       ) : null}
 
-      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 7, paddingHorizontal: 12, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 12), borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.surface }}>
-        <Pressable
-          onPress={() => setEmojiOpen((open) => !open)}
-          accessibilityLabel="Add an emoji"
-          style={{ width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: emojiOpen ? colors.accentSoft : colors.backgroundAlt }}
+      {Platform.OS !== 'web' ? (
+        <KeyboardAvoidingView
+          enabled
+          behavior="height"
+          keyboardVerticalOffset={insets.top}
+          style={{ flex: 0, backgroundColor: colors.surface }}
         >
-          <Feather name="smile" size={17} color={emojiOpen ? colors.accent : colors.muted} />
-        </Pressable>
-        <TextInput
-          {...pointerProps}
-          {...compositionProps}
-          value={text}
-          onChangeText={(value) => {
-            setText(value);
-            if (notice) setNotice(null);
-            if (value.trim()) notifyTyping();
-            else stopTyping();
-          }}
-          placeholder="Write a message…"
-          placeholderTextColor={colors.mutedLight}
-          multiline
-          maxLength={4000}
-          onSubmitEditing={() => {
-            if (Platform.OS !== 'web' && !sending && text.trim()) void send();
-          }}
-          onFocus={(event) => setKeyboardFocus(isKeyboardFocus(event))}
-          onBlur={() => {
-            setKeyboardFocus(false);
-            setPointerFocus(false);
-            setComposing(false);
-          }}
-          onKeyPress={(event) => {
-            if (Platform.OS !== 'web' || composing) return;
-            const native = event.nativeEvent as unknown as { key?: string; shiftKey?: boolean; isComposing?: boolean };
-            if (native.key === 'Enter' && !native.shiftKey && !native.isComposing) {
-              (event as unknown as { preventDefault?: () => void }).preventDefault?.();
-              if (!sending && text.trim()) void send();
-            }
-          }}
-          style={[
-            type.small,
-            surfaceTransition(),
-            {
-              flex: 1,
-              minHeight: 38,
-              maxHeight: 110,
-              color: colors.ink,
-              backgroundColor: colors.backgroundAlt,
-              borderRadius: 14,
-              borderWidth: 1,
-              borderColor: showKeyboardRing ? colors.focus : colors.line,
-              paddingHorizontal: 12,
-              paddingVertical: 9,
-              outlineStyle: 'solid' as const,
-              outlineWidth: showKeyboardRing ? 2 : 0,
-              outlineColor: showKeyboardRing ? colors.focus : 'transparent',
-              outlineOffset: 2,
-            },
-          ]}
-        />
-        <PressableScale onPress={() => void send()} disabled={!text.trim() || sending} accessibilityLabel="Send message">
-          <View style={{ width: 40, height: 40, borderRadius: 14, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', opacity: !text.trim() ? 0.45 : 1 }}>
-            {sending ? <ActivityIndicator size="small" color={colors.accentContrast} /> : <Feather name="arrow-up" size={18} color={colors.accentContrast} />}
-          </View>
-        </PressableScale>
-      </View>
-      <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, textAlign: 'center', paddingBottom: 8 }]}>
-        Messages are private to this conversation.
-      </Text>
+          <InputBar />
+        </KeyboardAvoidingView>
+      ) : (
+        <InputBar />
+      )}
 
       <Modal
         visible={Boolean(actionMessage)}
@@ -668,7 +677,7 @@ export function ChatWindow({
         onConfirm={() => confirmUnsend && void doUnsend(confirmUnsend)}
         onCancel={() => setConfirmUnsend(null)}
       />
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
