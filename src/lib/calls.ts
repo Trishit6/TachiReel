@@ -80,18 +80,43 @@ export function useCall(callbacks: CallCallbacks) {
   const startCall = useCallback(
     async (type: CallType, calleeId: Id<"users">, conversationId?: Id<"conversations">) => {
       if (Platform.OS === 'web' && !window.RTCPeerConnection) {
-        throw new Error('WebRTC not supported in this browser');
+        const err = new Error('WebRTC not supported in this browser');
+        callbacks.onError(err);
+        throw err;
       }
 
       setConnecting(true);
       cleanup();
 
       try {
-        // Get user media
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
-          video: type === 'video',
-        });
+        // Get user media - handle permission denied gracefully
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: true,
+            video: type === 'video',
+          });
+        } catch (mediaError) {
+          const err = mediaError instanceof Error
+            ? mediaError
+            : new Error('Failed to access microphone/camera');
+          // User-friendly messages for common permission errors
+          if (mediaError instanceof DOMException) {
+            if (mediaError.name === 'NotAllowedError' || mediaError.name === 'PermissionDeniedError') {
+              err.message = 'Microphone/camera access was denied. Please allow permission in browser settings.';
+            } else if (mediaError.name === 'NotFoundError' || mediaError.name === 'DevicesNotFoundError') {
+              err.message = 'No microphone/camera found. Please connect a device and try again.';
+            } else if (mediaError.name === 'NotReadableError' || mediaError.name === 'TrackStartError') {
+              err.message = 'Could not start microphone/camera. It may be in use by another app.';
+            } else if (mediaError.name === 'OverconstrainedError') {
+              err.message = 'Camera constraints not supported. Try a different resolution.';
+            }
+          }
+          setConnecting(false);
+          callbacks.onError(err);
+          throw err;
+        }
+
         localStreamRef.current = stream;
 
         // Create peer connection
@@ -142,8 +167,9 @@ export function useCall(callbacks: CallCallbacks) {
       } catch (error) {
         setConnecting(false);
         cleanup();
-        callbacks.onError(error instanceof Error ? error : new Error('Failed to start call'));
-        throw error;
+        const err = error instanceof Error ? error : new Error('Failed to start call');
+        callbacks.onError(err);
+        throw err;
       }
     },
     [cleanup, sendCandidate, callbacks],
@@ -156,16 +182,41 @@ export function useCall(callbacks: CallCallbacks) {
       type: CallType;
     }) => {
       if (Platform.OS === 'web' && !window.RTCPeerConnection) {
-        throw new Error('WebRTC not supported in this browser');
+        const err = new Error('WebRTC not supported in this browser');
+        callbacks.onError(err);
+        throw err;
       }
 
       cleanup();
 
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
-          video: callData.type === 'video',
-        });
+        // Get user media - handle permission denied gracefully
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: true,
+            video: callData.type === 'video',
+          });
+        } catch (mediaError) {
+          const err = mediaError instanceof Error
+            ? mediaError
+            : new Error('Failed to access microphone/camera');
+          if (mediaError instanceof DOMException) {
+            if (mediaError.name === 'NotAllowedError' || mediaError.name === 'PermissionDeniedError') {
+              err.message = 'Microphone/camera access was denied. Please allow permission in browser settings.';
+            } else if (mediaError.name === 'NotFoundError' || mediaError.name === 'DevicesNotFoundError') {
+              err.message = 'No microphone/camera found. Please connect a device and try again.';
+            } else if (mediaError.name === 'NotReadableError' || mediaError.name === 'TrackStartError') {
+              err.message = 'Could not start microphone/camera. It may be in use by another app.';
+            } else if (mediaError.name === 'OverconstrainedError') {
+              err.message = 'Camera constraints not supported. Try a different resolution.';
+            }
+          }
+          cleanup();
+          callbacks.onError(err);
+          throw err;
+        }
+
         localStreamRef.current = stream;
 
         const pc = new RTCPeerConnection({
@@ -212,8 +263,9 @@ export function useCall(callbacks: CallCallbacks) {
         setConnecting(false);
       } catch (error) {
         cleanup();
-        callbacks.onError(error instanceof Error ? error : new Error('Failed to answer call'));
-        throw error;
+        const err = error instanceof Error ? error : new Error('Failed to answer call');
+        callbacks.onError(err);
+        throw err;
       }
     },
     [cleanup, sendCandidate, callbacks],

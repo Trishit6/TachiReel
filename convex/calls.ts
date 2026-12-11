@@ -18,9 +18,10 @@ export const startCall = mutation({
   },
   returns: v.object({ callId: v.id("calls"), stunServers: v.array(v.object({ urls: v.string() })) }),
   handler: async (ctx, args) => {
+    // Resolve caller from Clerk JWT subject -> users table (standard pattern)
     const caller = await requireUser(ctx);
 
-    // Check if callee exists and is active
+    // Validate callee exists and is active
     const callee = await ctx.db.get(args.calleeId);
     if (!callee || callee.account_status !== "active") {
       throw new ConvexError("CALLEE_UNAVAILABLE");
@@ -32,7 +33,7 @@ export const startCall = mutation({
       throw new ConvexError("BLOCKED");
     }
 
-    // Check if there's already an active/ringing call between these two
+    // Check for existing active/ringing call between these two users
     const existingCalls = await ctx.db
       .query("calls")
       .withIndex("by_caller_id", (q) => q.eq("caller_id", caller._id))
@@ -51,10 +52,11 @@ export const startCall = mutation({
       throw new ConvexError("CALL_ALREADY_IN_PROGRESS");
     }
 
+    // Insert call record - all fields match schema exactly
     const callId = await ctx.db.insert("calls", {
       caller_id: caller._id,
       callee_id: args.calleeId,
-      conversation_id: args.conversationId,
+      conversation_id: args.conversationId ?? undefined,
       type: args.type,
       status: "ringing",
       offer: args.offer,
@@ -65,17 +67,21 @@ export const startCall = mutation({
       ended_at: undefined,
     });
 
-    // Send notification to callee
-    const actorName = caller.username ? `@${caller.username}` : caller.display_name ?? "Someone";
-    const callTypeLabel = args.type === "video" ? "video call" : "voice call";
-    await insertNotification(ctx, {
-      user_id: args.calleeId,
-      type: "incoming_call",
-      body: `${actorName} is calling you (${callTypeLabel}).`,
-      actor_id: caller._id,
-      target_id: String(callId),
-      dedupe_key: `incoming-call:${callId}`,
-    });
+    // Send notification to callee (fire-and-forget, don't fail call if notification fails)
+    try {
+      const actorName = caller.username ? `@${caller.username}` : caller.display_name ?? "Someone";
+      const callTypeLabel = args.type === "video" ? "video call" : "voice call";
+      await insertNotification(ctx, {
+        user_id: args.calleeId,
+        type: "incoming_call",
+        body: `${actorName} is calling you (${callTypeLabel}).`,
+        actor_id: caller._id,
+        target_id: String(callId),
+        dedupe_key: `incoming-call:${callId}`,
+      });
+    } catch (notificationError) {
+      console.warn("Failed to send call notification:", notificationError);
+    }
 
     return { callId, stunServers: STUN_SERVERS };
   },

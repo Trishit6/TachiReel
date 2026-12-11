@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, Platform, BackHandler, Image } from 'react-nati
 import { useLocalSearchParams, router } from 'expo-router';
 import { useQuery } from 'convex/react';
 import Feather from '@expo/vector-icons/Feather';
-import { PressableScale } from '../../components/ui';
+import { PressableScale, useToast } from '../../components/ui';
 import { useTheme } from '../../theme/theme';
 import { useSession } from '../../lib/session';
 import { api } from '../../lib/convex';
@@ -19,6 +19,7 @@ interface CallParams {
 export default function CallScreen() {
   const { colors, type: typography } = useTheme();
   const { userId } = useSession();
+  const { show: showToast } = useToast();
   const params = useLocalSearchParams<CallParams>();
   const peerId = params.peerId;
   const callType = params.type;
@@ -54,6 +55,7 @@ export default function CallScreen() {
     },
     onError: (err: Error) => {
       setError(err.message);
+      showToast(err.message, 'error');
       setTimeout(() => router.push('/(tabs)/inbox'), 2000);
     },
     onCallEnded: () => {
