@@ -153,7 +153,7 @@ export function PressableScale({
   accessibilityState,
 }: {
   children: ReactNode;
-  onPress?: () => void;
+  onPress?: (event?: { preventDefault?: () => void; stopPropagation?: () => void }) => void;
   onLongPress?: () => void;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -434,6 +434,8 @@ export function ClayInput({
     : {};
   const showKeyboardRing = keyboardFocus && !pointerFocus;
 
+  const isWeb = Platform.OS === 'web';
+
   return (
     <View style={[{ gap: 6 }, style]}>
       {label ? (
@@ -454,7 +456,7 @@ export function ClayInput({
           paddingHorizontal: 14,
           paddingVertical: multiline ? 10 : 0,
           gap: 10,
-          ...(Platform.OS === 'web' && showKeyboardRing && !error
+          ...(isWeb && showKeyboardRing && !error
             ? { outlineStyle: 'solid' as const, outlineWidth: 2, outlineColor: colors.focus, outlineOffset: 2 }
             : {}),
         }}
@@ -484,14 +486,23 @@ export function ClayInput({
             {
               flex: 1,
               color: colors.ink,
-              paddingVertical: multiline ? 0 : 12,
-              minHeight: multiline ? 92 : undefined,
-              textAlignVertical: multiline ? 'top' : 'center',
-              outlineStyle: 'solid' as const,
-              outlineWidth: 0,
-              outlineColor: 'transparent',
+              // Single-line: explicit height + centered text; multiline: minHeight + top-aligned
+              ...(multiline
+                ? {
+                    paddingVertical: 10,
+                    minHeight: 92,
+                    textAlignVertical: 'top' as const,
+                  }
+                : {
+                    height: 44,
+                    paddingVertical: 0,
+                    lineHeight: 20,
+                    textAlignVertical: 'center' as const,
+                    // Web: prevent browser outline, let wrapper handle focus ring
+                    ...(isWeb ? { outlineStyle: 'none' as const, outlineWidth: 0, outlineColor: 'transparent' } : {}),
+                  }),
             },
-            inputStyle,
+            inputStyle ?? {},
           ]}
         />
         {rightAccessory}
@@ -590,10 +601,13 @@ export function SearchField({
             flex: 1,
             color: colors.ink,
             paddingVertical: 0,
-            outlineStyle: 'solid' as const,
-            outlineWidth: 0,
-            outlineColor: 'transparent',
+            height: compact ? 36 : 42,
+            lineHeight: compact ? 18 : 20,
+            textAlignVertical: 'center',
+            // Web: prevent browser outline, let wrapper handle focus ring
+            ...(Platform.OS === 'web' ? { outlineStyle: 'none' as const, outlineWidth: 0, outlineColor: 'transparent' } : {}),
           },
+          {},
         ]}
         // $FlowFixate[name]: TextInput accepts a `name` prop.
       />

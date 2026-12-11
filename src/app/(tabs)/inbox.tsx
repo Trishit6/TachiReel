@@ -7,10 +7,11 @@ import {
   Text,
   View,
   useWindowDimensions,
+  Platform,
 } from 'react-native';
 import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
-import { Avatar, ClayButton, ClayCard, ClayInput, Dialog, EmptyState, ErrorState, LoadingState, PageHeader, SearchField } from '../../components/ui';
+import { Avatar, ClayButton, ClayCard, ClayInput, Dialog, EmptyState, ErrorState, LoadingState, PageHeader, SearchField, PressableScale } from '../../components/ui';
 import { ChatWindow } from '../../components/ChatWindow';
 import { DEMO_CONVERSATIONS, DEMO_PEOPLE, isDemoMode } from '../../lib/demo-data';
 import { fetchConversations, mapConversationRows, markConversationRead, startConversation, type Conversation } from '../../lib/messages';
@@ -21,6 +22,7 @@ import { readPreference, writePreference } from '../../lib/storage';
 import { api, backend } from '../../lib/convex';
 import { isPresenceOnline, isTypingRecent } from '../../lib/presence';
 import { useTheme } from '../../theme/theme';
+import { ROUTES, callHref } from '../../lib/routes';
 
 type Person = { id: string; username: string; display_name: string; avatar_url: string | null };
 type ReadMap = Record<string, string>;
@@ -315,6 +317,30 @@ export default function InboxScreen() {
                     ? <Text style={{ color: colors.accentContrast, backgroundColor: colors.accent, borderRadius: 10, overflow: 'hidden', paddingHorizontal: 6, paddingVertical: 2, fontSize: 9 }}>{conversation.unreadCount}</Text>
                     : <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.accent, alignSelf: 'center' }} />
                 ) : null}
+                {!wide && !isDemoMode && backend && userId && conversation.peerId && (
+                  <View style={{ flexDirection: 'row', gap: 6, marginLeft: 8 }}>
+                    <PressableScale
+                      onPress={(e) => {
+                        e?.stopPropagation();
+                        router.push(callHref(conversation.peerId, 'audio'));
+                      }}
+                      accessibilityLabel="Voice call"
+                      style={{ padding: 8 }}
+                    >
+                      <Feather name="phone" size={18} color={colors.success} />
+                    </PressableScale>
+                    <PressableScale
+                      onPress={(e) => {
+                        e?.stopPropagation();
+                        router.push(callHref(conversation.peerId, 'video'));
+                      }}
+                      accessibilityLabel="Video call"
+                      style={{ padding: 8 }}
+                    >
+                      <Feather name="video" size={18} color={colors.accent} />
+                    </PressableScale>
+                  </View>
+                )}
               </Pressable>
             );
           })}

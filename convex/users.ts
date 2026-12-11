@@ -238,3 +238,23 @@ export const syncEmail = mutation({
     return { email: email ?? user.email ?? null };
   },
 });
+
+/** Get a user profile by ID (for call screens, etc.). */
+export const get = query({
+  args: { id: v.id("users") },
+  handler: async (ctx, args) => {
+    const doc = await ctx.db.get(args.id);
+    if (!doc) return null;
+    return {
+      id: doc._id,
+      username: doc.username ?? "",
+      display_name: doc.display_name ?? "",
+      avatar_url: doc.avatar_url ?? null,
+      bio: doc.bio ?? "",
+      is_minor: doc.is_minor ?? false,
+      account_status: doc.account_status,
+      profile_visibility: doc.profile_visibility,
+      show_activity_status: doc.show_activity_status !== false,
+    };
+  },
+});

@@ -36,7 +36,7 @@ import {
   type SharedContent,
 } from '../lib/messages';
 import { createSignedUrls } from '../lib/media';
-import { postHref, reelyxHref } from '../lib/routes';
+import { postHref, reelyxHref, callHref } from '../lib/routes';
 import { isPresenceOnline, isTypingRecent, presenceLabel, readReceiptLabel } from '../lib/presence';
 import { useSession } from '../lib/session';
 import { api, backend } from '../lib/convex';
@@ -359,6 +359,24 @@ export function ChatWindow({
             </Text>
           </View>
         </View>
+        {!isDemo && !demoMessages && backend && userId && (
+          <View style={{ flexDirection: 'row', gap: 4 }}>
+            <PressableScale
+              onPress={() => router.push(callHref(conversationId, 'audio'))}
+              accessibilityLabel="Voice call"
+              style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.backgroundAlt }}
+            >
+              <Feather name="phone" size={18} color={colors.success} />
+            </PressableScale>
+            <PressableScale
+              onPress={() => router.push(callHref(conversationId, 'video'))}
+              accessibilityLabel="Video call"
+              style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.backgroundAlt }}
+            >
+              <Feather name="video" size={18} color={colors.accent} />
+            </PressableScale>
+          </View>
+        )}
         <Feather name="lock" size={13} color={colors.mutedLight} />
       </View>
 

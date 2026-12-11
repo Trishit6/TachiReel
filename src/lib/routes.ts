@@ -16,10 +16,11 @@ export const ROUTES = {
   settings: '/(tabs)/settings',
   support: '/(tabs)/support',
   creatorStudio: '/(tabs)/creator-studio',
+  call: '/(tabs)/call',
   followRequests: '/follow-requests',
   auth: '/auth',
   admin: '/admin',
-} as const satisfies Record<string, Href>;
+} as const satisfies Record<string, Href> as Record<string, Href>;
 
 export function profileHref(username: string): Href {
   return { pathname: '/(tabs)/user/[username]', params: { username } };
@@ -63,4 +64,8 @@ export function normalizeReelyxId(value: string | string[] | undefined): string 
 export function publicReelyxId(id: string): string {
   // `demo-post-7` is shared as `demo/post-7`; both normalize to the same id.
   return id.startsWith('demo-post-') ? id.replace('demo-post-', 'demo/post-') : id;
+}
+
+export function callHref(peerId: string, type: 'audio' | 'video'): Href {
+  return { pathname: '/(tabs)/call', params: { peerId, type } } as Href;
 }

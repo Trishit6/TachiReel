@@ -130,43 +130,6 @@ function structuredData(pathname: string) {
   return [organization, website, app, breadcrumbSchema(pathname), articleSchema(pathname)].filter(Boolean);
 }
 
-// Mirrors the provider's saved preference before first paint. It runs only in
-// the browser, never during static rendering.
-const THEME_SCRIPT = `
-(function () {
-  try {
-    var themeKey = 'tachireel.theme';
-    var saved = window.localStorage.getItem(themeKey);
-    if (saved === null) {
-      var suffix = '.theme';
-      for (var i = 0; i < window.localStorage.length; i += 1) {
-        var legacyKey = window.localStorage.key(i);
-        if (!legacyKey || legacyKey === themeKey || legacyKey.slice(-suffix.length) !== suffix) continue;
-        var prefix = legacyKey.slice(0, -suffix.length);
-        if (!prefix || prefix.indexOf('.') !== -1) continue;
-        var legacyValue = window.localStorage.getItem(legacyKey);
-        if (legacyValue === null) continue;
-        window.localStorage.setItem(themeKey, legacyValue);
-        window.localStorage.removeItem(legacyKey);
-        saved = legacyValue;
-        break;
-      }
-    }
-    var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-    var dark = saved === 'dark' || ((saved === 'system' || !saved) && prefersDark);
-    var root = document.documentElement;
-    root.classList.toggle('tachireel-dark', dark);
-    root.classList.toggle('tachireel-light', !dark);
-    root.style.colorScheme = dark ? 'dark' : 'light';
-    root.style.backgroundColor = dark ? '#20221F' : '#F5F1E9';
-    if (document.body) {
-      document.body.style.backgroundColor = root.style.backgroundColor;
-      document.body.style.color = dark ? '#F5F1E9' : '#292B28';
-    }
-  } catch (error) {}
-})();
-`;
-
 // Video elements can reject play() when media is interrupted before Expo's web
 // error handler attaches. Ignore only those known benign abortions.
 const MEDIA_SCRIPT = `
@@ -216,7 +179,6 @@ export default function Root({ children, pathname = '/' }: RootProps) {
         {jsonLd.length ? (
           <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }} />
         ) : null}
-        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body {...bodyAttributes} suppressHydrationWarning>
         <noscript>You need to enable JavaScript to run this app.</noscript>

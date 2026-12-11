@@ -10,6 +10,7 @@
 
 import type * as admin from "../admin.js";
 import type * as b2 from "../b2.js";
+import type * as calls from "../calls.js";
 import type * as comments from "../comments.js";
 import type * as email from "../email.js";
 import type * as follows from "../follows.js";
@@ -43,6 +44,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   admin: typeof admin;
   b2: typeof b2;
+  calls: typeof calls;
   comments: typeof comments;
   email: typeof email;
   follows: typeof follows;
