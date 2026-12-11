@@ -114,7 +114,8 @@ export default function EditProfileScreen() {
           signal: controller.signal,
           onProgress: setUploadProgress,
         });
-        uploadedPath = uploaded.path;
+        // Avatars stay on Convex storage, so this path is always a storage id.
+        uploadedPath = uploaded.path as Id<'_storage'>;
         setUploading(false);
       }
 

@@ -8,6 +8,13 @@ import { isDemoMode } from '../../lib/demo-data';
 import { useSession } from '../../lib/session';
 import { readPreference, writePreference } from '../../lib/storage';
 import { changePassword, revokeAllSessions } from '../../lib/auth';
+import {
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+  PasswordUpdateError,
+  passwordLengthError,
+  passwordMatchError,
+} from '../../lib/signup-validation';
 import { fetchBlockedUsers, unblockUser, type BlockedUser } from '../../lib/moderation';
 import {
   cancelAccountDeletion,
@@ -48,6 +55,15 @@ export default function SettingsScreen() {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordErrors, setPasswordErrors] = useState<{
+    current?: string;
+    next?: string;
+    confirm?: string;
+  }>({});
+  const passwordReady =
+    Boolean(currentPassword) &&
+    passwordLengthError(newPassword) === null &&
+    passwordMatchError(newPassword, confirmPassword) === null;
   const [showPassword, setShowPassword] = useState(false);
   const [saving, setSaving] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: 'success' | 'error' | 'info'; text: string } | null>(null);
@@ -180,18 +196,14 @@ export default function SettingsScreen() {
 
   const updatePassword = async () => {
     setNotice(null);
-    if (!currentPassword) {
-      setNotice({ tone: 'error', text: 'Enter your current password first.' });
-      return;
-    }
-    if (newPassword.length < 15) {
-      setNotice({ tone: 'error', text: 'Use at least 15 characters for your new password.' });
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setNotice({ tone: 'error', text: 'The two passwords do not match.' });
-      return;
-    }
+    const errors: { current?: string; next?: string; confirm?: string } = {};
+    if (!currentPassword) errors.current = 'Enter your current password first.';
+    const lengthError = passwordLengthError(newPassword);
+    if (lengthError) errors.next = lengthError;
+    const matchError = passwordMatchError(newPassword, confirmPassword);
+    if (matchError) errors.confirm = matchError;
+    setPasswordErrors(errors);
+    if (Object.keys(errors).length > 0) return;
     if (isDemoMode) {
       setNotice({ tone: 'info', text: 'Preview mode: password changes need a connected Convex project.' });
       return;
@@ -203,9 +215,19 @@ export default function SettingsScreen() {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
+      setPasswordErrors({});
       setNotice({ tone: 'success', text: 'Password updated.' });
     } catch (error) {
-      setNotice({ tone: 'error', text: error instanceof Error ? error.message : 'Could not update your password.' });
+      const message = error instanceof Error ? error.message : 'Could not update your password.';
+      if (error instanceof PasswordUpdateError) {
+        if (error.code === 'form_password_incorrect') {
+          setPasswordErrors({ current: message });
+        } else {
+          setPasswordErrors({ next: message });
+        }
+      } else {
+        setNotice({ tone: 'error', text: message });
+      }
     } finally {
       setSaving(null);
     }
@@ -448,20 +470,41 @@ export default function SettingsScreen() {
               <ClayInput
                 label="Current password"
                 value={currentPassword}
-                onChangeText={setCurrentPassword}
+                onChangeText={(value) => {
+                  setCurrentPassword(value);
+                  setPasswordErrors((prev) => ({ ...prev, current: undefined }));
+                }}
+                onBlur={() =>
+                  setPasswordErrors((prev) => ({
+                    ...prev,
+                    current: currentPassword ? undefined : 'Enter your current password first.',
+                  }))
+                }
                 placeholder="Your current password"
                 secureTextEntry={!showPassword}
                 autoComplete="current-password"
                 icon="lock"
+                error={passwordErrors.current}
               />
               <ClayInput
                 label="New password"
                 value={newPassword}
-                onChangeText={setNewPassword}
-                placeholder="At least 15 characters"
+                onChangeText={(value) => {
+                  setNewPassword(value);
+                  setPasswordErrors((prev) => ({ ...prev, next: undefined }));
+                }}
+                onBlur={() =>
+                  setPasswordErrors((prev) => ({
+                    ...prev,
+                    next: passwordLengthError(newPassword) ?? undefined,
+                  }))
+                }
+                placeholder={`At least ${MIN_PASSWORD_LENGTH} characters`}
                 secureTextEntry={!showPassword}
                 autoComplete="new-password"
                 icon="lock"
+                maxLength={MAX_PASSWORD_LENGTH}
+                error={passwordErrors.next}
                 rightAccessory={
                   <Pressable onPress={() => setShowPassword((value) => !value)} accessibilityLabel={showPassword ? 'Hide password' : 'Show password'} hitSlop={8}>
                     <Feather name={showPassword ? 'eye-off' : 'eye'} size={16} color={colors.muted} />
@@ -471,13 +514,27 @@ export default function SettingsScreen() {
               <ClayInput
                 label="Confirm new password"
                 value={confirmPassword}
-                onChangeText={setConfirmPassword}
+                onChangeText={(value) => {
+                  setConfirmPassword(value);
+                  setPasswordErrors((prev) => ({ ...prev, confirm: undefined }));
+                }}
+                onBlur={() =>
+                  setPasswordErrors((prev) => ({
+                    ...prev,
+                    confirm: passwordMatchError(newPassword, confirmPassword) ?? undefined,
+                  }))
+                }
                 placeholder="Type it again"
                 secureTextEntry={!showPassword}
                 autoComplete="new-password"
                 icon="lock"
+                maxLength={MAX_PASSWORD_LENGTH}
+                error={passwordErrors.confirm}
               />
-              <ClayButton label="Update password" size="sm" variant="secondary" icon="shield" loading={saving === 'password'} onPress={() => void updatePassword()} />
+              <Text style={[type.small, { color: colors.muted, fontSize: 10 }]}>
+                Use at least {MIN_PASSWORD_LENGTH} characters. Breach checking is handled by Clerk.
+              </Text>
+              <ClayButton label="Update password" size="sm" variant="secondary" icon="shield" loading={saving === 'password'} disabled={!passwordReady} onPress={() => void updatePassword()} />
             </View>
             <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 14 }} />
             <SettingRow

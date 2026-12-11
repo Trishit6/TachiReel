@@ -9,12 +9,14 @@
  */
 
 import type * as admin from "../admin.js";
+import type * as b2 from "../b2.js";
 import type * as comments from "../comments.js";
 import type * as email from "../email.js";
 import type * as follows from "../follows.js";
 import type * as guardian from "../guardian.js";
 import type * as http from "../http.js";
 import type * as lib_guards from "../lib/guards.js";
+import type * as lib_mediaPolicy from "../lib/mediaPolicy.js";
 import type * as lib_notifications from "../lib/notifications.js";
 import type * as lib_storage from "../lib/storage.js";
 import type * as lib_usernames from "../lib/usernames.js";
@@ -39,12 +41,14 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   admin: typeof admin;
+  b2: typeof b2;
   comments: typeof comments;
   email: typeof email;
   follows: typeof follows;
   guardian: typeof guardian;
   http: typeof http;
   "lib/guards": typeof lib_guards;
+  "lib/mediaPolicy": typeof lib_mediaPolicy;
   "lib/notifications": typeof lib_notifications;
   "lib/storage": typeof lib_storage;
   "lib/usernames": typeof lib_usernames;

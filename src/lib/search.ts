@@ -154,6 +154,9 @@ async function liveSuggestions(query: string): Promise<SearchSuggestion[]> {
 export async function getSearchSuggestions(query: string): Promise<SearchSuggestion[]> {
   const clean = query.trim();
   if (!clean) return [];
+  // 1-char trigger for # and @; 2 chars for everything else.
+  const minLen = /^[#@]/.test(clean) ? 1 : 2;
+  if (clean.length < minLen) return [];
   return isDemoMode ? demoSuggestions(clean) : liveSuggestions(clean);
 }
 

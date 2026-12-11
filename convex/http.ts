@@ -1,6 +1,7 @@
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
+import { isB2ObjectKey } from "./lib/mediaPolicy";
 import { convexStorageId } from "./lib/storage";
 
 const http = httpRouter();
@@ -16,6 +17,15 @@ function mediaHeaders(): Headers {
   });
 }
 
+function copyRangeHeaders(headers: Headers, source: Response) {
+  headers.set("Content-Type", source.headers.get("content-type") ?? "application/octet-stream");
+  for (const name of ["Accept-Ranges", "Content-Length", "Content-Range"]) {
+    const value = source.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  return headers;
+}
+
 http.route({
   path: "/media",
   method: "OPTIONS",
@@ -29,20 +39,51 @@ http.route({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return new Response("Unauthorized", { status: 401, headers: mediaHeaders() });
 
-    const storageId = convexStorageId(new URL(request.url).searchParams.get("storageId"));
-    if (!storageId) return new Response("Not found", { status: 404, headers: mediaHeaders() });
+    const requested = new URL(request.url).searchParams.get("storageId");
+    const storageId = convexStorageId(requested);
+    const range = request.headers.get("Range");
 
-    const authorized = await ctx.runQuery(internal.media.authorizePrivateMedia, {
-      storageId,
+    // Convex File Storage (avatars, support attachments, legacy posts).
+    if (storageId) {
+      const authorized = await ctx.runQuery(internal.media.authorizePrivateMedia, {
+        storageId,
+        subject: identity.subject,
+      });
+      if (!authorized) return new Response("Not found", { status: 404, headers: mediaHeaders() });
+
+      const sourceUrl = await ctx.storage.getUrl(storageId);
+      if (!sourceUrl) return new Response("Not found", { status: 404, headers: mediaHeaders() });
+
+      const source = await fetch(sourceUrl, {
+        headers: range ? { Range: range } : undefined,
+      });
+      if (!source.ok && source.status !== 206) {
+        return new Response("Media unavailable", { status: 404, headers: mediaHeaders() });
+      }
+
+      const headers = mediaHeaders();
+      headers.set("Content-Type", authorized.contentType);
+      for (const name of ["Accept-Ranges", "Content-Length", "Content-Range"]) {
+        const value = source.headers.get(name);
+        if (value) headers.set(name, value);
+      }
+      return new Response(source.body, { status: source.status, headers });
+    }
+
+    // Backblaze B2 (new post and Reelyx media).
+    const objectKey = requested ?? "";
+    if (!isB2ObjectKey(objectKey)) {
+      return new Response("Not found", { status: 404, headers: mediaHeaders() });
+    }
+
+    const authorized = await ctx.runQuery(internal.media.authorizeB2Media, {
+      objectKey,
       subject: identity.subject,
     });
     if (!authorized) return new Response("Not found", { status: 404, headers: mediaHeaders() });
 
-    const sourceUrl = await ctx.storage.getUrl(storageId);
-    if (!sourceUrl) return new Response("Not found", { status: 404, headers: mediaHeaders() });
-
-    const range = request.headers.get("Range");
-    const source = await fetch(sourceUrl, {
+    const signedUrl = await ctx.runAction(internal.b2.signGetUrl, { objectKey });
+    const source = await fetch(signedUrl, {
       headers: range ? { Range: range } : undefined,
     });
     if (!source.ok && source.status !== 206) {
@@ -50,11 +91,8 @@ http.route({
     }
 
     const headers = mediaHeaders();
-    headers.set("Content-Type", authorized.contentType);
-    for (const name of ["Accept-Ranges", "Content-Length", "Content-Range"]) {
-      const value = source.headers.get(name);
-      if (value) headers.set(name, value);
-    }
+    headers.set("Content-Type", authorized.content_type);
+    copyRangeHeaders(headers, source);
     return new Response(source.body, { status: source.status, headers });
   }),
 });

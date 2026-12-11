@@ -1,9 +1,11 @@
 import { ConvexError, v } from "convex/values";
-import { internalQuery, mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { can as hasAdminPermission } from "./admin";
 import { canViewPost, requireUser, requireUserOrNull } from "./lib/guards";
+import { isAllowedPostType, isB2ObjectKey } from "./lib/mediaPolicy";
 import {
+  b2UploadForObjectKey,
   convexStorageId,
   mediaUrl,
   privateMediaReference,
@@ -70,15 +72,15 @@ function maxBytesFor(bucket: Bucket): number {
 }
 
 /** Find the post that uses `key` as its media or thumbnail. */
-async function findPostByStorageId(ctx: any, key: Id<"_storage">): Promise<any | null> {
+async function findPostByStorageId(ctx: any, key: string): Promise<any | null> {
+  const byMedia = await ctx.db
+    .query("posts")
+    .withIndex("by_media_storage_id", (q: any) => q.eq("media_storage_id", key))
+    .first();
+  if (byMedia) return byMedia;
   return await ctx.db
     .query("posts")
-    .filter((q: any) =>
-      q.or(
-        q.eq(q.field("media_storage_id"), key),
-        q.eq(q.field("thumbnail_storage_id"), key),
-      ),
-    )
+    .withIndex("by_thumbnail_storage_id", (q: any) => q.eq("thumbnail_storage_id", key))
     .first();
 }
 
@@ -227,7 +229,22 @@ export const getUrl = query({
     for (const key of unique) {
       const storageId = convexStorageId(key);
       if (!storageId) {
-        result[key] = null;
+        if (!isB2ObjectKey(key)) {
+          result[key] = null;
+          continue;
+        }
+        const b2Post = await findPostByStorageId(ctx, key);
+        if (b2Post) {
+          result[key] = (await canViewPost(ctx, viewer, b2Post))
+            ? privateMediaReference(key)
+            : null;
+          continue;
+        }
+        const b2Upload = await b2UploadForObjectKey(ctx, key);
+        result[key] =
+          b2Upload && String(b2Upload.user_id) === String(viewer._id)
+            ? privateMediaReference(key)
+            : null;
         continue;
       }
       // Avatars are always readable.
@@ -324,5 +341,139 @@ export const savePostMedia = mutation({
       view_count: 0,
       share_count: 0,
     });
+  },
+});
+
+// ============================
+// BACKBLAZE B2 UPLOAD RECORDS
+// ============================
+// The signing and object I/O live in convex/b2.ts ("use node"). These V8
+// functions own the database side so the action never touches ctx.db.
+
+/** Resolve a Clerk subject to the app user row (server-only). */
+export const userForSubject = internalQuery({
+  args: { subject: v.string() },
+  handler: async (ctx, args) => {
+    return await ctx.db
+      .query("users")
+      .withIndex("by_clerk_user_id", (q: any) => q.eq("clerk_user_id", args.subject))
+      .first();
+  },
+});
+
+/** Create the owner-bound record for a pending B2 upload. */
+export const beginB2Upload = internalMutation({
+  args: {
+    userId: v.id("users"),
+    contentType: v.string(),
+    size: v.number(),
+    objectKey: v.string(),
+  },
+  returns: v.id("media_uploads"),
+  handler: async (ctx, args) => {
+    const user = await ctx.db.get(args.userId);
+    if (!user || user.account_status !== "active") throw new ConvexError("UNAUTHENTICATED");
+    if (!isAllowedPostType(args.contentType)) throw new ConvexError("MEDIA_TYPE_NOT_ALLOWED");
+    if (!Number.isFinite(args.size) || args.size <= 0 || args.size > POST_MAX_BYTES) {
+      throw new ConvexError("MEDIA_TOO_LARGE");
+    }
+    if (!isB2ObjectKey(args.objectKey)) throw new ConvexError("MEDIA_OBJECT_KEY_INVALID");
+
+    return await ctx.db.insert("media_uploads", {
+      user_id: user._id,
+      bucket: "post-media",
+      content_type: args.contentType.toLowerCase(),
+      expires_at: Date.now() + 15 * 60 * 1000,
+      provider: "b2",
+      object_key: args.objectKey,
+      size: args.size,
+    });
+  },
+});
+
+/** The caller's pending B2 upload, for confirmation. */
+export const b2UploadForConfirm = internalQuery({
+  args: { uploadId: v.id("media_uploads"), userId: v.id("users") },
+  handler: async (ctx, args) => {
+    const upload = await ctx.db.get(args.uploadId);
+    if (
+      !upload ||
+      upload.provider !== "b2" ||
+      !upload.object_key ||
+      String(upload.user_id) !== String(args.userId)
+    ) {
+      return null;
+    }
+    if (Date.now() > upload.expires_at) return null;
+    return upload;
+  },
+});
+
+/** Mark a B2 upload as verified; the record now authorizes the object. */
+export const confirmB2Upload = internalMutation({
+  args: { uploadId: v.id("media_uploads") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const upload = await ctx.db.get(args.uploadId);
+    if (!upload || upload.provider !== "b2") throw new ConvexError("MEDIA_UPLOAD_NOT_FOUND");
+    await ctx.db.patch(args.uploadId, { expires_at: Date.now() + 24 * 60 * 60 * 1000 });
+    return null;
+  },
+});
+
+/** The caller's B2 upload for an object key, for cleanup. */
+export const b2UploadForDelete = internalQuery({
+  args: { objectKey: v.string(), userId: v.id("users") },
+  handler: async (ctx, args) => {
+    const upload = await b2UploadForObjectKey(ctx, args.objectKey);
+    if (!upload || upload.provider !== "b2") return null;
+    if (String(upload.user_id) !== String(args.userId)) return null;
+    return upload;
+  },
+});
+
+/** True when a post already references this object key. */
+export const b2UploadInUse = internalQuery({
+  args: { objectKey: v.string() },
+  handler: async (ctx, args) => {
+    return Boolean(await findPostByStorageId(ctx, args.objectKey));
+  },
+});
+
+export const removeB2UploadRecord = internalMutation({
+  args: { uploadId: v.id("media_uploads") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const upload = await ctx.db.get(args.uploadId);
+    if (upload) await ctx.db.delete(args.uploadId);
+    return null;
+  },
+});
+
+/**
+ * Authorize one B2 object for the /media proxy. Mirrors the Convex storage
+ * rules: post media follows canViewPost; a fresh upload is owner-only.
+ */
+export const authorizeB2Media = internalQuery({
+  args: { objectKey: v.string(), subject: v.string() },
+  handler: async (ctx, args) => {
+    if (!isB2ObjectKey(args.objectKey)) return null;
+    const viewer = await ctx.db
+      .query("users")
+      .withIndex("by_clerk_user_id", (q: any) => q.eq("clerk_user_id", args.subject))
+      .first();
+    if (!viewer) return null;
+
+    const upload = await b2UploadForObjectKey(ctx, args.objectKey);
+    const contentType = upload?.content_type ?? "application/octet-stream";
+
+    const post = await findPostByStorageId(ctx, args.objectKey);
+    if (post) {
+      if (!(await canViewPost(ctx, viewer, post))) return null;
+      return { content_type: contentType };
+    }
+
+    if (!upload || String(upload.user_id) !== String(viewer._id)) return null;
+    return { content_type: contentType };
   },
 });

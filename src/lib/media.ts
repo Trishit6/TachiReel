@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import type { ImagePickerAsset } from 'expo-image-picker';
 import type { Id } from '../../convex/_generated/dataModel';
+import { isB2ObjectKey } from '../../convex/lib/mediaPolicy';
 import { api, backend, isConvexConfigured, type BackendClient } from './convex';
 
 export type MediaBucket = 'avatars' | 'post-media' | 'support-attachments';
@@ -105,6 +106,14 @@ export function validateAvatarAsset(asset: ImagePickerAsset): string | null {
  */
 export async function readAssetBody(asset: ImagePickerAsset): Promise<Blob | ArrayBuffer> {
   if (Platform.OS === 'web') {
+    // A resized asset keeps the original `file` while `uri` points at the new
+    // JPEG. Read the current blob/data URL first so the processed bytes are
+    // uploaded instead of the original file.
+    if (asset.uri.startsWith('blob:') || asset.uri.startsWith('data:')) {
+      const response = await fetch(asset.uri);
+      if (!response.ok) throw new Error('Could not read the selected file.');
+      return await response.blob();
+    }
     if (asset.file) return asset.file;
     const response = await fetch(asset.uri);
     if (!response.ok) throw new Error('Could not read the selected file.');
@@ -228,6 +237,10 @@ export async function deleteMedia(
   const active = requireMediaClient(client);
   await Promise.all(
     unique.map(async (storageId) => {
+      if (isB2ObjectKey(storageId)) {
+        await active.action(api.b2.deleteUpload, { objectKey: storageId });
+        return;
+      }
       await active.mutation(api.media.deleteStorage, { storageId: storageId as Id<'_storage'> });
     }),
   );
@@ -316,20 +329,32 @@ export async function savePostMedia(
  * transfer uses XMLHttpRequest (available in both Hermes and browsers) and
  * falls back to fetch where XHR is unavailable.
  */
+/** Convex caps upload POSTs at two minutes; keep the client just under it. */
+export const UPLOAD_TIMEOUT_MS = 120_000;
+
 function postObject(
   url: string,
   body: Blob | ArrayBuffer,
   contentType: string,
   options: UploadOptions = {},
+  method: 'POST' | 'PUT' = 'POST',
+  timeoutMs = UPLOAD_TIMEOUT_MS,
 ): Promise<string> {
   if (options.signal?.aborted) return Promise.reject(new UploadCancelledError());
 
   if (typeof XMLHttpRequest === 'undefined') {
+    const timeoutSignal =
+      typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(timeoutMs)
+        : undefined;
+    const signal = options.signal && timeoutSignal && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([options.signal, timeoutSignal])
+      : options.signal ?? timeoutSignal;
     return fetch(url, {
-      method: 'POST',
+      method,
       headers: { 'content-type': contentType },
       body: body as BodyInit,
-      signal: options.signal,
+      signal,
     })
       .then(async (response) => {
         if (!response.ok) throw new Error(`Upload failed (${response.status}).`);
@@ -347,7 +372,8 @@ function postObject(
     };
     const onAbort = () => xhr.abort();
 
-    xhr.open('POST', url);
+    xhr.open(method, url);
+    xhr.timeout = timeoutMs;
     xhr.setRequestHeader('content-type', contentType);
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) {
@@ -453,28 +479,70 @@ export async function uploadFile(
   return { path: uploaded.storageId, contentType: uploaded.contentType };
 }
 
+/**
+ * New post and Reelyx media goes straight to Backblaze B2. The Convex action
+ * issues a presigned PUT, then verifies the object with a HEAD before the post
+ * is allowed to reference it.
+ */
+async function uploadB2PostAsset(
+  client: BackendClient | null,
+  asset: ImagePickerAsset,
+  options: UploadOptions,
+): Promise<{ path: string; contentType: string }> {
+  const active = requireMediaClient(client);
+  const contentType = assetContentType(asset);
+  if (!contentType) throw new Error('Could not determine the selected file type.');
+  const body = await readAssetBody(asset);
+  const size = body instanceof ArrayBuffer ? body.byteLength : body.size;
+  if (!size) throw new Error('That file is empty.');
+  if (size > MAX_UPLOAD_BYTES) throw new Error('That file is larger than 50 MB. Choose a smaller one.');
+  if (options.signal?.aborted) throw new UploadCancelledError();
+
+  const begun = await active.action(api.b2.createUpload, { contentType, size });
+  try {
+    await postObject(begun.uploadUrl, body, contentType, options, 'PUT');
+    const confirmed = await active.action(api.b2.confirmUpload, { uploadId: begun.uploadId });
+    return { path: confirmed.objectKey, contentType: confirmed.contentType };
+  } catch (error) {
+    try {
+      await active.action(api.b2.deleteUpload, { objectKey: begun.objectKey });
+    } catch {
+      // Keep the original error; an unconfirmed record cannot be posted.
+    }
+    throw error;
+  }
+}
+
 export async function uploadAsset(
   client: BackendClient | null,
   _userId: string,
   asset: ImagePickerAsset,
   _bucket: MediaBucket = 'post-media',
   options: UploadOptions = {},
-): Promise<{ path: Id<'_storage'>; contentType: string }> {
+): Promise<{ path: string; contentType: string; provider: 'convex' | 'b2' }> {
   const contentType = assetContentType(asset);
   if (!contentType) throw new Error('Could not determine the selected file type.');
   if (_bucket === 'avatars') {
     const problem = validateAvatarAsset(asset);
     if (problem) throw new Error(problem);
   }
+
+  // Post and Reelyx media are stored in Backblaze B2. Avatars and support
+  // attachments stay on Convex File Storage.
+  if (_bucket === 'post-media') {
+    const uploaded = await uploadB2PostAsset(client, asset, options);
+    return { ...uploaded, provider: 'b2' };
+  }
+
   const body = await readAssetBody(asset);
   const size = body instanceof ArrayBuffer ? body.byteLength : body.size;
-  const maxBytes = _bucket === 'avatars' ? MAX_AVATAR_BYTES : _bucket === 'support-attachments' ? MAX_SUPPORT_BYTES : MAX_UPLOAD_BYTES;
+  const maxBytes = _bucket === 'avatars' ? MAX_AVATAR_BYTES : MAX_SUPPORT_BYTES;
   if (size > maxBytes) {
     throw new Error(_bucket === 'avatars' ? 'Profile pictures must be 5 MB or smaller.' : `Files must be ${Math.floor(maxBytes / (1024 * 1024))} MB or smaller.`);
   }
   if (options.signal?.aborted) throw new UploadCancelledError();
   const uploaded = await uploadBody(client, _bucket, body, contentType, options);
-  return { path: uploaded.storageId, contentType: uploaded.contentType };
+  return { path: String(uploaded.storageId), contentType: uploaded.contentType, provider: 'convex' };
 }
 
 /**

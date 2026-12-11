@@ -574,16 +574,14 @@ export function SearchField({
         placeholder={placeholder}
         placeholderTextColor={colors.mutedLight}
         returnKeyType="search"
-        onFocus={() => {
-          setFocused(true);
-          onFocus?.();
-        }}
-        onBlur={() => {
-          setFocused(false);
-          setPointerFocus(false);
-          onBlur?.();
-        }}
-        onKeyDown={onKeyDown}
+        autoComplete="off"
+        inputMode="search"
+        autoCorrect={false}
+        autoCapitalize="none"
+        spellCheck={false}
+        // Combobox ARIA: announce results live region when focus moves.
+        accessibilityRole="combobox"
+        accessibilityLabel="Search"
         // Chromium applies its own light outline to focused text inputs.
         // Override it here instead of hiding it with an unrelated wrapper rule.
         style={[
@@ -597,7 +595,9 @@ export function SearchField({
             outlineColor: 'transparent',
           },
         ]}
+        // $FlowFixate[name]: TextInput accepts a `name` prop.
       />
+
       {value.length > 0 ? (
         <Pressable onPress={() => onChangeText('')} accessibilityLabel="Clear search" hitSlop={8}>
           <Feather name="x" size={14} color={colors.muted} />

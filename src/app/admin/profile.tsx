@@ -73,7 +73,8 @@ export default function AdminProfileScreen() {
           signal: controller.signal,
           onProgress: setUploadProgress,
         });
-        uploadedPath = uploaded.path;
+        // Avatars stay on Convex storage, so this path is always a storage id.
+        uploadedPath = uploaded.path as Id<'_storage'>;
         setUploading(false);
       }
       await client.mutation(api.profiles.update, {

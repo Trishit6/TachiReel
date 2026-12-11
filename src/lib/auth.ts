@@ -1,4 +1,5 @@
 import { getClerkInstance } from '@clerk/expo';
+import { clerkPasswordErrorCode, mapClerkPasswordError, PasswordUpdateError } from './signup-validation';
 
 function errorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message) return error.message;
@@ -21,7 +22,10 @@ export async function changePassword(currentPassword: string, newPassword: strin
   try {
     await user.updatePassword({ currentPassword, newPassword, signOutOfOtherSessions: true });
   } catch (error) {
-    throw new Error(errorMessage(error, 'Could not update your password.'));
+    throw new PasswordUpdateError(
+      mapClerkPasswordError(error, 'Could not update your password.'),
+      clerkPasswordErrorCode(error),
+    );
   }
 }
 

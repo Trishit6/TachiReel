@@ -47,7 +47,8 @@ export default defineSchema({
   })
     .index("by_clerk_user_id", ["clerk_user_id"])
     .index("by_username", ["username"])
-    .index("by_account_status", ["account_status"]),
+    .index("by_account_status", ["account_status"])
+    .index("by_display_name", ["display_name"]),
 
   posts: defineTable({
     author_id: v.id("users"),
@@ -81,6 +82,9 @@ export default defineSchema({
     .index("by_author", ["author_id"])
     .index("by_created", ["sensitive_review_status"])
     .index("by_media_type", ["media_type", "sensitive_review_status"])
+    // Media keys are Convex storage ids or Backblaze object keys (a string).
+    .index("by_media_storage_id", ["media_storage_id"])
+    .index("by_thumbnail_storage_id", ["thumbnail_storage_id"])
     .searchIndex("search_caption", {
       searchField: "caption",
       filterFields: ["sensitive_review_status"],
@@ -133,8 +137,13 @@ export default defineSchema({
     content_type: v.string(),
     expires_at: v.number(),
     storage_id: v.optional(v.id("_storage")),
+    // Backblaze B2 uploads are addressed by object key instead of storage id.
+    provider: v.optional(v.union(v.literal("convex"), v.literal("b2"))),
+    object_key: v.optional(v.string()),
+    size: v.optional(v.number()),
   })
     .index("by_storage_id", ["storage_id"])
+    .index("by_object_key", ["object_key"])
     .index("by_user", ["user_id"]),
 
   saved_posts: defineTable({

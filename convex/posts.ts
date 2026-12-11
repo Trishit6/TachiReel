@@ -9,7 +9,7 @@ import {
   authorOf,
   iso,
 } from "./lib/guards";
-import { requireOwnedUpload } from "./lib/storage";
+import { requireOwnedPostMedia, requireOwnedUpload } from "./lib/storage";
 import { insertNotification } from "./lib/notifications";
 
 /**
@@ -164,7 +164,8 @@ export const create = mutation({
     caption: v.string(),
     topic: v.optional(v.string()),
     media_type: v.union(v.literal("image"), v.literal("video")),
-    media_storage_id: v.id("_storage"),
+    // Convex storage id, or a Backblaze B2 object key for new post media.
+    media_storage_id: v.union(v.id("_storage"), v.string()),
     thumbnail_storage_id: v.optional(v.id("_storage")),
     visibility: v.optional(v.union(v.literal("public"), v.literal("followers"), v.literal("private"))),
     publish_status: v.optional(
@@ -182,7 +183,7 @@ export const create = mutation({
     if (viewer.is_minor && visibility !== "private") {
       throw new ConvexError("TEEN_POSTS_MUST_BE_PRIVATE");
     }
-    const media = await requireOwnedUpload(ctx, viewer, args.media_storage_id, "post-media");
+    const media = await requireOwnedPostMedia(ctx, viewer, String(args.media_storage_id));
     const thumbnail = args.thumbnail_storage_id
       ? await requireOwnedUpload(ctx, viewer, args.thumbnail_storage_id, "post-media")
       : null;

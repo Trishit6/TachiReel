@@ -16,6 +16,16 @@ export const people = query({
     if (!needle) return [];
     const limit = Math.min(Math.max(args.limit ?? 8, 1), 30);
 
+    // Build a set of blocked IDs if viewer is known.
+    const blockedIds = new Set<string>();
+    if (viewer) {
+      const blockList = await ctx.db
+        .query("blocks")
+        .withIndex("by_blocker", (q: any) => q.eq("blocker_id", viewer._id))
+        .collect();
+      blockList.forEach((b: any) => blockedIds.add(String(b.blocked_id)));
+    }
+
     const candidates = await ctx.db
       .query("users")
       .withIndex("by_account_status", (q: any) => q.eq("account_status", "active"))
@@ -32,7 +42,10 @@ export const people = query({
     }[] = [];
 
     for (const person of candidates) {
+      // Skip the viewer themselves.
       if (viewer && String(person._id) === String(viewer._id)) continue;
+      // Skip blocked users.
+      if (blockedIds.has(String(person._id))) continue;
       const username = (person.username ?? "").toLowerCase();
       const displayName = (person.display_name ?? "").toLowerCase();
       if (!username.includes(needle) && !displayName.includes(needle)) continue;
@@ -61,6 +74,18 @@ export const posts = query({
     const needle = args.query.trim().slice(0, 80);
     if (!needle) return [];
     const limit = Math.min(Math.max(args.limit ?? 10, 1), 50);
+    const viewer = await ctx.auth.getUserIdentity();
+    const viewerId = viewer?.sub ?? null;
+
+    // Determine blocked IDs if viewer exists.
+    const blockedIds = new Set<string>();
+    if (viewerId) {
+      const blockList = await ctx.db
+        .query("blocks")
+        .withIndex("by_blocker", (q: any) => q.eq("blocker_id", viewerId))
+        .collect();
+      blockList.forEach((b: any) => blockedIds.add(String(b.blocked_id)));
+    }
 
     const rows = await ctx.db
       .query("posts")
@@ -69,9 +94,13 @@ export const posts = query({
       )
       .take(limit);
 
-    return Promise.all(
+    const processed = await Promise.all(
       rows.map(async (post: any) => {
-        const author = await ctx.db.get(post.author_id);
+        const author: any = await ctx.db.get(post.author_id);
+        // Skip if author not active.
+        if (!author || author.account_status !== "active") return null;
+        // Skip blocked author's posts if viewer knows block list.
+        if (viewerId && blockedIds.has(String(author._id))) return null;
         return {
           id: post._id,
           caption: post.caption,
@@ -80,34 +109,64 @@ export const posts = query({
           media_storage_id: post.media_storage_id,
           thumbnail_storage_id: post.thumbnail_storage_id ?? null,
           created_at: iso(post._creationTime),
-          author_username: (author as any)?.username ?? null,
-          author_display_name: (author as any)?.display_name ?? null,
+          author_username: author.username ?? null,
+          author_display_name: author.display_name ?? null,
         };
-      }),
+      })
     );
+    return processed.filter((p: any) => p !== null);
   },
 });
 
-/** Hashtag/topic results: safe posts whose topic matches the tag. */
+/** Hashtag/topic results: safe posts whose caption matches the tag, with author block/active checks. */
 export const hashtag = query({
   args: { tag: v.string(), limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const tag = args.tag.trim().replace(/^#/, "").toLowerCase();
     if (!tag) return [];
     const limit = Math.min(Math.max(args.limit ?? 20, 1), 50);
-    const rows = await ctx.db
+    const viewer = await ctx.auth.getUserIdentity();
+    const viewerId = viewer?.sub ?? null;
+    const tagNeedle = `#${tag}`;
+
+    // Fetch posts matching the hashtag via search index.
+    const allRows = await ctx.db
       .query("posts")
-      .withIndex("by_created", (q: any) => q.eq("sensitive_review_status", "safe"))
-      .order("desc")
+      .withSearchIndex("search_caption", (q: any) =>
+        q.search("caption", tagNeedle).eq("sensitive_review_status", "safe"),
+      )
       .take(300);
-    return rows
-      .filter((post: any) => (post.topic ?? "").toLowerCase() === tag)
+
+    // Fetch author data for each post.
+    const withAuthor = await Promise.all(
+      allRows.map(async (post: any) => {
+        const author = post.author_id;
+        if (!author) return null;
+        const a: any = await ctx.db.get(author);
+        if (a.account_status !== "active") return null;
+        // Blocked users' posts are hidden from the blocker.
+        if (viewerId && String(a._id) !== String(viewerId)) {
+          const blockList = await ctx.db
+            .query("blocks")
+            .withIndex("by_blocker", (q: any) => q.eq("blocker_id", viewerId))
+            .collect();
+          if (blockList.some((b: any) => String(b.blocked_id) === String(a._id))) return null;
+        }
+        return {
+          id: post.id,
+          caption: post.caption,
+          topic: post.topic ?? null,
+        };
+      })
+    );
+
+    return withAuthor
+      .filter((p): p is NonNullable<typeof withAuthor[number]> => p != null)
       .slice(0, limit)
       .map((post: any) => ({
-        id: post._id,
+        id: post.id,
         caption: post.caption,
         topic: post.topic ?? null,
-        created_at: iso(post._creationTime),
       }));
   },
-});
+});
