@@ -93,9 +93,9 @@ function AppProviders() {
                   <AuthRouter>
                     <RootStack />
                   </AuthRouter>
+                  <CallOverlay />
                 </SessionProvider>
               </ToastProvider>
-              <CallOverlay />
             </ClerkConvexProvider>
           </ClerkProvider>
         )}
