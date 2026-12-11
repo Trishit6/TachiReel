@@ -53,6 +53,20 @@ html.tachireel-dark :where(a, button, [role="button"], [role="link"], [role="tab
 }
 `;
 
+// touch-action for React Native Web passive event listener fix on mobile web.
+// pan-y allows native vertical scrolling without preventDefault on passive listeners.
+// manipulation on interactive elements gives immediate response without delay.
+const TOUCH_ACTION_CSS = `
+html, body {
+  touch-action: pan-y;
+}
+:where(a, button, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [tabindex],
+  input[type="button"], input[type="submit"], input[type="reset"],
+  select, textarea) {
+  touch-action: manipulation;
+}
+`;
+
 function safeJsonLd(value: unknown[]): string {
   return JSON.stringify(value).replace(/</g, '\\u003c');
 }
@@ -166,6 +180,7 @@ export default function Root({ children, pathname = '/' }: RootProps) {
         ))}
         <style id="tachireel-fonts" dangerouslySetInnerHTML={{ __html: FONT_CSS }} />
         <style id="tachireel-focus" dangerouslySetInnerHTML={{ __html: FOCUS_CSS }} />
+        <style id="tachireel-touch-action" dangerouslySetInnerHTML={{ __html: TOUCH_ACTION_CSS }} />
         <ScrollViewStyleReset />
         {headNodes}
         {isNotFound ? (
