@@ -1,5 +1,5 @@
 import { useEffect, useState, type PropsWithChildren } from 'react';
-import { Animated, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { Animated, AppState, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useQuery } from 'convex/react';
 import { usePathname, useRouter, useSegments, type Href } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
@@ -21,7 +21,8 @@ import { ROUTES } from '../lib/routes';
 import { getSearchSuggestions, type SearchSuggestion } from '../lib/search';
 import { readPreference, readPreferenceSync, writePreference } from '../lib/storage';
 import { useSession } from '../lib/session';
-import { api } from '../lib/convex';
+import { api, backend } from '../lib/convex';
+import { sendHeartbeat } from '../lib/messages';
 import { surfaceTransition, useTheme } from '../theme/theme';
 
 type NavItem = { label: string; icon: IconName; href: Href };
@@ -89,10 +90,32 @@ function useSidebarPreference(autoCollapsed: boolean) {
 export function AppShell({ children }: PropsWithChildren) {
   const { width } = useWindowDimensions();
   const { colors } = useTheme();
+  const { userId } = useSession();
   const pathname = usePathname();
   const compact = width < 820;
   const { collapsed, setCollapsed } = useSidebarPreference(width < 1140);
   const immersive = compact && pathname.startsWith('/reelyx');
+
+  // Presence heartbeat: server-timestamped activity while signed in and the
+  // app is foregrounded. Nothing is written for guests.
+  useEffect(() => {
+    if (!userId || !backend) return;
+    let stopped = false;
+    const beat = () => {
+      if (stopped) return;
+      void sendHeartbeat(backend).catch(() => undefined);
+    };
+    beat();
+    const interval = setInterval(beat, 45_000);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') beat();
+    });
+    return () => {
+      stopped = true;
+      clearInterval(interval);
+      subscription.remove();
+    };
+  }, [userId]);
 
   return (
     <View style={{ flex: 1, flexDirection: 'row', backgroundColor: colors.background }}>
@@ -285,6 +308,8 @@ function TopNav({ compact }: { compact: boolean }) {
   const unreadNotifications = notifications?.unread_count ?? 0;
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const showWordmark = !compact || width >= 420;
   const { show } = useToast();
   const [query, setQuery] = useState('');
   const [suggestions, setSuggestions] = useState<SearchSuggestion[]>([]);
@@ -454,13 +479,13 @@ function TopNav({ compact }: { compact: boolean }) {
           paddingVertical: compact ? 6 : 0,
           flexDirection: 'row',
           alignItems: 'center',
-          gap: 12,
+          gap: compact ? 6 : 12,
         }}
       >
         {compact ? (
           <Pressable onPress={() => router.push('/(tabs)/home')} accessibilityLabel="TachiReel home" style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <TachiReelMark size={32} />
-            <TachiReelWordmark size={21} />
+            {showWordmark ? <TachiReelWordmark size={21} /> : null}
           </Pressable>
         ) : searchField}
 

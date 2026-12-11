@@ -2,22 +2,42 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
   Text,
   TextInput,
   View,
+  useWindowDimensions,
   type ScrollViewInstance,
   type TextInputProps,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Id } from '../../convex/_generated/dataModel';
+import * as Clipboard from 'expo-clipboard';
+import { Image } from 'expo-image';
+import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { SemanticHeading } from './SemanticHeading';
-import { Avatar, EmptyState, ErrorState, Notice, PressableScale } from './ui';
+import { Avatar, Dialog, EmptyState, ErrorState, Notice, PressableScale } from './ui';
 import { isKeyboardFocus } from '../lib/a11y';
-import { fetchMessages, messageDay, messageTime, sendMessage, type Message } from '../lib/messages';
+import {
+  fetchMessages,
+  messageDay,
+  messageTime,
+  sendMessage,
+  setTyping,
+  unsendMessage,
+  deleteMessageForMe,
+  type ChatSnapshot,
+  type Message,
+  type PeerPresence,
+  type SharedContent,
+} from '../lib/messages';
+import { createSignedUrls } from '../lib/media';
+import { postHref, reelyxHref } from '../lib/routes';
+import { isPresenceOnline, isTypingRecent, presenceLabel, readReceiptLabel } from '../lib/presence';
 import { useSession } from '../lib/session';
 import { api, backend } from '../lib/convex';
 import { surfaceTransition, useTheme } from '../theme/theme';
@@ -53,12 +73,30 @@ export function ChatWindow({
         sender_id: message.sender === 'me' ? me : 'peer',
         body: message.body,
         created_at: message.created_at,
+        kind: 'text' as const,
+        shared: null,
       }))
     : [];
 
   const [messages, setMessages] = useState<Message[]>(initial);
   const [loading, setLoading] = useState(!demoMessages && Boolean(backend));
   const [error, setError] = useState<string | null>(null);
+  const [peerPresence, setPeerPresence] = useState<PeerPresence>({
+    online: false,
+    last_seen_at: null,
+    activity_visible: true,
+  });
+  const [peerReadAt, setPeerReadAt] = useState<string | null>(null);
+  const [peerTypingAt, setPeerTypingAt] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const peerTyping = isTypingRecent(peerTypingAt, now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  const typingActiveRef = useRef(false);
+  const typingSentAtRef = useRef(0);
+  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [keyboardFocus, setKeyboardFocus] = useState(false);
@@ -78,13 +116,25 @@ export function ChatWindow({
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const retryMessageRef = useRef<{ body: string; id: string } | null>(null);
+  const [sharedMedia, setSharedMedia] = useState<Record<string, string>>({});
+  const [actionMessage, setActionMessage] = useState<Message | null>(null);
+  const [confirmUnsend, setConfirmUnsend] = useState<Message | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
+  const { width } = useWindowDimensions();
+
+  const applySnapshot = useCallback((snapshot: ChatSnapshot) => {
+    setMessages(snapshot.messages ?? []);
+    setPeerPresence(snapshot.peer ?? { online: false, last_seen_at: null, activity_visible: true });
+    setPeerReadAt(snapshot.peer_read_at ?? null);
+    setPeerTypingAt(snapshot.peer_typing_at ?? null);
+    setError(null);
+    setLoading(false);
+  }, []);
 
   const load = useCallback(async () => {
     if (!backend || isDemo) return;
-    const next = await fetchMessages(backend, conversationId);
-    setMessages(next);
-    setError(null);
-  }, [conversationId, isDemo]);
+    applySnapshot(await fetchMessages(backend, conversationId));
+  }, [applySnapshot, conversationId, isDemo]);
 
   useEffect(() => {
     if (!backend || demoMessages) return;
@@ -96,9 +146,7 @@ export function ChatWindow({
       try {
         const result = watch.localQueryResult();
         if (!result) return;
-        setMessages(result.messages);
-        setError(null);
-        setLoading(false);
+        applySnapshot(result as ChatSnapshot);
         onRead?.();
       } catch (watchError) {
         setError(watchError instanceof Error ? watchError.message : 'Could not load this conversation.');
@@ -106,15 +154,66 @@ export function ChatWindow({
       }
     });
     return unsubscribe;
-  }, [conversationId, demoMessages, onRead]);
+  }, [applySnapshot, conversationId, demoMessages, onRead]);
+
+  const stopTyping = useCallback(() => {
+    if (typingTimerRef.current) {
+      clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
+    if (!typingActiveRef.current) return;
+    typingActiveRef.current = false;
+    if (backend && !isDemo) {
+      void setTyping(backend, conversationId, false).catch(() => undefined);
+    }
+  }, [conversationId, isDemo]);
+
+  // Debounce typing writes: refresh at most every few seconds while the draft
+  // keeps changing, and let the row expire if the composer goes quiet.
+  const notifyTyping = useCallback(() => {
+    if (!backend || isDemo) return;
+    const now = Date.now();
+    if (!typingActiveRef.current || now - typingSentAtRef.current > 3000) {
+      typingActiveRef.current = true;
+      typingSentAtRef.current = now;
+      void setTyping(backend, conversationId, true).catch(() => undefined);
+    }
+    if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+    typingTimerRef.current = setTimeout(stopTyping, 3500);
+  }, [conversationId, isDemo, stopTyping]);
+
+  useEffect(() => () => stopTyping(), [stopTyping]);
 
   useEffect(() => {
     if (demoMessages) onRead?.();
   }, [demoMessages, onRead]);
 
+  // Shared cards use the original post media through the authenticated B2
+  // delivery path, never a copied file.
+  useEffect(() => {
+    if (!backend) return;
+    const keys = messages.flatMap((message) => message.shared
+      ? [message.shared.media_storage_id, message.shared.thumbnail_storage_id]
+      : []);
+    if (keys.length === 0) return;
+    let active = true;
+    void createSignedUrls(backend, 'post-media', keys)
+      .then((urls) => { if (active) setSharedMedia((current) => ({ ...current, ...urls })); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [messages]);
+
+  // Follow the newest message when the reader is already at the bottom.
+  useEffect(() => {
+    if (messages.length === 0 || !nearBottomRef.current) return;
+    const frame = requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [messages.length]);
+
   const send = async () => {
     const body = text.trim();
     if (!body || sending || sendingRef.current) return;
+    stopTyping();
     if (body.length > 4000) {
       setNotice('Messages can be up to 4,000 characters.');
       return;
@@ -141,7 +240,13 @@ export function ChatWindow({
     try {
       const saved = await sendMessage(backend, conversationId, me, body, clientMessageId);
       retryMessageRef.current = null;
-      setMessages((current) => current.map((message) => (message.id === tempId ? saved : message)));
+      // The live subscription may already have delivered the saved message.
+      // Replace the optimistic row without creating a duplicate key.
+      setMessages((current) => {
+        const withoutOptimistic = current.filter((message) => message.id !== tempId);
+        if (withoutOptimistic.some((message) => message.id === saved.id)) return withoutOptimistic;
+        return [...withoutOptimistic, saved];
+      });
       onSent?.(body);
     } catch (sendError) {
       setMessages((current) => current.filter((message) => message.id !== tempId));
@@ -166,10 +271,67 @@ export function ChatWindow({
     }
   };
 
+  const copyMessage = async (message: Message) => {
+    const text = message.body?.trim();
+    if (!text) return;
+    await Clipboard.setStringAsync(text);
+    setActionMessage(null);
+    setNotice('Message copied.');
+  };
+
+  const deleteForMe = async (message: Message) => {
+    setActionMessage(null);
+    if (isDemo || !backend) {
+      setMessages((current) => current.filter((item) => item.id !== message.id));
+      return;
+    }
+    try {
+      await deleteMessageForMe(backend, message.id);
+      setMessages((current) => current.filter((item) => item.id !== message.id));
+    } catch (deleteError) {
+      setNotice(deleteError instanceof Error ? deleteError.message : 'Could not delete that message.');
+    }
+  };
+
+  const doUnsend = async (message: Message) => {
+    if (actionBusy) return;
+    setActionBusy(true);
+    try {
+      if (isDemo || !backend) {
+        setMessages((current) => current.map((item) => item.id === message.id
+          ? { ...item, body: '', shared: null, kind: 'unsent' as const }
+          : item));
+      } else {
+        await unsendMessage(backend, message.id);
+      }
+      setConfirmUnsend(null);
+    } catch (unsendError) {
+      setNotice(unsendError instanceof Error ? unsendError.message : 'Could not unsend that message.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const lastMineId = (() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (messages[index].sender_id === me) return messages[index].id;
+    }
+    return null;
+  })();
+  const activityLine = demoMessages
+    ? peer.username ? `@${peer.username}` : 'Conversation'
+    : presenceLabel({
+        online: isPresenceOnline(peerPresence.last_seen_at, now),
+        lastSeenAt: peerPresence.last_seen_at,
+        activityVisible: peerPresence.activity_visible,
+        typing: peerTyping,
+      });
+
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={insets.top}
+      enabled={Platform.OS !== 'web'}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
       style={{ flex: 1, backgroundColor: colors.surface, minHeight: 0 }}
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.line, backgroundColor: colors.surface }}>
@@ -182,8 +344,18 @@ export function ChatWindow({
         <View style={{ flex: 1, minWidth: 0 }}>
           <SemanticHeading level={2} numberOfLines={1} style={[type.smallMedium, { color: colors.ink }]}>{peer.name}</SemanticHeading>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-            <Text numberOfLines={1} style={[type.small, { color: colors.muted, fontSize: 10 }]}>
-              {peer.username ? `@${peer.username}` : 'Conversation'}
+            {!demoMessages ? (
+              <View
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: 3,
+                  backgroundColor: peerTyping ? colors.accent : isPresenceOnline(peerPresence.last_seen_at, now) ? colors.success : colors.mutedLight,
+                }}
+              />
+            ) : null}
+            <Text numberOfLines={1} style={[type.small, { color: peerTyping ? colors.accent : colors.muted, fontSize: 10 }]}>
+              {activityLine}
             </Text>
           </View>
         </View>
@@ -206,7 +378,7 @@ export function ChatWindow({
       ) : (
         <ScrollView
           ref={scrollRef}
-          style={{ flex: 1 }}
+          style={{ flex: 1, height: Platform.OS === 'web' ? '100vh' : undefined }}
           contentContainerStyle={{ padding: 16, gap: 3, paddingBottom: 20 }}
           showsVerticalScrollIndicator={false}
           onScroll={(event) => {
@@ -232,27 +404,75 @@ export function ChatWindow({
                     </Text>
                   </View>
                 ) : null}
-                <View style={{ flexDirection: 'row', justifyContent: mine ? 'flex-end' : 'flex-start', gap: 7, marginTop: grouped ? 2 : 8, alignItems: 'flex-end' }}>
+                <View
+                  {...(Platform.OS === 'web'
+                    ? ({
+                        onContextMenu: (event: { preventDefault?: () => void }) => {
+                          event.preventDefault?.();
+                          setActionMessage(message);
+                        },
+                      } as never)
+                    : {})}
+                  style={{ flexDirection: 'row', justifyContent: mine ? 'flex-end' : 'flex-start', gap: 7, marginTop: grouped ? 2 : 8, alignItems: 'flex-end' }}
+                >
                   {!mine ? (
                     grouped ? <View style={{ width: 26 }} /> : <Avatar uri={peer.avatarUrl} name={peer.name} size={26} />
                   ) : null}
-                  <View style={{ maxWidth: '78%' }}>
-                    <View
-                      style={{
-                        backgroundColor: mine ? colors.accent : colors.backgroundAlt,
-                        borderRadius: 18,
-                        borderBottomRightRadius: mine ? 6 : 18,
-                        borderBottomLeftRadius: mine ? 18 : 6,
-                        paddingHorizontal: 13,
-                        paddingVertical: 9,
-                        borderWidth: mine ? 0 : 1,
-                        borderColor: colors.line,
-                      }}
-                    >
-                      <Text style={[type.small, { color: mine ? colors.accentContrast : colors.ink, flexShrink: 1 }]}>{message.body}</Text>
-                    </View>
+                  <View style={{ maxWidth: message.shared ? Math.min(300, width * 0.72) : '78%' }}>
+                    {message.kind === 'unsent' ? (
+                      <Pressable
+                        onLongPress={() => setActionMessage(message)}
+                        delayLongPress={350}
+                        accessibilityLabel="Unsent message"
+                        accessibilityHint="Long press for message actions"
+                        style={{ borderWidth: 1, borderStyle: 'dashed', borderColor: colors.lineStrong, borderRadius: 16, paddingHorizontal: 13, paddingVertical: 8, backgroundColor: colors.backgroundAlt }}
+                      >
+                        <Text style={[type.small, { color: colors.mutedLight, fontStyle: 'italic', fontSize: 10 }]}>Message unsent</Text>
+                      </Pressable>
+                    ) : (
+                      <Pressable
+                        onLongPress={() => setActionMessage(message)}
+                        delayLongPress={350}
+                        accessibilityLabel={message.shared ? 'Shared content' : 'Message'}
+                        accessibilityHint="Long press for message actions"
+                        style={{
+                          backgroundColor: message.shared ? colors.surface : mine ? colors.accent : colors.backgroundAlt,
+                          borderRadius: 18,
+                          borderBottomRightRadius: mine ? 6 : 18,
+                          borderBottomLeftRadius: mine ? 18 : 6,
+                          paddingHorizontal: message.shared ? 7 : 13,
+                          paddingVertical: message.shared ? 7 : 9,
+                          borderWidth: mine && !message.shared ? 0 : 1,
+                          borderColor: colors.line,
+                          gap: 6,
+                        }}
+                      >
+                        {message.body ? (
+                          <Text style={[type.small, { color: message.shared ? colors.ink : mine ? colors.accentContrast : colors.ink, flexShrink: 1, paddingHorizontal: message.shared ? 6 : 0, paddingTop: message.shared ? 4 : 0 }]}>{message.body}</Text>
+                        ) : null}
+                        {message.shared ? (
+                          <SharedMessageCard
+                            shared={message.shared}
+                            mediaUrl={sharedMedia[message.shared.media_storage_id] ?? null}
+                            posterUrl={message.shared.thumbnail_storage_id ? sharedMedia[message.shared.thumbnail_storage_id] ?? null : null}
+                          />
+                        ) : message.kind === 'shared_post' || message.kind === 'shared_reel' ? (
+                          <View style={{ alignItems: 'center', gap: 5, padding: 14 }}>
+                            <Feather name="slash" size={16} color={colors.muted} />
+                            <Text style={[type.small, { color: colors.muted, fontSize: 10, textAlign: 'center' }]}>This content is no longer available.</Text>
+                          </View>
+                        ) : null}
+                      </Pressable>
+                    )}
                     <Text style={[type.small, { color: colors.mutedLight, fontSize: 8, marginTop: 3, textAlign: mine ? 'right' : 'left' }]}>
                       {messageTime(message.created_at)}
+                      {mine && message.kind !== 'unsent'
+                        ? ` · ${message.id.startsWith('temp-')
+                            ? 'Sending…'
+                            : message.id === lastMineId
+                              ? readReceiptLabel(message.created_at, peerReadAt)
+                              : 'Sent'}`
+                        : ''}
                     </Text>
                   </View>
                 </View>
@@ -291,7 +511,12 @@ export function ChatWindow({
           {...pointerProps}
           {...compositionProps}
           value={text}
-          onChangeText={(value) => { setText(value); if (notice) setNotice(null); }}
+          onChangeText={(value) => {
+            setText(value);
+            if (notice) setNotice(null);
+            if (value.trim()) notifyTyping();
+            else stopTyping();
+          }}
           placeholder="Write a message…"
           placeholderTextColor={colors.mutedLight}
           multiline
@@ -343,6 +568,159 @@ export function ChatWindow({
       <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, textAlign: 'center', paddingBottom: 8 }]}>
         Messages are private to this conversation.
       </Text>
+
+      <Modal
+        visible={Boolean(actionMessage)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setActionMessage(null)}
+      >
+        <View style={{ flex: 1, backgroundColor: 'rgba(12,10,14,0.5)', justifyContent: width < 720 ? 'flex-end' : 'center', padding: 16 }}>
+          <Pressable style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} onPress={() => setActionMessage(null)} accessibilityLabel="Close message options" />
+          <View
+            style={{
+              width: '100%',
+              maxWidth: 380,
+              alignSelf: 'center',
+              backgroundColor: colors.surface,
+              borderRadius: 22,
+              borderWidth: 1,
+              borderColor: colors.line,
+              padding: 8,
+              paddingBottom: Math.max(insets.bottom, 8),
+              gap: 2,
+            }}
+          >
+            <View style={{ paddingHorizontal: 12, paddingVertical: 9 }}>
+              <Text style={[type.smallMedium, { color: colors.ink }]}>Message options</Text>
+              <Text numberOfLines={1} style={[type.small, { color: colors.muted, fontSize: 10 }]}>
+                {actionMessage?.kind === 'unsent'
+                  ? 'Message unsent'
+                  : actionMessage?.shared
+                    ? actionMessage.body || (actionMessage.shared.media_type === 'video' ? 'Shared Reel' : 'Shared post')
+                    : actionMessage?.body}
+              </Text>
+            </View>
+            {actionMessage?.body?.trim() ? (
+              <MenuItem icon="copy" label="Copy text" onPress={() => actionMessage && void copyMessage(actionMessage)} />
+            ) : null}
+            {actionMessage && actionMessage.sender_id === me && actionMessage.kind !== 'unsent' ? (
+              <MenuItem
+                icon="rotate-ccw"
+                label="Unsend"
+                destructive
+                onPress={() => {
+                  const message = actionMessage;
+                  setActionMessage(null);
+                  setConfirmUnsend(message);
+                }}
+              />
+            ) : null}
+            <MenuItem
+              icon="trash-2"
+              label="Delete for me"
+              destructive
+              onPress={() => actionMessage && void deleteForMe(actionMessage)}
+            />
+            <MenuItem icon="x" label="Cancel" onPress={() => setActionMessage(null)} />
+          </View>
+        </View>
+      </Modal>
+
+      <Dialog
+        visible={Boolean(confirmUnsend)}
+        title="Unsend this message?"
+        message="It will be removed for everyone in this conversation. The original text or shared content cannot be recovered."
+        confirmLabel={actionBusy ? 'Unsending…' : 'Unsend'}
+        cancelLabel="Keep message"
+        destructive
+        loading={actionBusy}
+        onConfirm={() => confirmUnsend && void doUnsend(confirmUnsend)}
+        onCancel={() => setConfirmUnsend(null)}
+      />
     </KeyboardAvoidingView>
+  );
+}
+
+function MenuItem({
+  icon,
+  label,
+  onPress,
+  destructive = false,
+}: {
+  icon: keyof typeof Feather.glyphMap;
+  label: string;
+  onPress: () => void;
+  destructive?: boolean;
+}) {
+  const { colors, type } = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={({ pressed }) => ({
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        minHeight: 46,
+        paddingHorizontal: 12,
+        borderRadius: 12,
+        backgroundColor: pressed ? colors.backgroundAlt : 'transparent',
+      })}
+    >
+      <Feather name={icon} size={16} color={destructive ? colors.danger : colors.inkSoft} />
+      <Text style={[type.smallMedium, { color: destructive ? colors.danger : colors.ink }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function SharedMessageCard({
+  shared,
+  mediaUrl,
+  posterUrl,
+}: {
+  shared: SharedContent;
+  mediaUrl: string | null;
+  posterUrl: string | null;
+}) {
+  const { colors, type } = useTheme();
+  const isVideo = shared.media_type === 'video';
+  const imageUrl = isVideo ? posterUrl : mediaUrl;
+  const open = () => {
+    router.push(isVideo ? reelyxHref(shared.id) : postHref(shared.id));
+  };
+  return (
+    <Pressable onPress={open} accessibilityRole="button" accessibilityLabel={`Open shared ${isVideo ? 'Reel' : 'post'}`} style={{ borderRadius: 13, overflow: 'hidden', backgroundColor: colors.surfaceDeep }}>
+      <View style={{ position: 'relative' }}>
+        {imageUrl ? (
+          <Image source={{ uri: imageUrl }} style={{ width: '100%', height: 178 }} contentFit="cover" transition={180} />
+        ) : (
+          <View style={{ width: '100%', height: 130, alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: colors.ink }}>
+            <Feather name={isVideo ? 'film' : 'image'} size={24} color={colors.surface} />
+            <Text style={[type.small, { color: colors.surface, fontSize: 9, opacity: 0.8 }]}>
+              {isVideo ? 'Reel preview' : 'Post preview'}
+            </Text>
+          </View>
+        )}
+        <View style={{ position: 'absolute', top: 8, left: 8, borderRadius: 8, paddingHorizontal: 7, paddingVertical: 3, backgroundColor: 'rgba(20,18,18,0.72)' }}>
+          <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 8, color: '#F5F1E9', letterSpacing: 0.4 }}>
+            {isVideo ? 'REELYX' : 'POST'}
+          </Text>
+        </View>
+      </View>
+      <View style={{ padding: 9, gap: 5 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Avatar uri={shared.author?.avatar_url} name={shared.author?.display_name ?? 'TachiReel'} size={20} />
+          <Text numberOfLines={1} style={[type.smallMedium, { color: colors.ink, fontSize: 10, flex: 1 }]}>
+            {shared.author?.username ? `@${shared.author.username}` : shared.author?.display_name ?? 'TachiReel'}
+          </Text>
+          <Feather name="chevron-right" size={12} color={colors.muted} />
+        </View>
+        {shared.caption ? (
+          <Text numberOfLines={2} style={[type.small, { color: colors.inkSoft, fontSize: 10 }]}>{shared.caption}</Text>
+        ) : null}
+      </View>
+    </Pressable>
   );
 }

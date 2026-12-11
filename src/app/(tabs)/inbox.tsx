@@ -19,6 +19,7 @@ import { formatRelativeTime } from '../../lib/format';
 import { useSession } from '../../lib/session';
 import { readPreference, writePreference } from '../../lib/storage';
 import { api, backend } from '../../lib/convex';
+import { isPresenceOnline, isTypingRecent } from '../../lib/presence';
 import { useTheme } from '../../theme/theme';
 
 type Person = { id: string; username: string; display_name: string; avatar_url: string | null };
@@ -41,6 +42,14 @@ export default function InboxScreen() {
   const [peopleLoading, setPeopleLoading] = useState(false);
   const [composeSearch, setComposeSearch] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  // Re-evaluate presence locally so a peer who stops heart-beating drops
+  // offline even though no new Convex write arrives.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const readKey = `tachireel.read.${userId ?? 'demo'}`;
 
@@ -56,6 +65,10 @@ export default function InboxScreen() {
         lastMessageAt: conversation.last_message_at,
         lastSenderId: conversation.last_message.startsWith('You:') ? 'demo-me' : conversation.peer.id,
         unreadCount: conversation.last_message.startsWith('You:') ? 0 : 1,
+        peerOnline: false,
+        peerLastSeenAt: null,
+        peerActivityVisible: true,
+        peerTypingAt: null,
       }));
       setConversations(mapped);
       setSelectedId((current) => current ?? mapped[0]?.id ?? null);
@@ -177,6 +190,10 @@ export default function InboxScreen() {
         lastMessageAt: new Date().toISOString(),
         lastSenderId: null,
         unreadCount: 0,
+        peerOnline: false,
+        peerLastSeenAt: null,
+        peerActivityVisible: true,
+        peerTypingAt: null,
       };
       setConversations((current) => [conversation, ...current]);
       setSelectedId(id);
@@ -242,6 +259,8 @@ export default function InboxScreen() {
           {filtered.map((conversation) => {
             const active = conversation.id === selectedId && wide;
             const unread = isUnread(conversation);
+            const online = isPresenceOnline(conversation.peerLastSeenAt, now);
+            const typing = isTypingRecent(conversation.peerTypingAt, now);
             return (
               <Pressable
                 key={conversation.id}
@@ -265,14 +284,30 @@ export default function InboxScreen() {
               >
                 <View style={{ position: 'relative' }}>
                   <Avatar uri={conversation.avatarUrl} name={conversation.name} size={44} />
+                  {online ? (
+                    <View
+                      accessibilityLabel={`${conversation.name} is active now`}
+                      style={{
+                        position: 'absolute',
+                        right: -1,
+                        bottom: -1,
+                        width: 12,
+                        height: 12,
+                        borderRadius: 6,
+                        backgroundColor: colors.success,
+                        borderWidth: 2,
+                        borderColor: colors.surface,
+                      }}
+                    />
+                  ) : null}
                 </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                     <Text numberOfLines={1} style={[type.smallMedium, { color: colors.ink, flex: 1, fontWeight: unread ? '700' : '500' }]}>{conversation.name}</Text>
                     <Text style={[type.small, { color: unread ? colors.accent : colors.mutedLight, fontSize: 9 }]}>{formatRelativeTime(conversation.lastMessageAt)}</Text>
                   </View>
-                  <Text numberOfLines={1} style={[type.small, { color: unread ? colors.inkSoft : colors.muted, fontSize: 10.5, marginTop: 3, fontWeight: unread ? '600' : '400' }]}>
-                    {conversation.lastMessage}
+                  <Text numberOfLines={1} style={[type.small, { color: typing ? colors.accent : unread ? colors.inkSoft : colors.muted, fontSize: 10.5, marginTop: 3, fontWeight: unread ? '600' : '400' }]}>
+                    {typing ? 'typing…' : conversation.lastMessage}
                   </Text>
                 </View>
                 {unread ? (

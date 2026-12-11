@@ -1,13 +1,14 @@
 import { privatePageMetadata } from '../../lib/seo';
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import Feather from '@expo/vector-icons/Feather';
 import { SemanticHeading } from '../../components/SemanticHeading';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Avatar, ClayButton, ClayCard, ClayInput, EmptyState, Notice, PageHeader, PressableScale } from '../../components/ui';
+import { AvatarCropModal } from '../../components/AvatarCropModal';
 import { isDemoMode } from '../../lib/demo-data';
 import { useSession } from '../../lib/session';
 import { api, backend } from '../../lib/convex';
@@ -27,6 +28,8 @@ export default function EditProfileScreen() {
   const [username, setUsername] = useState(profile?.username ?? '');
   const [bio, setBio] = useState(profile?.bio ?? '');
   const [avatar, setAvatar] = useState<ImagePicker.ImagePickerAsset | null>(null);
+  const [sourceAvatar, setSourceAvatar] = useState<ImagePicker.ImagePickerAsset | null>(null);
+  const [cropOpen, setCropOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -36,6 +39,35 @@ export default function EditProfileScreen() {
   const [privacyChoice, setPrivacyChoice] = useState<boolean | null>(null);
   const [privacyBusy, setPrivacyBusy] = useState(false);
   const isPrivate = privacyChoice ?? (profile ? profile.profile_visibility !== 'public' : false);
+  const params = useLocalSearchParams<{ pickAvatar?: string }>();
+  const autoPickRef = useRef(false);
+
+  const chooseAvatar = useCallback(async () => {
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      // The in-app circular editor handles framing; the system cropper would
+      // throw away the pixels the user needs to reposition.
+      allowsEditing: false,
+      quality: 1,
+    });
+    if (result.canceled || !result.assets[0]) return;
+    const problem = validateAvatarAsset(result.assets[0]);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setSourceAvatar(result.assets[0]);
+    setCropOpen(true);
+    setError(null);
+    setSuccess(null);
+  }, []);
+
+  // Arriving from the profile avatar opens the picker immediately.
+  useEffect(() => {
+    if (params.pickAvatar !== '1' || !profile || autoPickRef.current) return;
+    autoPickRef.current = true;
+    void chooseAvatar();
+  }, [params.pickAvatar, profile, chooseAvatar]);
 
   if (!profile) {
     return (
@@ -53,22 +85,11 @@ export default function EditProfileScreen() {
     );
   }
 
-  const chooseAvatar = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 0.85,
-    });
-    if (result.canceled || !result.assets[0]) return;
-    const problem = validateAvatarAsset(result.assets[0]);
-    if (problem) {
-      setError(problem);
-      return;
-    }
-    setAvatar(result.assets[0]);
+  const applyCrop = (cropped: ImagePicker.ImagePickerAsset) => {
+    setAvatar(cropped);
+    setCropOpen(false);
     setError(null);
-    setSuccess(null);
+    setSuccess('Crop ready. Save your changes to upload it.');
   };
 
   const save = async () => {
@@ -162,7 +183,10 @@ export default function EditProfileScreen() {
         }
       }
       await refresh();
-      if (!avatarUploadError) setAvatar(null);
+      if (!avatarUploadError) {
+        setAvatar(null);
+        setSourceAvatar(null);
+      }
       setSuccess(avatarUploadError
         ? 'Profile details saved, but your picture was not uploaded.'
         : 'Profile updated. Your corner looks good.');
@@ -246,8 +270,18 @@ export default function EditProfileScreen() {
               <Text style={[type.smallMedium, { color: colors.ink, marginTop: 12 }]}>{displayName || profile.display_name}</Text>
               <Text style={[type.small, { color: colors.muted, fontSize: 10 }]}>@{username || profile.username}</Text>
               <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, marginTop: 10, textAlign: 'center' }]}>
-                Tap the photo to choose a new one. JPG, PNG or WEBP up to 5 MB.
+                Tap the photo to choose a new one. JPG, PNG or WEBP up to 5 MB. You can zoom and reposition it before saving.
               </Text>
+              {avatar ? (
+                <Pressable
+                  onPress={() => setCropOpen(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Adjust profile picture crop"
+                  style={{ marginTop: 10, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, backgroundColor: colors.accentSoft }}
+                >
+                  <Text style={[type.buttonSmall, { color: colors.accent, fontSize: 10 }]}>Adjust crop</Text>
+                </Pressable>
+              ) : null}
             </View>
           </ClayCard>
 
@@ -369,6 +403,14 @@ export default function EditProfileScreen() {
           {success ? <ClayButton label="Back to profile" variant="secondary" onPress={() => router.push('/(tabs)/profile')} /> : null}
         </View>
       </View>
+
+      <AvatarCropModal
+        key={sourceAvatar?.uri ?? avatar?.uri ?? 'no-avatar'}
+        visible={cropOpen}
+        asset={sourceAvatar ?? avatar}
+        onCancel={() => setCropOpen(false)}
+        onSave={applyCrop}
+      />
     </ScrollView>
   );
 }

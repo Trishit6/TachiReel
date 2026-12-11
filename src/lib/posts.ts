@@ -28,7 +28,7 @@ export type FeedPost = {
   poster_url?: string;
 };
 
-type PostRow = {
+export type PostRow = {
   id: string;
   caption: string;
   media_type: 'image' | 'video';
@@ -155,15 +155,31 @@ export async function respondToFollowRequest(
 
 export async function fetchFeed(
   client: BackendClient | null,
-  options: { userId: string; mode: 'For you' | 'Following'; limit?: number; authorId?: string },
+  options: {
+    userId: string;
+    mode: 'For you' | 'Following';
+    limit?: number;
+    authorId?: string;
+    /** `_creationTime` cursor for the next (older) page. */
+    before?: number;
+  },
 ): Promise<FeedPost[]> {
   const active = requireClient(client);
   const rows = (await active.query(api.posts.feed, {
     mode: options.mode,
     limit: options.limit ?? 30,
     ...(options.authorId ? { authorId: asUserId(options.authorId) } : {}),
+    ...(options.before !== undefined ? { before: options.before } : {}),
   })) as PostRow[];
   return attachMedia(active, rows.map(mapPost));
+}
+
+/** Map raw feed rows and attach fresh signed media URLs. */
+export async function mapFeedRows(
+  client: BackendClient,
+  rows: PostRow[],
+): Promise<FeedPost[]> {
+  return attachMedia(client, rows.map(mapPost));
 }
 
 export async function fetchLikedIds(

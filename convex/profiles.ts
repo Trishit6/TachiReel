@@ -48,6 +48,7 @@ function fullProfile(user: any, avatarUrl: string | null) {
     guardian_consent_status: user.guardian_consent_status ?? "not_required",
     sensitive_content_opt_in: Boolean(user.sensitive_content_opt_in),
     sensitive_content_reviewed: Boolean(user.sensitive_content_reviewed),
+    show_activity_status: user.show_activity_status !== false,
     date_of_birth: user.date_of_birth ?? null,
     created_at: iso(user._creationTime),
   };
@@ -67,6 +68,7 @@ function limitedProfile(user: any, avatarUrl: string | null) {
     guardian_consent_status: "not_required" as const,
     sensitive_content_opt_in: false,
     sensitive_content_reviewed: false,
+    show_activity_status: false,
     date_of_birth: null,
     created_at: iso(user._creationTime),
     limited: true as const,
@@ -254,6 +256,7 @@ export const update = mutation({
     bio: v.optional(v.string()),
     profile_visibility: v.optional(v.union(v.literal("public"), v.literal("followers"), v.literal("private"))),
     sensitive_content_opt_in: v.optional(v.boolean()),
+    show_activity_status: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
@@ -284,6 +287,7 @@ export const update = mutation({
     if (args.bio !== undefined) patch.bio = args.bio.trim();
     if (args.profile_visibility !== undefined) patch.profile_visibility = args.profile_visibility;
     if (args.sensitive_content_opt_in !== undefined) patch.sensitive_content_opt_in = args.sensitive_content_opt_in;
+    if (args.show_activity_status !== undefined) patch.show_activity_status = args.show_activity_status;
     if (Object.keys(patch).length > 0) await ctx.db.patch(user._id, patch);
     const updated = await ctx.db.get(user._id);
     return fullProfile(updated, await avatarUrlFor(ctx, updated));

@@ -74,7 +74,9 @@ const typography = {
     fontSize: 14,
     letterSpacing: 0.15,
     fontWeight: 400,
-    lineHeight: 1.45,
+    // React Native line height is in pixels, not a multiplier. A fractional
+    // value here becomes "1.45px" on web and makes wrapped copy overlap.
+    lineHeight: 20,
   },
   bodySmall: {
     fontFamily: fontFamily.regular,

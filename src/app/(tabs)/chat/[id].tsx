@@ -30,6 +30,10 @@ export default function ChatScreen() {
           lastMessageAt: demoConversation.last_message_at,
           lastSenderId: demoConversation.peer.id,
           unreadCount: 0,
+          peerOnline: false,
+          peerLastSeenAt: null,
+          peerActivityVisible: true,
+          peerTypingAt: null,
         }
       : isDemoMode && params.name
         ? {
@@ -42,6 +46,10 @@ export default function ChatScreen() {
             lastMessageAt: new Date().toISOString(),
             lastSenderId: null,
             unreadCount: 0,
+            peerOnline: false,
+            peerLastSeenAt: null,
+            peerActivityVisible: true,
+            peerTypingAt: null,
           }
         : null,
   );

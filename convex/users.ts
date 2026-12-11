@@ -44,6 +44,7 @@ function toProfile(doc: any): {
   profile_visibility: string;
   sensitive_content_opt_in: boolean;
   guardian_consent_status: string;
+  show_activity_status: boolean;
   created_at: string;
 } {
   return {
@@ -58,6 +59,7 @@ function toProfile(doc: any): {
     profile_visibility: doc.profile_visibility,
     sensitive_content_opt_in: doc.sensitive_content_opt_in ?? false,
     guardian_consent_status: doc.guardian_consent_status,
+    show_activity_status: doc.show_activity_status !== false,
     created_at: new Date(doc._creationTime).toISOString(),
   };
 }

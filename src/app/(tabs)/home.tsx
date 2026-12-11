@@ -20,12 +20,14 @@ import {
   fetchSavedIds,
   fetchSuggestedPeople,
   followUser,
+  mapFeedRows,
   toggleSaved,
   type FeedPost,
+  type PostRow,
 } from '../../lib/posts';
 import { useLikeAction } from '../../lib/use-like-action';
 import { useSession } from '../../lib/session';
-import { backend } from '../../lib/convex';
+import { api, backend } from '../../lib/convex';
 import { reelyxHref } from '../../lib/routes';
 import { useTheme } from '../../theme/theme';
 
@@ -45,6 +47,7 @@ export default function HomeScreen() {
   const likes = useLikeAction({ client: backend, userId });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const [search, setSearch] = useState('');
@@ -121,6 +124,67 @@ export default function HomeScreen() {
       active = false;
     };
   }, [load]);
+
+  // Live feed: new posts and newly safe posts appear without a refresh. Media
+  // URLs are re-resolved whenever the query result changes.
+  useEffect(() => {
+    if (isDemoMode || !backend || !userId) return;
+    const client = backend;
+    let active = true;
+    const watch = client.watchQuery(api.posts.feed, { mode, limit: 30 });
+    const apply = () => {
+      try {
+        const rows = watch.localQueryResult() as PostRow[] | undefined;
+        if (!rows || !active) return;
+        void mapFeedRows(client, rows)
+          .then(async (feed) => {
+            if (!active) return;
+            setPosts(feed);
+            setError(null);
+            setLoading(false);
+            const ids = feed.map((post) => post.id);
+            const [likedIds, savedIds] = await Promise.all([
+              fetchLikedIds(client, userId, ids),
+              fetchSavedIds(client, userId, ids),
+            ]);
+            if (!active) return;
+            likes.seed(feed.map((post) => ({ postId: post.id, liked: likedIds.has(post.id), likeCount: post.like_count })));
+            setSaved(savedIds);
+          })
+          .catch((watchError: unknown) => {
+            if (active) setError(watchError instanceof Error ? watchError.message : 'Could not refresh the feed.');
+          });
+      } catch (watchError) {
+        if (active) setError(watchError instanceof Error ? watchError.message : 'Could not load the feed.');
+        if (active) setLoading(false);
+      }
+    };
+    const unsubscribe = watch.onUpdate(apply);
+    apply();
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [likes, mode, userId]);
+
+  const loadMore = async () => {
+    if (!backend || !userId || posts.length === 0 || loadingMore) return;
+    const oldest = posts[posts.length - 1];
+    const before = new Date(oldest.created_at).getTime();
+    if (Number.isNaN(before)) return;
+    setLoadingMore(true);
+    try {
+      const next = await fetchFeed(backend, { userId, mode, limit: 30, before });
+      setPosts((current) => {
+        const seen = new Set(current.map((post) => post.id));
+        return [...current, ...next.filter((post) => !seen.has(post.id))];
+      });
+    } catch (loadError) {
+      setNotice({ text: loadError instanceof Error ? loadError.message : 'Could not load older moments.', tone: 'error' });
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const refresh = async () => {
     setRefreshing(true);
@@ -365,7 +429,8 @@ export default function HomeScreen() {
           />
         </ClayCard>
       ) : (
-        posts.map((post) => (
+        <>
+        {posts.map((post) => (
           <PostCard
             key={post.id}
             post={post}
@@ -381,7 +446,9 @@ export default function HomeScreen() {
             onPlay={() => router.push(reelyxHref(post.id))}
             onNotice={(text, tone = 'info') => setNotice({ text, tone })}
           />
-        ))
+        ))}
+        <ClayButton label="Load older moments" variant="secondary" full loading={loadingMore} onPress={() => void loadMore()} />
+        </>
       )}
     </View>
   );

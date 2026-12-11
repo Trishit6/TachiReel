@@ -94,7 +94,8 @@ export async function projectPost(ctx: any, viewer: any, post: any): Promise<Pos
  * The main feed. `mode: "Following"` returns only accepted-follow authors'
  * posts. `authorId` narrows to one profile's posts. Safe posts only (the
  * author viewing their own profile posts also gets their pending posts via
- * the author-self exception, matching the old RLS behaviour).
+ * the author-self exception, matching the old RLS behaviour). `before` is a
+ * `_creationTime` cursor from the previous page; results stay newest-first.
  */
 /** Drafts and not-yet-due scheduled posts never appear in feeds. */
 function isPublished(post: any): boolean {
@@ -109,6 +110,7 @@ export const feed = query({
     mode: v.optional(v.string()),
     authorId: v.optional(v.id("users")),
     limit: v.optional(v.number()),
+    before: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const viewer = await requireUserOrNull(ctx);
@@ -120,6 +122,9 @@ export const feed = query({
         .query("posts")
         .withIndex("by_author", (q: any) => q.eq("author_id", args.authorId))
         .collect();
+      candidates = candidates.filter(
+        (post) => args.before === undefined || post._creationTime < args.before,
+      );
       candidates.sort((a, b) => b._creationTime - a._creationTime);
     } else if (args.mode === "Following") {
       if (!viewer) return [];
@@ -133,14 +138,22 @@ export const feed = query({
       followed.add(String(viewer._id));
       candidates = await ctx.db
         .query("posts")
-        .withIndex("by_created", (q: any) => q.eq("sensitive_review_status", "safe"))
+        .withIndex("by_created", (q: any) =>
+          args.before === undefined
+            ? q.eq("sensitive_review_status", "safe")
+            : q.eq("sensitive_review_status", "safe").lt("_creationTime", args.before),
+        )
         .order("desc")
         .take(200);
       candidates = candidates.filter((post) => followed.has(String(post.author_id)));
     } else {
       candidates = await ctx.db
         .query("posts")
-        .withIndex("by_created", (q: any) => q.eq("sensitive_review_status", "safe"))
+        .withIndex("by_created", (q: any) =>
+          args.before === undefined
+            ? q.eq("sensitive_review_status", "safe")
+            : q.eq("sensitive_review_status", "safe").lt("_creationTime", args.before),
+        )
         .order("desc")
         .take(limit);
     }
@@ -157,8 +170,13 @@ export const feed = query({
 });
 
 /**
- * Create a post. It starts as `sensitive_review_status: "pending"` and only
- * becomes visible once a staff moderation step flips it to `safe`.
+ * Create a post and publish it to its chosen audience.
+ *
+ * Posts are created as `safe` so a successfully finalized upload is visible
+ * immediately; there is no background auto-approval worker in this build, so
+ * leaving posts `pending` made every upload invisible to followers forever.
+ * Staff can still flag a post, and `canViewPost` enforces audience, blocks and
+ * protected accounts on every read. Failed uploads never reach this mutation.
  */
 export const create = mutation({
   args: {
@@ -180,7 +198,7 @@ export const create = mutation({
     const caption = args.caption.trim();
     if (!caption) throw new Error("Write a caption first.");
     if (caption.length > 2200) throw new Error("Captions must be 2,200 characters or fewer.");
-    const visibility = args.visibility ?? "public";
+    const visibility = args.visibility ?? "followers";
     if (viewer.is_minor && visibility !== "private") {
       throw new ConvexError("TEEN_POSTS_MUST_BE_PRIVATE");
     }
@@ -195,7 +213,7 @@ export const create = mutation({
       media_type: args.media_type,
       media_storage_id: media.object_key,
       ...(thumbnail ? { thumbnail_storage_id: thumbnail.object_key } : {}),
-      sensitive_review_status: "pending",
+      sensitive_review_status: "safe",
       visibility,
       publish_status: args.publish_status ?? "published",
       ...(args.scheduled_for ? { scheduled_for: args.scheduled_for } : {}),

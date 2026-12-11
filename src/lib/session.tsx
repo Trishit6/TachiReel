@@ -18,6 +18,7 @@ export type Profile = {
   account_status: 'pending_guardian' | 'active' | 'suspended' | 'deactivated' | 'banned';
   profile_visibility: 'public' | 'followers' | 'private';
   sensitive_content_opt_in: boolean;
+  show_activity_status?: boolean;
   guardian_consent_status: 'required' | 'pending' | 'verified' | 'rejected' | 'not_required';
   created_at?: string;
 };

@@ -673,7 +673,7 @@ export function PageHeader({
   const { colors, type } = useTheme();
   return (
     <View style={[{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }, style]}>
-      <View style={{ flexShrink: 1, minWidth: 220 }}>
+      <View style={{ flexShrink: 1, flexGrow: 1, flexBasis: 220, minWidth: 0 }}>
         {eyebrow ? <Text style={[type.overline, { color: colors.muted, marginBottom: 7 }]}>{eyebrow}</Text> : null}
         <SemanticHeading style={[type.h1, { color: colors.ink }]}>{title}</SemanticHeading>
         {subtitle ? <Text style={[type.body, { color: colors.muted, marginTop: 4 }]}>{subtitle}</Text> : null}

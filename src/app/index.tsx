@@ -43,6 +43,7 @@ export default function IndexScreen() {
   const { colors, type, resolved, toggleTheme } = useTheme();
   const { width } = useWindowDimensions();
   const wide = width >= 960;
+  const showWordmark = width >= 370;
   const scrollRef = useRef<ScrollViewInstance | null>(null);
   const sectionY = useRef<Record<string, number>>({});
   const { isAuthenticated, isLoading } = useConvexAuth();
@@ -74,7 +75,7 @@ export default function IndexScreen() {
           <View style={{ height: wide ? 88 : 72, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             <Pressable accessibilityLabel="Back to top" onPress={() => scrollRef.current?.scrollTo({ y: 0, animated: true })} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <TachiReelMark size={36} />
-              <TachiReelWordmark size={24} />
+              {showWordmark ? <TachiReelWordmark size={24} /> : null}
             </Pressable>
             {wide ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginLeft: 28 }}>

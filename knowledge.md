@@ -64,10 +64,14 @@ npx eas-cli build -p android --profile production-apk   # APK; see docs/ANDROID.
 - `start`/`web`/`ios`/`android` first run `scripts/free-dev-port.mjs`, which
   stops only a stale Expo/Metro `expo start` from this repo on port 8081.
   Override with `EXPO_DEV_PORT`.
-- `npm test` runs `node --experimental-strip-types --test tests/*.test.ts`
-  (`env`, `playback`, `routes`, `web-crypto`). Tests import pure `.ts` modules
-  with explicit extensions; `tests/` is excluded from `tsconfig.json`.
-- Run `npm run lint`, `npm run typecheck`, and `npm test` before declaring work
+- `npm test` runs `node --experimental-strip-types --test tests/*.test.ts`.
+  The ten files are `auth-routing`, `convex-auth`, `env`, `media-errors`,
+  `media-policy`, `playback`, `routes`, `signup-validation`, `username`,
+  `web-crypto` (no Jest). Tests import pure `.ts` modules with explicit
+  extensions, and `tests/` is excluded from `tsconfig.json`. Only root
+  `tests/*.test.ts` files are picked up, so new tests must not be nested.
+- Run `npm run lint`, `npm run typecheck`, `npm test`,
+  `npx expo-doctor`, and `npx expo export --platform web` before declaring work
   done.
 - Expo SDK APIs change between releases. Check
   `https://docs.expo.dev/versions/v58.0.0/` before using an Expo/React Native
@@ -127,29 +131,35 @@ npx eas-cli build -p android --profile production-apk   # APK; see docs/ANDROID.
   `free-dev-port.mjs`, `sign-apk.mjs`.
 - `docs/` — `convex-migration.md` (migration status/gaps),
   `convex-conventions.md`, `ANDROID.md`, `PRODUCTION_READINESS.md`,
-  `DEMO-DATA.md`, and `FRIENDS-TESTING.md`. Trust the code over older notes.
+  `DEMO-DATA.md`, `EMAIL.md`, and `FRIENDS-TESTING.md`. Trust the code over
+  older notes.
 
 ## Convex model and access rules
 
-- Tables (`convex/schema.ts`): `users` (profile), `posts`, `comments`,
-  `post_likes`, `comment_likes`, `saved_posts`, `post_views`, `follows`,
-  `blocks`, `conversations`, `messages`, `notifications`, `reports`,
-  `guardian_consent_requests`, `user_settings`, `support_tickets`,
-  `support_ticket_messages`, `help_articles`, `account_notices`,
-  `deletion_requests`, `audit_log`, `admin_notes`.
+- Tables (`convex/schema.ts`): `users` (profile; `_id` is the profile id),
+  `posts`, `comments`, `post_likes`, `comment_likes`,
+  `support_ticket_attachments`, `media_uploads`, `saved_posts`, `post_views`,
+  `follows`, `blocks`, `conversations`, `messages`, `conversation_reads`,
+  `notifications`, `reports`, `guardian_consent_requests`, `user_settings`,
+  `support_tickets`, `support_ticket_messages`, `help_articles`,
+  `account_notices`, `deletion_requests`, `audit_log`, `admin_notes`,
+  `email_throttle`.
 - Access rules live in functions, not the database. Helpers in
   `convex/lib/guards.ts`: `requireUser` / `requireUserOrNull`
   (`ConvexError("UNAUTHENTICATED")`), `clerkUserId`, `userByIdentity`,
   `isStaff`, `followsAccepted`, `areBlocked`, `canSeePost`, `canViewPost`,
   `profileVisibleTo`, `avatarUrlFor`, `authorOf`, `iso`.
-- Visibility: only `sensitive_review_status === "safe"` posts are public; the
-  author and staff can see their own/pending posts; `flagged` stays hidden from
-  `is_minor` viewers. Private profiles require an accepted follow. Blocked pairs
-  see nothing of each other. Never loosen these.
+- Visibility: only `sensitive_review_status === "safe"` posts are exposed by
+  queries; new posts are written as `safe` once their media is verified, and
+  staff can flag them later. The author and staff also see non-safe rows;
+  `flagged` stays hidden from `is_minor` viewers. Post audience and a protected
+  author profile require an accepted follow. Blocked pairs see nothing of each
+  other. Never loosen these.
 - Every staff mutation must re-read `is_staff` / `admin_role` from
   `ctx.db.get(userId)`; never trust client arguments. Staff mutations append an
   `audit_log` row.
-- New posts start `pending`; a staff moderation step flips them to `safe`.
+- New posts are published `safe` when their verified media is attached; there
+  is no background approval worker, so `pending` would make uploads invisible.
 
 ## Conventions
 
@@ -168,8 +178,9 @@ npx eas-cli build -p android --profile production-apk   # APK; see docs/ANDROID.
 
 ## Demo / preview mode
 
-- Without `EXPO_PUBLIC_CONVEX_URL` (or the Clerk key) the app shows a
-  "needs its backend" screen; there is no offline session.
+- Without `EXPO_PUBLIC_CONVEX_URL` (or the Clerk key) the app shows a backend
+  configuration / Preview screen instead of real data. Preview data never
+  persists real accounts and never grants admin access.
 - `src/lib/demo-data.ts` provides sample content gated on
   `isDemoMode = !isConvexConfigured`, labelled as preview data. Admin data is
   never available in Preview mode.
@@ -185,13 +196,19 @@ npx eas-cli build -p android --profile production-apk   # APK; see docs/ANDROID.
   `EXPO_PUBLIC_APP_URL` (share/SEO origin; must be the real deployed HTTPS site,
   never the Convex URL), plus unused `EXPO_PUBLIC_MUX_PLAYBACK_DOMAIN`.
 - Server-only (set with `npx convex env set`, never in `.env` client vars):
-  `CLERK_JWT_ISSUER_DOMAIN`, `APP_URL`, `RESEND_API_KEY`, `EMAIL_FROM`.
+  `CLERK_JWT_ISSUER_DOMAIN`, `APP_URL`, `RESEND_API_KEY`, `EMAIL_FROM`, and the
+  B2 media settings `B2_KEY_ID`, `B2_APPLICATION_KEY`, `B2_BUCKET_NAME`,
+  `B2_REGION` (optional `B2_ENDPOINT`).
+- `npm run check:env` validates public URLs/reachability before a release
+  Android build; it fails until `EXPO_PUBLIC_APP_URL` is a real deployed HTTPS
+  origin.
 - Never put secrets in `EXPO_PUBLIC_*`. `.env` / `.env.*` are gitignored.
 
 ## Gotchas
 
-- **Posts are invisible until reviewed.** New posts are `pending`; queries
-  expose only `safe` (author/staff exceptions). Don't "fix" by loosening guards.
+- **Posts are visible to their audience immediately after verified upload.**
+  Queries expose only `safe` rows (author/staff exceptions); staff flagging is
+  the moderation path. Don't "fix" visibility by loosening guards.
 - **Minor safety is server-side.** `users.is_minor` / guardian consent status
   are derived from DOB in `convex/users.ts` / `convex/profiles.ts` /
   `convex/guardian.ts`; `is_minor` users never see flagged content, and minor

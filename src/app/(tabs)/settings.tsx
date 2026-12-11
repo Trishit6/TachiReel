@@ -16,6 +16,7 @@ import {
   passwordMatchError,
 } from '../../lib/signup-validation';
 import { fetchBlockedUsers, unblockUser, type BlockedUser } from '../../lib/moderation';
+import { setActivityVisibility } from '../../lib/messages';
 import {
   cancelAccountDeletion,
   deactivateMyAccount,
@@ -187,6 +188,31 @@ export default function SettingsScreen() {
     const next = !sensitive;
     setSensitive(next);
     void savePrivacy('sensitive', { sensitive_content_opt_in: next });
+  };
+
+  const activityVisible = profile?.show_activity_status !== false;
+  const toggleActivity = async () => {
+    const next = !activityVisible;
+    setSaving('activity');
+    setNotice(null);
+    if (isDemoMode) {
+      setNotice({ tone: 'info', text: 'Preview mode: activity privacy needs a connected Convex project to save.' });
+      setSaving(null);
+      return;
+    }
+    if (!backend || !userId) {
+      setNotice({ tone: 'error', text: 'Log in to change activity privacy.' });
+      setSaving(null);
+      return;
+    }
+    try {
+      await setActivityVisibility(backend, next);
+      setNotice({ tone: 'success', text: next ? 'Others can see when you are active.' : 'Your activity status is now hidden.' });
+    } catch (error) {
+      setNotice({ tone: 'error', text: error instanceof Error ? error.message : 'Could not update activity privacy.' });
+    } finally {
+      setSaving(null);
+    }
   };
 
   const savePrefs = (next: NotificationPrefs) => {
@@ -435,6 +461,15 @@ export default function SettingsScreen() {
               value={sensitive}
               onToggle={toggleSensitive}
               disabled={Boolean(profile?.is_minor) || saving === 'sensitive'}
+            />
+            <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 14 }} />
+            <ToggleRow
+              icon="activity"
+              title="Activity status"
+              description={activityVisible ? 'People can see when you are active and your last-seen time.' : 'Your online and last-seen status stays private.'}
+              value={activityVisible}
+              onToggle={() => void toggleActivity()}
+              disabled={saving === 'activity'}
             />
             <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 14 }} />
             <Text style={[type.tiny, { color: colors.muted, marginBottom: 8 }]}>Blocked accounts</Text>

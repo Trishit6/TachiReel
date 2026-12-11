@@ -114,18 +114,18 @@ export default function AdminDashboardScreen() {
           </View>
 
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
-            <View style={{ flex: 1, minWidth: 320 }}>
+            <View style={{ flex: 1, flexBasis: 320, minWidth: 0 }}>
               <LineChart data={analytics?.registrations ?? []} title="New users" />
             </View>
-            <View style={{ flex: 1, minWidth: 320 }}>
+            <View style={{ flex: 1, flexBasis: 320, minWidth: 0 }}>
               <LineChart data={analytics?.daily_active_users ?? []} title="Daily active users" />
             </View>
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
-            <View style={{ flex: 1, minWidth: 320 }}>
+            <View style={{ flex: 1, flexBasis: 320, minWidth: 0 }}>
               <LineChart data={analytics?.posts ?? []} title="Posts published" />
             </View>
-            <View style={{ flex: 1, minWidth: 320 }}>
+            <View style={{ flex: 1, flexBasis: 320, minWidth: 0 }}>
               <LineChart data={analytics?.reelyx ?? []} title="Reelyx videos published" />
             </View>
           </View>

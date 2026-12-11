@@ -32,6 +32,7 @@ export function ProfileView({
   onCancelFollowRequest,
   onMessage,
   onEdit,
+  onAvatarPress,
   onShare,
   onSettings,
   onOpenPost,
@@ -53,6 +54,8 @@ export function ProfileView({
   onCancelFollowRequest?: () => void;
   onMessage?: () => void;
   onEdit?: () => void;
+  /** Own profile: tapping the avatar opens the avatar picker/editor. */
+  onAvatarPress?: () => void;
   onShare?: () => void;
   onSettings?: () => void;
   onOpenPost: (post: FeedPost) => void;
@@ -108,7 +111,9 @@ export function ProfileView({
 
         <View style={{ paddingHorizontal: compact ? 18 : 24, paddingBottom: 20 }}>
           <View style={{ flexDirection: compact ? 'column' : 'row', alignItems: compact ? 'flex-start' : 'flex-end', gap: 16, marginTop: -42 }}>
-            <Avatar uri={profile.avatar_url} name={profile.display_name} size={compact ? 84 : 104} ring />
+            <Pressable onPress={onAvatarPress} disabled={!onAvatarPress} accessibilityLabel={onAvatarPress ? 'Change profile picture' : undefined}>
+              <Avatar uri={profile.avatar_url} name={profile.display_name} size={compact ? 84 : 104} ring />
+            </Pressable>
             <View style={{ flex: 1, minWidth: 0, paddingBottom: 2 }}>
               <Text style={[type.h2, { color: colors.ink }]}>{profile.display_name}</Text>
               <Text style={[type.small, { color: colors.muted, marginTop: 2 }]}>@{profile.username}</Text>
@@ -173,25 +178,27 @@ export function ProfileView({
           </Text>
           <View style={{ gap: 10 }}>
             {followRequests.map((request) => (
-              <View key={request.follower_id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View key={request.follower_id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <Avatar uri={request.avatar_url} name={request.display_name} size={38} />
-                <View style={{ flex: 1, minWidth: 0 }}>
+                <View style={{ flex: 1, minWidth: 120 }}>
                   <Text style={[type.smallMedium, { color: colors.ink }]} numberOfLines={1}>{request.display_name}</Text>
                   <Text style={[type.tiny, { color: colors.muted }]} numberOfLines={1}>@{request.username}</Text>
                 </View>
-                <ClayButton
-                  label="Accept"
-                  size="sm"
-                  icon="check"
-                  onPress={() => onRespondFollowRequest?.(request.follower_id, true)}
-                />
-                <ClayButton
-                  label="Decline"
-                  size="sm"
-                  variant="ghost"
-                  icon="x"
-                  onPress={() => onRespondFollowRequest?.(request.follower_id, false)}
-                />
+                <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                  <ClayButton
+                    label="Accept"
+                    size="sm"
+                    icon="check"
+                    onPress={() => onRespondFollowRequest?.(request.follower_id, true)}
+                  />
+                  <ClayButton
+                    label="Decline"
+                    size="sm"
+                    variant="ghost"
+                    icon="x"
+                    onPress={() => onRespondFollowRequest?.(request.follower_id, false)}
+                  />
+                </View>
               </View>
             ))}
           </View>

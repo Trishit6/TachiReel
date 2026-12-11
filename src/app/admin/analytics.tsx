@@ -135,20 +135,20 @@ export default function AdminAnalyticsScreen() {
           </View>
 
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
-            <View style={{ flex: 1, minWidth: 320 }}><LineChart title="Registrations" data={data.registrations} height={210} /></View>
-            <View style={{ flex: 1, minWidth: 320 }}><LineChart title="Daily active users" data={data.daily_active_users} height={210} /></View>
+            <View style={{ flex: 1, flexBasis: 320, minWidth: 0 }}><LineChart title="Registrations" data={data.registrations} height={210} /></View>
+            <View style={{ flex: 1, flexBasis: 320, minWidth: 0 }}><LineChart title="Daily active users" data={data.daily_active_users} height={210} /></View>
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
-            <View style={{ flex: 1, minWidth: 320 }}><LineChart title="Posts published" data={data.posts} height={210} /></View>
-            <View style={{ flex: 1, minWidth: 320 }}><LineChart title="Reelyx videos published" data={data.reelyx} height={210} /></View>
+            <View style={{ flex: 1, flexBasis: 320, minWidth: 0 }}><LineChart title="Posts published" data={data.posts} height={210} /></View>
+            <View style={{ flex: 1, flexBasis: 320, minWidth: 0 }}><LineChart title="Reelyx videos published" data={data.reelyx} height={210} /></View>
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
-            <View style={{ flex: 1, minWidth: 320 }}><LineChart title="Engagement (likes + comments)" data={data.engagement} height={210} /></View>
-            <View style={{ flex: 1, minWidth: 320 }}><LineChart title="Reports submitted" data={data.reports} height={210} /></View>
+            <View style={{ flex: 1, flexBasis: 320, minWidth: 0 }}><LineChart title="Engagement (likes + comments)" data={data.engagement} height={210} /></View>
+            <View style={{ flex: 1, flexBasis: 320, minWidth: 0 }}><LineChart title="Reports submitted" data={data.reports} height={210} /></View>
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
-            <View style={{ flex: 1, minWidth: 320 }}><LineChart title="Support tickets opened" data={data.tickets} height={210} /></View>
-            <View style={{ flex: 1, minWidth: 320 }}><LineChart title="Monthly active users" data={data.monthly_active_users} height={210} /></View>
+            <View style={{ flex: 1, flexBasis: 320, minWidth: 0 }}><LineChart title="Support tickets opened" data={data.tickets} height={210} /></View>
+            <View style={{ flex: 1, flexBasis: 320, minWidth: 0 }}><LineChart title="Monthly active users" data={data.monthly_active_users} height={210} /></View>
           </View>
 
           <AdminCard>

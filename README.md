@@ -68,9 +68,10 @@ origin so presigned uploads work; native uploads do not need CORS. Set
 `B2_KEY_ID`, `B2_APPLICATION_KEY`, `B2_BUCKET_NAME`, `B2_REGION` (and optionally
 `B2_ENDPOINT`) only on the Convex deployment.
 
-Posts remain hidden until moderation marks them safe. Teen account privacy is
-enforced by Convex, not only by the client. Never loosen backend authorization
-to work around a missing configuration.
+A post becomes visible to its chosen audience as soon as its media upload is
+verified; staff can flag it later. Teen account privacy is enforced by Convex,
+not only by the client. Never loosen backend authorization to work around a
+missing configuration.
 
 ## Vercel
 

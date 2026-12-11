@@ -234,9 +234,9 @@ export default function CommentsScreen() {
       <View key={comment.id} style={{ flexDirection: 'row', gap: 10, paddingVertical: 10 }}>
         <Avatar uri={comment.author?.avatar_url} name={comment.author?.display_name ?? 'Someone'} size={nested ? 28 : 34} />
         <View style={{ flex: 1, minWidth: 0 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-            <Text style={[type.smallMedium, { color: colors.ink }]}>{comment.author?.display_name ?? 'Someone'}</Text>
-            <Text style={[type.small, { color: colors.mutedLight, fontSize: 9 }]}>{formatRelativeTime(comment.created_at)}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, minWidth: 0 }}>
+            <Text numberOfLines={1} style={[type.smallMedium, { color: colors.ink, flexShrink: 1 }]}>{comment.author?.display_name ?? 'Someone'}</Text>
+            <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, flexShrink: 0 }]}>{formatRelativeTime(comment.created_at)}</Text>
             {comment.pending ? <ActivityIndicator size="small" color={colors.accent} /> : null}
           </View>
           <Text style={[type.small, { color: colors.inkSoft, marginTop: 3 }]}>{comment.body}</Text>

@@ -46,6 +46,10 @@ export default defineSchema({
     sensitive_content_reviewed: v.optional(v.boolean()),
     is_staff: v.optional(v.boolean()),
     admin_role: v.optional(v.string()),
+    // Presence: last server-observed activity. Clients send heartbeats; a user
+    // counts as online only while this is recent. Users can hide activity.
+    last_seen_at: v.optional(v.number()),
+    show_activity_status: v.optional(v.boolean()),
   })
     .index("by_clerk_user_id", ["clerk_user_id"])
     .index("by_username", ["username"])
@@ -63,8 +67,8 @@ export default defineSchema({
     // value; new writes are validated as owned B2 keys.
     media_storage_id: v.string(),
     thumbnail_storage_id: v.optional(v.string()),
-    // New posts are pending until a staff moderation step flips them to
-    // "safe"; queries only ever expose "safe" posts.
+    // Posts publish as "safe" after their media is verified; staff can flag
+    // them later. Queries expose "safe" posts to their chosen audience only.
     sensitive_review_status: v.union(
       v.literal("pending"),
       v.literal("safe"),
@@ -185,18 +189,51 @@ export default defineSchema({
   messages: defineTable({
     conversation_id: v.id("conversations"),
     sender_id: v.id("users"),
+    // Optional text. A shared message may have no text at all.
     body: v.string(),
     client_message_id: v.optional(v.string()),
+    // Message kind; absent means a legacy text message.
+    kind: v.optional(
+      v.union(
+        v.literal("text"),
+        v.literal("shared_post"),
+        v.literal("shared_reel"),
+        v.literal("unsent"),
+      ),
+    ),
+    // The original post/reel this message references; cleared on unsend.
+    post_id: v.optional(v.id("posts")),
+    unsent_at: v.optional(v.number()),
   })
     .index("by_conversation", ["conversation_id"])
     .index("by_sender_client_id", ["conversation_id", "sender_id", "client_message_id"]),
 
+  // "Delete for me": one row hides a message from one participant's view.
+  message_hidden: defineTable({
+    message_id: v.id("messages"),
+    user_id: v.id("users"),
+  })
+    .index("by_user_message", ["user_id", "message_id"])
+    .index("by_message", ["message_id"]),
+
   conversation_reads: defineTable({
     conversation_id: v.id("conversations"),
     user_id: v.id("users"),
+    // Server timestamp of the last time this member actually viewed the
+    // conversation; used for Seen receipts.
     read_at: v.number(),
     unread_count: v.number(),
   }).index("by_conversation_user", ["conversation_id", "user_id"]),
+
+  // Ephemeral typing state. Rows are refreshed by the composer and ignored
+  // after a short TTL, so a crashed client stops showing as typing.
+  typing_state: defineTable({
+    conversation_id: v.id("conversations"),
+    user_id: v.id("users"),
+    updated_at: v.number(),
+  })
+    .index("by_conversation_user", ["conversation_id", "user_id"])
+    .index("by_conversation", ["conversation_id"]),
 
   notifications: defineTable({
     user_id: v.id("users"),

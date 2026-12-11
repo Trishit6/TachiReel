@@ -147,7 +147,7 @@ export default function AdminProfileScreen() {
       actions={<ClayButton label="Log out" variant="outline" size="sm" icon="log-out" onPress={() => setLogoutOpen(true)} />}
     >
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
-        <View style={{ flex: 1, minWidth: 320 }}>
+        <View style={{ flex: 1, flexBasis: 320, minWidth: 0 }}>
           <AdminCard>
             <View style={{ alignItems: 'center', gap: 10, paddingVertical: 6 }}>
               <Avatar uri={avatarUri ?? profile?.avatar_url ?? null} name={displayName || email || 'Admin'} size={72} />
@@ -167,7 +167,7 @@ export default function AdminProfileScreen() {
           </AdminCard>
         </View>
 
-        <View style={{ flex: 1, minWidth: 320 }}>
+        <View style={{ flex: 1, flexBasis: 320, minWidth: 0 }}>
           <AdminCard>
             <Text style={[type.h3, { color: colors.ink }]}>Staff access</Text>
             <KeyValue label="Role" value={access ? ROLE_LABELS[access.role] : 'Not assigned'} />

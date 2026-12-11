@@ -60,8 +60,9 @@ npx expo export --platform web
   from `convex/lib/guards.ts`, resolve the profile by Clerk subject, and
   re-check ownership, account status, blocking, privacy, and staff permissions
   server-side.
-- New posts remain `sensitive_review_status: "pending"` and become visible only
-  after moderation marks them `"safe"` (author/staff exceptions live in guards).
+- Posts publish as `sensitive_review_status: "safe"` after their media is
+  verified (there is no background review worker). Staff can still flag a post;
+  queries only expose `"safe"` rows and re-check audience/block rules in guards.
 
 ## Convex and media
 

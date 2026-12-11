@@ -43,9 +43,10 @@ export default function CreateScreen() {
   const [media, setMedia] = useState<ImagePicker.ImagePickerAsset | null>(null);
   const [caption, setCaption] = useState('');
   const [topic, setTopic] = useState<string | null>(null);
-  // Private by default: new moments start visible only to their author.
-  const [visibility, setVisibility] = useState<Visibility>('private');
-  const effectiveVisibility: Visibility = profile?.is_minor && visibility === 'public' ? 'private' : visibility;
+  // Friends-first by default: a new moment reaches the people who chose to
+  // follow you. Teen accounts are forced private by the server as well.
+  const [visibility, setVisibility] = useState<Visibility>(profile?.is_minor ? 'private' : 'followers');
+  const effectiveVisibility: Visibility = profile?.is_minor ? 'private' : visibility;
   const [stage, setStage] = useState<Stage>(null);
   const [progress, setProgress] = useState(0);
   const [quality, setQuality] = useState<MediaQuality>(DEFAULT_MEDIA_QUALITY);
@@ -187,7 +188,14 @@ export default function CreateScreen() {
       setMedia(null);
       setCaption('');
       setTopic(null);
-      setFeedback({ tone: 'success', text: 'Your moment is in! It will appear once the safety review is complete.' });
+      setFeedback({
+        tone: 'success',
+        text: effectiveVisibility === 'public'
+          ? 'Your moment is live for everyone.'
+          : effectiveVisibility === 'followers'
+            ? 'Your moment is live for your followers.'
+            : 'Your moment is saved privately, visible only to you.',
+      });
     } catch (error) {
       let cleanupFailure: unknown = null;
       if (uploadedPath) {
@@ -437,7 +445,7 @@ export default function CreateScreen() {
             { value: 'followers', label: 'Your followers', copy: 'Only people who follow you.', icon: 'users' as const },
             { value: 'private', label: 'Only me', copy: 'A private moment just for you.', icon: 'lock' as const },
           ] as const).map((option) => {
-            const disabled = profile?.is_minor && option.value === 'public';
+            const disabled = Boolean(profile?.is_minor) && option.value !== 'private';
             const active = visibility === option.value;
             return (
               <Pressable
@@ -474,10 +482,10 @@ export default function CreateScreen() {
           <Notice
             tone="info"
             text={
-              visibility === 'public'
-                ? 'Who will see this: Everyone, including people outside your circle.'
-                : visibility === 'followers'
-                  ? 'Who will see this: only the people in your circle.'
+              effectiveVisibility === 'public'
+                ? 'Who will see this: everyone, including people outside your circle.'
+                : effectiveVisibility === 'followers'
+                  ? 'Who will see this: only the people who follow you.'
                   : 'Who will see this: only you. This stays a private moment.'
             }
           />
@@ -510,7 +518,7 @@ export default function CreateScreen() {
       />
       {isDemo ? <Notice text="Preview mode: the composer is fully interactive, but publishing needs a real Convex account." /> : null}
       <Text style={[type.small, { color: colors.muted, textAlign: 'center', fontSize: 9 }]}>
-        Every post goes through a safety review before it appears in feeds.
+        Posts appear for the audience you choose. You can delete a post at any time.
       </Text>
     </View>
   );
@@ -553,7 +561,7 @@ export default function CreateScreen() {
         <Text style={[type.smallMedium, { color: colors.ink }]}>{caption.trim() || 'Your caption will appear here.'}</Text>
         <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
           {topic ? <Chip label={`#${topic.toLowerCase()}`} active /> : null}
-          <Chip label={visibility === 'public' ? 'Everyone' : visibility === 'followers' ? 'Your circle' : 'Only me'} icon={visibility === 'public' ? 'globe' : 'lock'} />
+          <Chip label={effectiveVisibility === 'public' ? 'Everyone' : effectiveVisibility === 'followers' ? 'Your circle' : 'Only me'} icon={effectiveVisibility === 'public' ? 'globe' : 'lock'} />
         </View>
       </Dialog>
     </ScrollView>

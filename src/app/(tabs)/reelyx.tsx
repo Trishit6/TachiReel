@@ -58,7 +58,7 @@ import {
   type ReelyxCreatorStats,
   type ReelyxVideo,
 } from '../../lib/reelyx';
-import { reelyxLink, shareLink } from '../../lib/share';
+import { ShareSheet } from '../../components/ShareSheet';
 import { normalizeReelyxId, publicReelyxId, reelyxHref, ROUTES } from '../../lib/routes';
 import { useSession } from '../../lib/session';
 import { backend } from '../../lib/convex';
@@ -106,6 +106,7 @@ export default function ReelyxScreen() {
   const [nextOffset, setNextOffset] = useState<number | null>(0);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [unfollowTarget, setUnfollowTarget] = useState<ReelyxAuthor | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
   const [followBusy, setFollowBusy] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [screenFocused, setScreenFocused] = useState(true);
@@ -597,16 +598,15 @@ export default function ReelyxScreen() {
     }
   };
 
-  const shareActive = async () => {
+  const shareActive = () => {
+    if (activeVideo) setShareOpen(true);
+  };
+
+  const onShared = async (results: { status: string }[]) => {
     const video = activeVideo;
     if (!video) return;
-    const result = await shareLink({ url: reelyxLink(video.id), message: video.caption });
-    if (result === 'dismissed') return;
-    if (result === 'error') {
-      show('Could not share this Reelyx. Copy the link and try again.', 'error');
-      return;
-    }
-    show(result === 'copied' ? 'Link copied to your clipboard.' : 'Shared.', 'success');
+    const sent = results.filter((result) => result.status === 'sent').length;
+    if (sent === 0) return;
     if (isDemoMode || !backend || !userId) return;
     try {
       await recordReelyxShare(backend, video.id);
@@ -614,7 +614,7 @@ export default function ReelyxScreen() {
         ? { ...item, share_count: (item.share_count ?? 0) + 1 }
         : item));
     } catch {
-      // Sharing succeeded even if the counter could not be recorded.
+      // The share already succeeded even if the counter could not be recorded.
     }
   };
 
@@ -690,7 +690,7 @@ export default function ReelyxScreen() {
       onLike={() => void toggleLike()}
       onSave={() => void toggleSave()}
       onComment={() => setCommentsOpen(true)}
-      onShare={() => void shareActive()}
+      onShare={shareActive}
       onMedia={compact}
     />
   ) : null;
@@ -878,6 +878,20 @@ export default function ReelyxScreen() {
         onCommentAdded={(videoId) => {
           setVideos((items) => items.map((item) => item.id === videoId ? { ...item, comment_count: item.comment_count + 1 } : item));
         }}
+      />
+
+      <ShareSheet
+        key={`share-${activeVideo?.id ?? 'none'}-${shareOpen}`}
+        visible={shareOpen}
+        target={activeVideo ? {
+          id: activeVideo.id,
+          media_type: 'video',
+          caption: activeVideo.caption,
+          authorName: activeVideo.author.display_name,
+          previewUri: activeVideo.poster ?? null,
+        } : null}
+        onClose={() => setShareOpen(false)}
+        onSent={(results) => void onShared(results)}
       />
     </View>
   );

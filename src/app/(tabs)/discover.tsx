@@ -738,12 +738,12 @@ function FeaturedCard({
             </Text>
           </Pressable>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-            <Pressable onPress={onAuthor} disabled={!onAuthor} accessibilityLabel="Open author profile" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
+            <Pressable onPress={onAuthor} disabled={!onAuthor} accessibilityLabel="Open author profile" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, overflow: 'hidden' }}>
               <Avatar uri={post.author?.avatar_url} name={post.author?.display_name ?? 'TachiReel'} size={26} />
-              <Text numberOfLines={1} style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, color: 'rgba(245,241,233,0.92)' }}>
+              <Text numberOfLines={1} style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, color: 'rgba(245,241,233,0.92)', flexShrink: 1 }}>
                 @{post.author?.username ?? 'tachireel'}
               </Text>
-              <Text style={{ fontFamily: 'PlusJakartaSans_400Regular', fontSize: 9, color: 'rgba(245,241,233,0.62)' }}>
+              <Text numberOfLines={1} style={{ fontFamily: 'PlusJakartaSans_400Regular', fontSize: 9, color: 'rgba(245,241,233,0.62)', flexShrink: 0 }}>
                 {formatRelativeTime(post.created_at)}
               </Text>
             </Pressable>
@@ -791,6 +791,8 @@ function ExploreTile({
   onAuthor?: () => void;
 }) {
   const { colors, type, radii } = useTheme();
+  const { width } = useWindowDimensions();
+  const narrow = width < 600;
   const image = post.media_type === 'video' ? post.poster_url : post.media_url ?? post.poster_url;
   return (
     <ClayCard style={{ padding: 0, overflow: 'hidden' }} radius={18} elevated="soft">
@@ -848,13 +850,17 @@ function ExploreTile({
           </View>
         </PressableScale>
         <GlobalLikeButton liked={liked} count={likeCount} pending={likePending} onPress={onLike} tone="surface" size="compact" accessibilityLabel={liked ? 'Unlike post' : 'Like post'} />
-        <Pressable onPress={onComment} accessibilityLabel="Open comments" hitSlop={5} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 3 }}>
-          <Feather name="message-circle" size={14} color={colors.muted} />
-          <Text style={[type.small, { color: colors.muted, fontSize: 9.5 }]}>{post.comment_count}</Text>
-        </Pressable>
-        <Pressable onPress={onShare} accessibilityLabel="Share post" hitSlop={5} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 3 }}>
-          <Feather name="send" size={14} color={colors.muted} />
-        </Pressable>
+        {narrow ? null : (
+          <>
+            <Pressable onPress={onComment} accessibilityLabel="Open comments" hitSlop={5} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 3 }}>
+              <Feather name="message-circle" size={14} color={colors.muted} />
+              <Text style={[type.small, { color: colors.muted, fontSize: 9.5 }]}>{post.comment_count}</Text>
+            </Pressable>
+            <Pressable onPress={onShare} accessibilityLabel="Share post" hitSlop={5} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 3 }}>
+              <Feather name="send" size={14} color={colors.muted} />
+            </Pressable>
+          </>
+        )}
       </View>
       <View style={{ height: 3, marginHorizontal: 10, marginBottom: 8, borderRadius: radii.pill, backgroundColor: colors.accentSoft, overflow: 'hidden' }}>
         <View style={{ width: `${Math.min(100, (likeCount / 40))}%`, height: '100%', backgroundColor: colors.accent }} />

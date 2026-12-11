@@ -1,6 +1,13 @@
 import { mutation, query } from "./_generated/server";
 import { v, ConvexError } from "convex/values";
-import { requireUser, areBlocked, avatarUrlFor } from "./lib/guards";
+import {
+  requireUser,
+  areBlocked,
+  avatarUrlFor,
+  authorOf,
+  canViewPost,
+  followsAccepted,
+} from "./lib/guards";
 import { insertNotification } from "./lib/notifications";
 import type { Id } from "./_generated/dataModel";
 
@@ -8,9 +15,58 @@ import type { Id } from "./_generated/dataModel";
  * Direct messages. Conversations are always exactly two members stored as a
  * sorted pair in `member_ids`; membership is re-verified in every function
  * (the RLS rules that lived in Postgres live here now).
+ *
+ * Messages can be plain text or a reference to an existing post/reel. Shared
+ * content stores only the post id; text and media are resolved at read time so
+ * a deleted or inaccessible post renders as an unavailable card and can never
+ * be used to bypass visibility rules.
  */
 
 const PREVIEW_LENGTH = 120;
+const MAX_RECIPIENTS = 20;
+/** A member is online for this long after their last heartbeat. */
+const ONLINE_WINDOW_MS = 60_000;
+function isoOrNull(ms: number | null | undefined): string | null {
+  return typeof ms === "number" ? new Date(ms).toISOString() : null;
+}
+
+type MessageKind = "text" | "shared_post" | "shared_reel" | "unsent";
+
+function kindOf(message: any): MessageKind {
+  return (message?.kind ?? "text") as MessageKind;
+}
+
+/** Short Inbox preview for any message kind. */
+function previewFor(message: any): string {
+  const kind = kindOf(message);
+  if (kind === "unsent") return "Message unsent";
+  if (kind === "shared_reel") return "Shared a Reel";
+  if (kind === "shared_post") return "Shared a post";
+  return (message?.body ?? "").slice(0, PREVIEW_LENGTH);
+}
+
+/** Presence honouring the peer's activity-visibility preference. */
+function presenceOf(peer: any) {
+  const visible = peer?.show_activity_status !== false;
+  const lastSeen = typeof peer?.last_seen_at === "number" ? peer.last_seen_at : null;
+  const online = Boolean(visible && lastSeen && Date.now() - lastSeen < ONLINE_WINDOW_MS);
+  return {
+    online,
+    last_seen_at: visible ? isoOrNull(lastSeen) : null,
+    activity_visible: visible,
+  };
+}
+
+async function typingAtFor(ctx: any, conversationId: any, userId: any): Promise<number | null> {
+  const row = await ctx.db
+    .query("typing_state")
+    .withIndex("by_conversation_user", (q: any) =>
+      q.eq("conversation_id", conversationId).eq("user_id", userId),
+    )
+    .first();
+  if (!row) return null;
+  return row.updated_at;
+}
 
 /** A minor whose guardian consent is still outstanding. */
 function isPendingGuardianMinor(user: any): boolean {
@@ -31,6 +87,10 @@ function memberPair(a: string, b: string): string[] {
   return [a, b].sort();
 }
 
+function pairKey(a: any, b: any): string {
+  return memberPair(String(a), String(b)).join(":");
+}
+
 async function isMember(ctx: any, conversationId: string, userId: string) {
   const conversation = await ctx.db.get(conversationId);
   if (!conversation) throw new ConvexError("NOT_FOUND");
@@ -40,22 +100,161 @@ async function isMember(ctx: any, conversationId: string, userId: string) {
   return conversation;
 }
 
-async function lastMessage(ctx: any, conversationId: string) {
-  return await ctx.db
+/** Every message this user chose to hide with "Delete for me". */
+async function hiddenIdsFor(ctx: any, userId: any): Promise<Set<string>> {
+  const rows = await ctx.db
+    .query("message_hidden")
+    .withIndex("by_user_message", (q: any) => q.eq("user_id", userId))
+    .collect();
+  return new Set(rows.map((row: any) => String(row.message_id)));
+}
+
+async function lastVisibleMessage(
+  ctx: any,
+  conversationId: any,
+  hiddenIds: Set<string>,
+) {
+  const recent = await ctx.db
     .query("messages")
     .withIndex("by_conversation", (q: any) => q.eq("conversation_id", conversationId))
     .order("desc")
-    .first();
+    .take(50);
+  return recent.find((message: any) => !hiddenIds.has(String(message._id))) ?? null;
 }
 
 async function peerProfile(ctx: any, peerId: Id<"users"> | undefined) {
   const peer = peerId ? await ctx.db.get(peerId) : null;
   return {
-    id: peerId,
+    id: peerId ?? null,
     display_name: peer?.display_name ?? null,
     username: peer?.username ?? null,
     avatar_url: peer ? await avatarUrlFor(ctx, peer) : null,
   };
+}
+
+/** Read-time projection of a referenced post; null means unavailable. */
+async function sharedPostFor(ctx: any, viewer: any, postId: any) {
+  if (!postId) return null;
+  const post = await ctx.db.get(postId);
+  if (!post) return null;
+  if (!(await canViewPost(ctx, viewer, post))) return null;
+  return {
+    id: post._id,
+    media_type: post.media_type as "image" | "video",
+    caption: post.caption ?? "",
+    media_storage_id: post.media_storage_id,
+    thumbnail_storage_id: post.thumbnail_storage_id ?? null,
+    author: await authorOf(ctx, post.author_id),
+  };
+}
+
+/** One message shaped for the client, including shared-content metadata. */
+async function messageForClient(ctx: any, viewer: any, message: any) {
+  const kind = kindOf(message);
+  if (kind === "unsent") {
+    return {
+      id: message._id,
+      sender_id: message.sender_id,
+      body: "",
+      created_at: new Date(message._creationTime).toISOString(),
+      kind,
+      shared: null,
+    };
+  }
+  const shared = kind === "shared_post" || kind === "shared_reel"
+    ? await sharedPostFor(ctx, viewer, message.post_id)
+    : null;
+  return {
+    id: message._id,
+    sender_id: message.sender_id,
+    body: message.body ?? "",
+    created_at: new Date(message._creationTime).toISOString(),
+    kind,
+    shared,
+  };
+}
+
+/**
+ * Insert a message and its conversation side effects. A repeated
+ * client_message_id returns the existing row instead of sending twice.
+ */
+async function deliverMessage(
+  ctx: any,
+  options: {
+    conversation: any;
+    user: any;
+    peerId: any;
+    body: string;
+    kind: MessageKind;
+    postId?: any;
+    clientMessageId?: string;
+  },
+) {
+  const { conversation, user, peerId, body, kind, postId, clientMessageId } = options;
+  if (clientMessageId) {
+    const previous = await ctx.db
+      .query("messages")
+      .withIndex("by_sender_client_id", (q: any) =>
+        q
+          .eq("conversation_id", conversation._id)
+          .eq("sender_id", user._id)
+          .eq("client_message_id", clientMessageId),
+      )
+      .first();
+    if (previous) return previous;
+  }
+
+  const id = await ctx.db.insert("messages", {
+    conversation_id: conversation._id,
+    sender_id: user._id,
+    body,
+    kind,
+    ...(postId ? { post_id: postId } : {}),
+    ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
+  });
+
+  const preview = body.trim()
+    ? body.slice(0, PREVIEW_LENGTH)
+    : kind === "shared_reel"
+      ? "Shared a Reel"
+      : kind === "shared_post"
+        ? "Shared a post"
+        : "New message";
+  await ctx.db.patch(conversation._id, { last_message_preview: preview });
+
+  if (peerId) {
+    const readState = await ctx.db
+      .query("conversation_reads")
+      .withIndex("by_conversation_user", (q: any) =>
+        q.eq("conversation_id", conversation._id).eq("user_id", peerId),
+      )
+      .first();
+    if (readState) {
+      await ctx.db.patch(readState._id, { unread_count: readState.unread_count + 1 });
+    } else {
+      await ctx.db.insert("conversation_reads", {
+        conversation_id: conversation._id,
+        user_id: peerId,
+        read_at: 0,
+        unread_count: 1,
+      });
+    }
+    const actorName = user.username ? `@${user.username}` : user.display_name ?? "Someone";
+    const action = kind === "shared_reel"
+      ? "shared a Reel with you."
+      : kind === "shared_post"
+        ? "shared a post with you."
+        : "sent you a message.";
+    await insertNotification(ctx, {
+      user_id: peerId,
+      type: "message",
+      body: `${actorName} ${action}`,
+      actor_id: user._id,
+      target_id: String(conversation._id),
+      dedupe_key: `message:${id}`,
+    });
+  }
+  return await ctx.db.get(id);
 }
 
 /** Conversations the caller participates in, newest activity first. */
@@ -63,6 +262,7 @@ export const get_my_conversations = query({
   args: {},
   handler: async (ctx) => {
     const user = await requireUser(ctx);
+    const hiddenIds = await hiddenIdsFor(ctx, user._id);
     const conversations = await ctx.db.query("conversations").collect();
     const mine = conversations.filter((c: any) => c.member_ids.includes(user._id));
     const results = await Promise.all(
@@ -73,7 +273,9 @@ export const get_my_conversations = query({
           return null;
         }
         const peer = await peerProfile(ctx, peerId);
-        const last = await lastMessage(ctx, conversation._id);
+        const presence = presenceOf(peerUser);
+        const peerTypingAt = peerId ? await typingAtFor(ctx, conversation._id, peerId) : null;
+        const last = await lastVisibleMessage(ctx, conversation._id, hiddenIds);
         const readState = await ctx.db
           .query("conversation_reads")
           .withIndex("by_conversation_user", (q: any) =>
@@ -86,7 +288,11 @@ export const get_my_conversations = query({
           peer_display_name: peer.display_name,
           peer_username: peer.username,
           peer_avatar_url: peer.avatar_url,
-          last_message: last?.body ?? conversation.last_message_preview ?? null,
+          peer_online: presence.online,
+          peer_last_seen_at: presence.last_seen_at,
+          peer_activity_visible: presence.activity_visible,
+          peer_typing_at: isoOrNull(peerTypingAt),
+          last_message: last ? previewFor(last) : null,
           last_message_sender_id: last?.sender_id ?? null,
           last_message_at: last ? new Date(last._creationTime).toISOString() : null,
           conversation_created_at: new Date(conversation._creationTime).toISOString(),
@@ -127,8 +333,9 @@ export const start_conversation = mutation({
 });
 
 /**
- * Messages of one conversation, newest-page-first by _creationTime. Pass
- * `before` (a _creationTime from `next_cursor`) to page back in time.
+ * Messages of one conversation, oldest-first. Pass `before` (a `next_cursor`)
+ * to page back in time. Messages the caller deleted for themselves are omitted,
+ * and shared posts are re-authorized for the caller on every read.
  */
 export const fetch_messages = query({
   args: {
@@ -145,6 +352,7 @@ export const fetch_messages = query({
       throw new ConvexError("CONVERSATION_UNAVAILABLE");
     }
     const limit = Math.min(Math.max(args.limit ?? 200, 1), 500);
+    const hiddenIds = await hiddenIdsFor(ctx, user._id);
 
     const page = await ctx.db
       .query("messages")
@@ -156,18 +364,31 @@ export const fetch_messages = query({
       .order("desc")
       .take(limit);
 
-    const messages = page
-      .slice()
-      .reverse()
-      .map((message: any) => ({
-        id: message._id,
-        sender_id: message.sender_id,
-        body: message.body,
-        created_at: new Date(message._creationTime).toISOString(),
-      }));
+    const visible = page.filter((message: any) => !hiddenIds.has(String(message._id)));
+    const messages = await Promise.all(
+      visible.slice().reverse().map((message: any) => messageForClient(ctx, user, message)),
+    );
     const next_cursor =
       page.length === limit ? (page[page.length - 1]._creationTime as number) : null;
-    return { messages, next_cursor };
+
+    const peerReadState = peerId
+      ? await ctx.db
+          .query("conversation_reads")
+          .withIndex("by_conversation_user", (q: any) =>
+            q.eq("conversation_id", args.conversation_id).eq("user_id", peerId),
+          )
+          .first()
+      : null;
+
+    return {
+      messages,
+      next_cursor,
+      peer: presenceOf(peer),
+      peer_read_at: isoOrNull(peerReadState?.read_at),
+      peer_typing_at: isoOrNull(
+        peerId ? await typingAtFor(ctx, args.conversation_id, peerId) : null,
+      ),
+    };
   },
 });
 
@@ -197,75 +418,249 @@ export const send_message = mutation({
       throw new ConvexError("INVALID_MESSAGE_ID");
     }
 
-    if (args.client_message_id) {
-      const previous = await ctx.db
-        .query("messages")
-        .withIndex("by_sender_client_id", (q: any) =>
-          q
-            .eq("conversation_id", args.conversation_id)
-            .eq("sender_id", user._id)
-            .eq("client_message_id", args.client_message_id),
-        )
-        .first();
-      if (previous) {
-        return {
-          id: previous._id,
-          sender_id: previous.sender_id,
-          body: previous.body,
-          created_at: new Date(previous._creationTime).toISOString(),
-        };
-      }
-    }
-
-    const id = await ctx.db.insert("messages", {
-      conversation_id: args.conversation_id,
-      sender_id: user._id,
+    const message = await deliverMessage(ctx, {
+      conversation,
+      user,
+      peerId,
       body,
-      ...(args.client_message_id ? { client_message_id: args.client_message_id } : {}),
+      kind: "text",
+      clientMessageId: args.client_message_id,
     });
-    await ctx.db.patch(args.conversation_id, {
-      last_message_preview: body.slice(0, PREVIEW_LENGTH),
-    });
-    const readState = peerId
-      ? await ctx.db
-          .query("conversation_reads")
-          .withIndex("by_conversation_user", (q: any) =>
-            q.eq("conversation_id", args.conversation_id).eq("user_id", peerId),
-          )
-          .first()
-      : null;
-    if (peerId) {
-      if (readState) {
-        await ctx.db.patch(readState._id, { unread_count: readState.unread_count + 1 });
-      } else {
-        await ctx.db.insert("conversation_reads", {
-          conversation_id: args.conversation_id,
-          user_id: peerId,
-          read_at: 0,
-          unread_count: 1,
-        });
-      }
-      const actorName = user.username ? `@${user.username}` : user.display_name ?? "Someone";
-      await insertNotification(ctx, {
-        user_id: peerId,
-        type: "message",
-        body: `${actorName} sent you a message.`,
-        actor_id: user._id,
-        target_id: String(args.conversation_id),
-        dedupe_key: `message:${id}`,
-      });
-    }
-    const message = await ctx.db.get(id);
     return {
-      id,
-      sender_id: user._id,
-      body,
-      created_at: new Date((message?._creationTime ?? Date.now()) as number).toISOString(),
+      id: message!._id,
+      sender_id: message!.sender_id,
+      body: message!.body,
+      created_at: new Date(message!._creationTime).toISOString(),
     };
   },
 });
 
-/** Reset the caller's unread counter when they open a conversation. */
+/**
+ * People the caller can share to: accepted followers and followed accounts,
+ * minus blocked/self/inactive profiles. Real avatars are resolved server-side.
+ */
+export const share_recipients = query({
+  args: { q: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+    const queryText = (args.q ?? "").trim().toLowerCase();
+
+    const followingRows = await ctx.db
+      .query("follows")
+      .withIndex("by_follower", (q: any) => q.eq("follower_id", user._id))
+      .collect();
+    const followerRows = await ctx.db
+      .query("follows")
+      .withIndex("by_followed", (q: any) => q.eq("followed_id", user._id).eq("status", "accepted"))
+      .collect();
+
+    const following = new Set(
+      followingRows
+        .filter((row: any) => row.status === "accepted")
+        .map((row: any) => String(row.followed_id)),
+    );
+    const followers = new Set(followerRows.map((row: any) => String(row.follower_id)));
+    const ids = new Set<string>([...following, ...followers]);
+    ids.delete(String(user._id));
+
+    const people = await Promise.all(
+      [...ids].map(async (id) => {
+        const person = await ctx.db.get(id as Id<"users">);
+        if (!person || person.account_status !== "active") return null;
+        if (await areBlocked(ctx, user._id, person._id)) return null;
+        const name = person.display_name ?? person.username ?? "Member";
+        const username = person.username ?? "";
+        if (queryText && !`${name} ${username}`.toLowerCase().includes(queryText)) return null;
+        return {
+          id: person._id,
+          display_name: name,
+          username,
+          avatar_url: await avatarUrlFor(ctx, person),
+          relationship: following.has(id) && followers.has(id)
+            ? "mutual"
+            : following.has(id)
+              ? "following"
+              : "follower",
+        };
+      }),
+    );
+
+    return people
+      .filter((person): person is NonNullable<typeof person> => person !== null)
+      .sort((a, b) => {
+        if (a.relationship !== b.relationship) {
+          const order: Record<string, number> = { mutual: 0, following: 1, follower: 2 };
+          return (order[a.relationship] ?? 3) - (order[b.relationship] ?? 3);
+        }
+        return a.display_name.localeCompare(b.display_name);
+      })
+      .slice(0, 60);
+  },
+});
+
+/**
+ * Share one existing post/reel into one conversation per selected recipient.
+ * Each conversation is created only when missing; the post itself is never
+ * copied, and recipients who cannot view it are reported as unavailable.
+ */
+export const share_post = mutation({
+  args: {
+    recipient_ids: v.array(v.id("users")),
+    post_id: v.id("posts"),
+    message: v.optional(v.string()),
+    client_message_id: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+    const body = (args.message ?? "").trim();
+    if (body.length > 4000) throw new ConvexError("MESSAGE_TOO_LONG");
+    if (args.client_message_id && args.client_message_id.length > 100) {
+      throw new ConvexError("INVALID_MESSAGE_ID");
+    }
+    const recipientIds = [...new Set(args.recipient_ids.map(String))];
+    if (recipientIds.length === 0) throw new ConvexError("NO_RECIPIENTS");
+    if (recipientIds.length > MAX_RECIPIENTS) throw new ConvexError("TOO_MANY_RECIPIENTS");
+
+    const post = await ctx.db.get(args.post_id);
+    if (!post || !(await canViewPost(ctx, user, post))) {
+      throw new ConvexError("POST_UNAVAILABLE");
+    }
+    const kind: MessageKind = post.media_type === "video" ? "shared_reel" : "shared_post";
+
+    const conversations = await ctx.db.query("conversations").collect();
+    const byPair = new Map<string, any>();
+    for (const conversation of conversations) {
+      if (conversation.member_ids.length === 2) {
+        byPair.set(pairKey(conversation.member_ids[0], conversation.member_ids[1]), conversation);
+      }
+    }
+
+    const results: {
+      recipient_id: string;
+      conversation_id: string | null;
+      status: "sent" | "unavailable" | "skipped";
+      message?: string;
+    }[] = [];
+
+    for (const recipientId of recipientIds) {
+      const recipient = await ctx.db.get(recipientId as Id<"users">);
+      if (!recipient || recipient.account_status !== "active" || String(recipient._id) === String(user._id)) {
+        results.push({ recipient_id: recipientId, conversation_id: null, status: "skipped", message: "Not available." });
+        continue;
+      }
+      const connected =
+        (await followsAccepted(ctx, user._id, recipient._id)) ||
+        (await followsAccepted(ctx, recipient._id, user._id));
+      if (!connected) {
+        results.push({ recipient_id: recipientId, conversation_id: null, status: "skipped", message: "You are not connected to this account." });
+        continue;
+      }
+      if (await areBlocked(ctx, user._id, recipient._id)) {
+        results.push({ recipient_id: recipientId, conversation_id: null, status: "skipped", message: "This account is unavailable." });
+        continue;
+      }
+      if (!(await canViewPost(ctx, recipient, post))) {
+        results.push({ recipient_id: recipientId, conversation_id: null, status: "unavailable", message: "They cannot view this content." });
+        continue;
+      }
+
+      const key = pairKey(user._id, recipient._id);
+      let conversation = byPair.get(key);
+      if (!conversation) {
+        const id = await ctx.db.insert("conversations", {
+          member_ids: memberPair(user._id, recipient._id) as any,
+        });
+        conversation = await ctx.db.get(id);
+        byPair.set(key, conversation);
+      }
+
+      await deliverMessage(ctx, {
+        conversation,
+        user,
+        peerId: recipient._id,
+        body,
+        kind,
+        postId: args.post_id,
+        clientMessageId: args.client_message_id,
+      });
+      results.push({
+        recipient_id: recipientId,
+        conversation_id: conversation._id,
+        status: "sent",
+      });
+    }
+
+    return results;
+  },
+});
+
+/** Sender-only redaction: removes text and shared references for everyone. */
+export const unsend_message = mutation({
+  args: { message_id: v.id("messages") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+    const message = await ctx.db.get(args.message_id);
+    if (!message) throw new ConvexError("NOT_FOUND");
+    await isMember(ctx, message.conversation_id, user._id);
+    if (String(message.sender_id) !== String(user._id)) {
+      throw new ConvexError("FORBIDDEN");
+    }
+    if (kindOf(message) === "unsent") return null;
+
+    // Replace rather than patch so the original body, post reference and
+    // client id cannot be recovered from the stored row.
+    await ctx.db.replace(args.message_id, {
+      conversation_id: message.conversation_id,
+      sender_id: message.sender_id,
+      body: "",
+      kind: "unsent",
+      unsent_at: Date.now(),
+    });
+
+    const latest = await ctx.db
+      .query("messages")
+      .withIndex("by_conversation", (q: any) => q.eq("conversation_id", message.conversation_id))
+      .order("desc")
+      .first();
+    await ctx.db.patch(message.conversation_id, {
+      last_message_preview: latest ? previewFor(latest) : "Message unsent",
+    });
+    return null;
+  },
+});
+
+/** Hide one message from the caller's own view only. */
+export const delete_message_for_me = mutation({
+  args: { message_id: v.id("messages") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+    const message = await ctx.db.get(args.message_id);
+    if (!message) throw new ConvexError("NOT_FOUND");
+    await isMember(ctx, message.conversation_id, user._id);
+
+    const existing = await ctx.db
+      .query("message_hidden")
+      .withIndex("by_user_message", (q: any) =>
+        q.eq("user_id", user._id).eq("message_id", args.message_id),
+      )
+      .first();
+    if (!existing) {
+      await ctx.db.insert("message_hidden", {
+        message_id: args.message_id,
+        user_id: user._id,
+      });
+    }
+    return null;
+  },
+});
+
+/**
+ * Reset the caller's unread counter when they actually view a conversation.
+ * The write is skipped when the latest message was already read, so repeated
+ * subscription updates do not generate a database write on every render.
+ */
 export const mark_read = mutation({
   args: { conversation_id: v.id("conversations") },
   returns: v.null(),
@@ -278,6 +673,14 @@ export const mark_read = mutation({
         q.eq("conversation_id", args.conversation_id).eq("user_id", user._id),
       )
       .first();
+    const latest = await ctx.db
+      .query("messages")
+      .withIndex("by_conversation", (q: any) => q.eq("conversation_id", args.conversation_id))
+      .order("desc")
+      .first();
+    if (state && latest && state.read_at >= latest._creationTime && state.unread_count === 0) {
+      return null;
+    }
     if (state) {
       await ctx.db.patch(state._id, { read_at: Date.now(), unread_count: 0 });
     } else {
@@ -286,6 +689,64 @@ export const mark_read = mutation({
         user_id: user._id,
         read_at: Date.now(),
         unread_count: 0,
+      });
+    }
+    return null;
+  },
+});
+
+/**
+ * Record server-observed activity for the caller. Clients send this while the
+ * app is foregrounded; nobody can update another user's presence.
+ */
+export const heartbeat = mutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    const user = await requireUser(ctx);
+    await ctx.db.patch(user._id, { last_seen_at: Date.now() });
+    return null;
+  },
+});
+
+/** Show or hide the caller's online status and last-seen time. */
+export const set_activity_status = mutation({
+  args: { visible: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+    await ctx.db.patch(user._id, { show_activity_status: args.visible });
+    return null;
+  },
+});
+
+/**
+ * Publish a typing state for the caller. Membership is verified server-side;
+ * the composer debounces these writes and the row expires after a few seconds.
+ */
+export const set_typing = mutation({
+  args: { conversation_id: v.id("conversations"), typing: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+    await isMember(ctx, args.conversation_id, user._id);
+    const existing = await ctx.db
+      .query("typing_state")
+      .withIndex("by_conversation_user", (q: any) =>
+        q.eq("conversation_id", args.conversation_id).eq("user_id", user._id),
+      )
+      .first();
+    if (!args.typing) {
+      if (existing) await ctx.db.delete(existing._id);
+      return null;
+    }
+    if (existing) {
+      await ctx.db.patch(existing._id, { updated_at: Date.now() });
+    } else {
+      await ctx.db.insert("typing_state", {
+        conversation_id: args.conversation_id,
+        user_id: user._id,
+        updated_at: Date.now(),
       });
     }
     return null;

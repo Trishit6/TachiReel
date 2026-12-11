@@ -112,7 +112,12 @@ export async function canViewPost(ctx: any, viewer: UserDoc | null, post: PostDo
   if (!isAuthor && !isStaffViewer) {
     const visibility = post.visibility ?? "public";
     if (visibility === "private") return false;
-    if (visibility === "followers" && !(viewer && await followsAccepted(ctx, viewer._id, post.author_id))) {
+    // A protected account's content stays inside its approved circle even when
+    // an individual post was saved as public.
+    const author = await ctx.db.get(post.author_id);
+    const accountProtected = author && (author.profile_visibility ?? "public") !== "public";
+    const acceptedFollower = Boolean(viewer && await followsAccepted(ctx, viewer._id, post.author_id));
+    if ((visibility === "followers" || accountProtected) && !acceptedFollower) {
       return false;
     }
   }

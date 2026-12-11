@@ -8,6 +8,7 @@ import { ClayCard } from './ClayCard';
 import { Avatar, ClayButton, ClayInput, Chip, Dialog, Notice, PressableScale, type IconName } from './ui';
 import { formatRelativeTime } from '../lib/format';
 import { postLink, shareLink } from '../lib/share';
+import { ShareSheet } from './ShareSheet';
 import { api, backend } from '../lib/convex';
 import { useSession } from '../lib/session';
 import { useTheme } from '../theme/theme';
@@ -59,6 +60,7 @@ export function PostCard({
   const [reason, setReason] = useState('');
   const [reporting, setReporting] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
   const authorName = post.author?.display_name ?? 'Someone';
   const handle = post.author?.username ? `@${post.author.username}` : '';
   const mediaHeight = Math.min(520, Math.max(280, width * 0.52));
@@ -106,8 +108,8 @@ export function PostCard({
           <Avatar uri={post.author?.avatar_url} name={authorName} size={42} ring />
         </Pressable>
         <Pressable onPress={onAuthor} disabled={!onAuthor} style={{ flex: 1, minWidth: 0 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-            <Text numberOfLines={1} style={[type.smallMedium, { color: colors.ink }]}>{authorName}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 }}>
+            <Text numberOfLines={1} style={[type.smallMedium, { color: colors.ink, flexShrink: 1 }]}>{authorName}</Text>
             <View style={{ width: 13, height: 13, borderRadius: 7, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
               <Feather name="check" size={8} color={colors.accent} />
             </View>
@@ -205,7 +207,7 @@ export function PostCard({
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <GlobalLikeButton liked={liked} count={likeCount} pending={likePending} onPress={onToggleLike} tone="surface" accessibilityLabel={liked ? 'Unlike post' : 'Like post'} />
             <Action icon="message-circle" label={commentCount.toLocaleString()} onPress={onComment} accessibilityLabel="Open comments" />
-            <Action icon="send" label="Share" onPress={() => void doShare()} accessibilityLabel="Share post" />
+            <Action icon="send" label="Share" onPress={() => setShareOpen(true)} accessibilityLabel="Share post to Inbox" />
           </View>
           <PressableScale onPress={onToggleSave} accessibilityLabel={saved ? 'Remove from saved' : 'Save post'}>
             <View style={{ width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: saved ? colors.accentSoft : 'transparent' }}>
@@ -214,6 +216,32 @@ export function PostCard({
           </PressableScale>
         </View>
       </View>
+
+      <ShareSheet
+        key={`share-${post.id}-${shareOpen}`}
+        visible={shareOpen}
+        target={{
+          id: post.id,
+          media_type: post.media_type === 'video' ? 'video' : 'image',
+          caption: post.caption ?? '',
+          authorName: post.author?.display_name ?? null,
+          previewUri: post.media_type === 'video' ? post.poster_url ?? null : post.media_url ?? null,
+        }}
+        onClose={() => setShareOpen(false)}
+        onSent={(results) => {
+          const sent = results.filter((result) => result.status === 'sent').length;
+          const failed = results.length - sent;
+          if (sent > 0) {
+            onNotice?.(
+              failed > 0
+                ? `Shared with ${sent}; ${failed} could not be reached.`
+                : `Shared with ${sent} ${sent === 1 ? 'person' : 'people'} in Inbox.`,
+              failed > 0 ? 'info' : 'success',
+            );
+          }
+          if (failed === 0) setShareOpen(false);
+        }}
+      />
 
       <Dialog
         visible={menuOpen}

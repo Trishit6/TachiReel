@@ -145,6 +145,7 @@ export default function ProfileScreen() {
           isOwn
           loading={loading}
           onEdit={() => router.push(ROUTES.editProfile)}
+          onAvatarPress={() => router.push({ pathname: ROUTES.editProfile, params: { pickAvatar: '1' } })}
           onSettings={() => router.push(ROUTES.settings)}
           onCreate={() => router.push(ROUTES.create)}
           onOpenPost={(post) => router.push({ pathname: '/(tabs)/post/[postId]', params: { postId: post.id } })}
