@@ -23,12 +23,12 @@ below).
   `src/lib/session.tsx` combines Clerk's session with the profile from
   `api.users.me`. Clerk owns credentials/password/session; `convex/users.ts`
   owns the app profile (`completeProfile` derives DOB/minor/consent/status).
-- **Media: Convex native file storage.** `convex/media.ts` generates
-  short-lived upload URLs, registers returned `Id<"_storage">` values against
-  the authenticated owner, and enforces per-type size limits. Profile pictures
-  use `ctx.storage.getUrl`; private post and support media is delivered through
-  the authenticated `/media` HTTP action because Convex storage URLs are bearer
-  accessible.
+- **Media: Backblaze B2 object storage.** `convex/b2.ts` issues presigned PUTs
+  and verifies objects with HEAD; `convex/media.ts` keeps owner-bound
+  `media_uploads` rows and enforces per-type size limits. Every file (avatars,
+  posts, Reelyx, thumbnails, support attachments) lives in a private B2 bucket.
+  Reads go through the `/media` HTTP action, which checks visibility and proxies
+  a one-minute signed B2 GET. Avatars are the only public objects.
 - **Email: Resend** (`convex/email.ts`).
 - `EXPO_PUBLIC_CONVEX_URL` and `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` are required
   at runtime; when either is missing the app shows a "needs its backend" screen
@@ -199,11 +199,11 @@ npx eas-cli build -p android --profile production-apk   # APK; see docs/ANDROID.
 - **Guardian consent is possession-based**: a 7-day token link; the minor can
   see the token, so it is not identity-verified.
 - **Media uploads on native need an ArrayBuffer** (`expo-file-system` `File`),
-  never `FormData`; web sends the `File`/`Blob` directly. Delete the uploaded
-  Convex storage object if the post insert fails.
-- **Private media must use the authenticated `/media` action.** Convex storage
-  URLs are bearer-accessible; never return them for private posts or support
-  attachments.
+  never `FormData`; web sends the `File`/`Blob` directly. Delete the uploaded B2
+  object if the post insert fails.
+- **Private media must use the authenticated `/media` action.** Never expose a
+  B2 object key as authorization or return a direct bucket URL for private posts
+  or support attachments.
 - **`src/app/_layout.tsx` imports `../lib/web-crypto-polyfill` first.** Hermes
   has no `crypto` global; keep it first.
 - **`_generated/*` is codegen output.** Regenerate bindings with
@@ -220,8 +220,9 @@ npx eas-cli build -p android --profile production-apk   # APK; see docs/ANDROID.
 - `app.json` scheme is `looply` while the in-app brand is `TachiReel` —
   relevant to deep links and Clerk callbacks.
 - `dist/` is generated web output and gitignored. Do not edit it.
-- Media IDs are Convex storage IDs. Legacy media keys are not treated as URLs
-  or used as a fallback; old assets need an explicit migration or re-upload.
+- Media IDs are B2 object keys (`<bucket>/<user>/<id>.<ext>`). Pre-migration
+  Convex storage ids remain readable through the legacy branches, but new
+  uploads are B2 only. Old assets can be re-uploaded without a schema change.
 
 ## Known gaps
 

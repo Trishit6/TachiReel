@@ -1,8 +1,8 @@
 # Convex conventions
 
-TachiReel uses Clerk for authentication and Convex for application data,
-functions, and file storage. Do not introduce Convex Auth or another identity,
-database, or storage provider.
+TachiReel uses Clerk for authentication, Convex for application data and
+functions, and Backblaze B2 for object storage. Do not introduce Convex Auth or
+another identity or database provider, and do not add a second storage provider.
 
 ## Server-side functions
 
@@ -20,18 +20,21 @@ database, or storage provider.
 
 ## File storage
 
-- Generate uploads with `ctx.storage.generateUploadUrl()`. The client POSTs
-  file bytes and then registers the returned storage ID through an authenticated
-  mutation.
-- New profile, post, thumbnail, and support attachment references use
-  `Id<"_storage">` and `v.id("_storage")`.
-- Check MIME type, size, uploader, and references before saving or deleting
-  storage IDs.
-- `ctx.storage.getUrl()` returns a bearer-accessible URL. Use it for public
-  profile pictures only. Private posts and support attachments must be served by
-  the authenticated `/media` HTTP action, which repeats authorization checks.
-- The app enforces a 5 MiB avatar limit and a 50 MiB post/Reelyx limit; uploads
-  have a two-minute request timeout.
+- Uploads go to Backblaze B2 through `convex/b2.ts`. Signing and object I/O live
+  in that `"use node"` action; database writes live in `convex/media.ts`.
+- Every upload begins with an owner-bound `media_uploads` row (`provider: "b2"`,
+  bucket, content type, size, object key) and is only usable after
+  `confirmUpload` verifies the object with HEAD.
+- Never trust an object key, MIME type, size or user id from the client. Re-check
+  the upload record, bucket, owner, references and visibility server-side
+  (`convex/lib/storage.ts`, `convex/lib/mediaPolicy.ts`).
+- Reads go through the authenticated `/media` HTTP action, which repeats
+  authorization and proxies a one-minute signed GET. Profile pictures are the
+  only public objects.
+- `ctx.storage.getUrl()` is only for legacy Convex-storage rows written before
+  the B2 migration; do not add new calls.
+- The app enforces 5 MiB for avatars, 10 MiB for support attachments and 50 MiB
+  for post/Reelyx media; uploads have a two-minute request timeout.
 
 ## Client-side functions
 

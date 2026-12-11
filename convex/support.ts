@@ -1,7 +1,7 @@
 import { mutation, query } from "./_generated/server";
 import { v, ConvexError } from "convex/values";
 import { requireUser, iso } from "./lib/guards";
-import { privateMediaReference, requireOwnedUpload } from "./lib/storage";
+import { privateMediaReference, requireOwnedB2Upload } from "./lib/storage";
 import { internal } from "./_generated/api";
 import { renderEmail } from "./email";
 import { can as hasAdminPermission } from "./admin";
@@ -236,7 +236,7 @@ export const setStatus = mutation({
 export const addAttachment = mutation({
   args: {
     ticketId: v.id("support_tickets"),
-    storageId: v.id("_storage"),
+    storageId: v.string(),
     name: v.optional(v.string()),
     content_type: v.optional(v.string()),
     size: v.optional(v.number()),
@@ -245,10 +245,10 @@ export const addAttachment = mutation({
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
     await ownedTicket(ctx, args.ticketId, user._id, false);
-    const upload = await requireOwnedUpload(ctx, user, args.storageId, "support-attachments");
+    const upload = await requireOwnedB2Upload(ctx, user, args.storageId, "support-attachments");
     return await ctx.db.insert("support_ticket_attachments", {
       ticket_id: args.ticketId,
-      storage_id: upload.storageId,
+      storage_id: upload.object_key,
       name: args.name,
       content_type: args.content_type,
       size: args.size,

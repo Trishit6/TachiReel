@@ -4,7 +4,6 @@ export {
   UploadCancelledError,
   createSignedUrl,
   createSignedUrls,
-  createUploadUrl,
   deleteMedia,
   fileExtension,
   invalidateAvatarUrl,

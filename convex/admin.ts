@@ -4,6 +4,7 @@ import { ConvexError } from "convex/values";
 import { requireUser, iso, avatarUrlFor } from "./lib/guards";
 import { internal } from "./_generated/api";
 import { renderEmail } from "./email";
+import { scheduleMediaCleanup } from "./lib/mediaCleanup";
 
 /**
  * Staff workspace backend.
@@ -504,7 +505,11 @@ export const mutateContent = mutation({
       };
       if (args.action === "delete") {
         if (!can(actor, "posts.delete")) throw new ConvexError("You do not have permission to do that.");
+        const mediaKeys = [doc.media_storage_id, doc.thumbnail_storage_id].filter(
+          (key: string | undefined): key is string => Boolean(key),
+        );
         await ctx.db.delete(args.id);
+        for (const key of mediaKeys) await scheduleMediaCleanup(ctx, key);
       } else if (args.action === "feature" || args.action === "unfeature") {
         if (!can(actor, "reelyx.feature") && !can(actor, "posts.manage")) {
           throw new ConvexError("You do not have permission to do that.");

@@ -11,10 +11,11 @@ import { Avatar, ClayButton, ClayCard, ClayInput, EmptyState, Notice, PageHeader
 import { isDemoMode } from '../../lib/demo-data';
 import { useSession } from '../../lib/session';
 import { api, backend } from '../../lib/convex';
-import { deleteMedia, invalidateAvatarUrl, isUploadCancelled, uploadAsset, validateAvatarAsset } from '../../lib/upload';
+import { deleteMedia, invalidateAvatarUrl, uploadAsset, validateAvatarAsset } from '../../lib/upload';
+import { friendlyMediaError } from '../../lib/media-errors';
+import { prepareAvatarForUpload } from '../../lib/media-quality';
 import { usernameProblem } from '../../lib/username';
 import { useTheme } from '../../theme/theme';
-import type { Id } from '../../../convex/_generated/dataModel';
 
 
 export default function EditProfileScreen() {
@@ -105,51 +106,64 @@ export default function EditProfileScreen() {
     setUploadProgress(0);
     const controller = new AbortController();
     uploadController.current = controller;
-    let uploadedPath: Id<'_storage'> | null = null;
-    let avatarSaved = false;
+    let uploadedPath: string | null = null;
     try {
       if (avatar) {
         setUploading(true);
-        const uploaded = await uploadAsset(client, userId, avatar, 'avatars', {
-          signal: controller.signal,
-          onProgress: setUploadProgress,
-        });
-        // Avatars stay on Convex storage, so this path is always a storage id.
-        uploadedPath = uploaded.path as Id<'_storage'>;
-        setUploading(false);
+        try {
+          const preparedAvatar = await prepareAvatarForUpload(avatar);
+          const uploaded = await uploadAsset(client, userId, preparedAvatar, 'avatars', {
+            signal: controller.signal,
+            onProgress: setUploadProgress,
+          });
+          uploadedPath = uploaded.path;
+        } catch (uploadError) {
+          setError(friendlyMediaError(uploadError, 'Could not upload your picture. Please try again.'));
+          return;
+        } finally {
+          setUploading(false);
+        }
       }
 
-      await client.mutation(api.profiles.update, {
-        display_name: displayName.trim(),
-        username: username.trim().toLowerCase(),
-        bio: bio.trim(),
-      });
-      if (uploadedPath) {
-        await client.mutation(api.profiles.setAvatar, {
-          storageId: uploadedPath,
+      try {
+        await client.mutation(api.profiles.update, {
+          display_name: displayName.trim(),
+          username: username.trim().toLowerCase(),
+          bio: bio.trim(),
         });
-        avatarSaved = true;
-        invalidateAvatarUrl(profile.avatar_url);
+      } catch (saveError) {
+        const message = saveError instanceof Error ? saveError.message : 'Could not save your profile.';
+        if (uploadedPath) {
+          try {
+            await deleteMedia(client, 'avatars', [uploadedPath]);
+          } catch {
+            setError(`${message} The unused picture could not be cleaned up.`);
+            return;
+          }
+        }
+        setError(message);
+        return;
+      }
+
+      if (uploadedPath) {
+        try {
+          await client.mutation(api.profiles.setAvatar, { key: uploadedPath });
+          invalidateAvatarUrl(profile.avatar_url);
+        } catch (avatarError) {
+          const message = friendlyMediaError(avatarError, 'Could not save your profile picture.');
+          try {
+            await deleteMedia(client, 'avatars', [uploadedPath]);
+          } catch {
+            setError(`${message} The unused picture could not be cleaned up.`);
+            return;
+          }
+          setError(message);
+          return;
+        }
       }
       await refresh();
       setAvatar(null);
       setSuccess('Profile updated. Your corner looks good.');
-    } catch (saveError) {
-      if (uploadedPath && !avatarSaved) {
-        try {
-          await deleteMedia(client, 'avatars', [uploadedPath]);
-        } catch (cleanupError) {
-          setError(
-            `${saveError instanceof Error ? saveError.message : 'Could not save your profile.'} The uploaded picture could not be cleaned up: ${cleanupError instanceof Error ? cleanupError.message : 'unknown cleanup error'}`,
-          );
-          return;
-        }
-      }
-      if (isUploadCancelled(saveError)) {
-        setError('Picture upload cancelled. Your profile was not changed.');
-        return;
-      }
-      setError(saveError instanceof Error ? saveError.message : 'Could not save your profile.');
     } finally {
       setUploading(false);
       uploadController.current = null;
@@ -336,7 +350,7 @@ export default function EditProfileScreen() {
               </View>
             </View>
             <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, marginTop: 12 }]}>
-              Profile pictures are saved in Convex File Storage and refreshed automatically after saving.
+              Profile pictures are saved in Backblaze B2 and refreshed automatically after saving.
             </Text>
           </ClayCard>
 

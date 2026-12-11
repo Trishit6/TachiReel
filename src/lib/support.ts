@@ -179,10 +179,26 @@ export async function setSupportTicketStatus(
 const ALLOWED_ATTACHMENT_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'text/plain'];
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
+const ATTACHMENT_TYPES_BY_EXTENSION: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  pdf: 'application/pdf',
+  txt: 'text/plain',
+};
+
+/** Browsers sometimes omit `File.type`; infer an allowed type from the name. */
+function supportFileContentType(file: File): string {
+  if (file.type && ALLOWED_ATTACHMENT_TYPES.includes(file.type)) return file.type;
+  const extension = file.name.split('.').pop()?.toLowerCase();
+  return (extension && ATTACHMENT_TYPES_BY_EXTENSION[extension]) || file.type || '';
+}
+
 async function storeAttachment(
   client: BackendClient,
   ticketId: string,
-  storageId: Id<'_storage'>,
+  storageId: string,
   name: string,
   contentType: string,
   size: number,
@@ -213,7 +229,8 @@ export async function uploadSupportFile(options: {
 }): Promise<SupportAttachment> {
   const { client, userId, ticketId, file } = options;
   if (file.size > MAX_ATTACHMENT_BYTES) throw new Error('That file is larger than 10 MB.');
-  if (file.type && !ALLOWED_ATTACHMENT_TYPES.includes(file.type)) {
+  const contentType = supportFileContentType(file);
+  if (!ALLOWED_ATTACHMENT_TYPES.includes(contentType)) {
     throw new Error('Choose an image, PDF or text file.');
   }
   const { uploadFile } = await import('./media');
@@ -223,14 +240,14 @@ export async function uploadSupportFile(options: {
     'support-attachments',
     file.name,
     await file.arrayBuffer(),
-    file.type || 'application/octet-stream',
+    contentType,
   );
   return storeAttachment(
     client,
     ticketId,
     uploaded.path,
     file.name,
-    file.type || 'application/octet-stream',
+    contentType,
     file.size,
   );
 }

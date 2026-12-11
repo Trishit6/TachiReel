@@ -8,7 +8,14 @@ import {
   iso,
 } from "./lib/guards";
 import { normalizeUsername, RESERVED_USERNAMES, USERNAME_PATTERN } from "./lib/usernames";
-import { convexStorageId, mediaUrl, requireOwnedUpload, uploadForStorageId } from "./lib/storage";
+import {
+  b2UploadForObjectKey,
+  convexStorageId,
+  requireOwnedB2Upload,
+  uploadForStorageId,
+} from "./lib/storage";
+import { isB2ObjectKey } from "./lib/mediaPolicy";
+import { internal } from "./_generated/api";
 
 /**
  * Profile reads and completion. The `users` table is the profile: reads are
@@ -159,60 +166,80 @@ export const completeProfile = mutation({
   },
 });
 
+/** True when a post or support attachment still points at this media key. */
+async function mediaStillReferenced(ctx: any, key: string): Promise<boolean> {
+  const post =
+    (await ctx.db
+      .query("posts")
+      .withIndex("by_media_storage_id", (q: any) => q.eq("media_storage_id", key))
+      .first()) ??
+    (await ctx.db
+      .query("posts")
+      .withIndex("by_thumbnail_storage_id", (q: any) => q.eq("thumbnail_storage_id", key))
+      .first());
+  if (post) return true;
+  return Boolean(
+    await ctx.db
+      .query("support_ticket_attachments")
+      .withIndex("by_storage_id", (q: any) => q.eq("storage_id", key))
+      .first(),
+  );
+}
+
 /**
- * Set the caller's avatar to a verified Convex storage upload.
+ * Delete the replaced avatar once nothing else references it. New avatars are
+ * B2 objects (removed by the trusted cleanup action); pre-migration avatars
+ * still live in Convex storage and are deleted inline.
+ */
+async function releasePreviousAvatar(ctx: any, userId: any, previous: string): Promise<void> {
+  const anotherOwner = await ctx.db
+    .query("users")
+    .withIndex("by_avatar_storage_id", (q: any) => q.eq("avatar_storage_id", previous))
+    .first();
+  if (anotherOwner) return;
+  if (await mediaStillReferenced(ctx, previous)) return;
+
+  if (isB2ObjectKey(previous)) {
+    const upload = await b2UploadForObjectKey(ctx, previous);
+    if (
+      !upload ||
+      upload.bucket !== "avatars" ||
+      String(upload.user_id) !== String(userId)
+    ) {
+      return;
+    }
+    // Schedule the network delete; the mutation only removes the DB record.
+    await ctx.db.delete(upload._id);
+    await ctx.scheduler.runAfter(0, internal.b2.deleteObject, { objectKey: previous });
+    return;
+  }
+
+  const previousId = convexStorageId(previous);
+  if (!previousId) return;
+  const upload = await uploadForStorageId(ctx, previousId);
+  if (!upload || upload.bucket !== "avatars" || String(upload.user_id) !== String(userId)) {
+    return;
+  }
+  const metadata = await ctx.db.system.get("_storage", previousId);
+  if (metadata) await ctx.storage.delete(previousId);
+  await ctx.db.delete(upload._id);
+}
+
+/**
+ * Set the caller's avatar to a verified Backblaze B2 upload.
  */
 export const setAvatar = mutation({
-  args: { storageId: v.id("_storage") },
+  args: { key: v.string() },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
-    const upload = await requireOwnedUpload(ctx, user, String(args.storageId), "avatars");
-    const avatarUrl = await mediaUrl(ctx, String(upload.storageId));
-    if (!avatarUrl) throw new Error("The uploaded profile picture could not be found.");
+    const upload = await requireOwnedB2Upload(ctx, user, args.key, "avatars");
     const previous = user.avatar_storage_id;
     await ctx.db.patch(user._id, {
-      avatar_storage_id: upload.storageId,
+      avatar_storage_id: upload.object_key,
       avatar_url: undefined,
     });
-    if (previous && previous !== upload.storageId) {
-      const previousId = convexStorageId(previous);
-      const previousUpload = previousId ? await uploadForStorageId(ctx, previousId) : null;
-      const anotherAvatarOwner = previousId
-        ? await ctx.db
-            .query("users")
-            .filter((q: any) => q.eq(q.field("avatar_storage_id"), previousId))
-            .first()
-        : null;
-      const postReference = previousId
-        ? await ctx.db
-            .query("posts")
-            .filter((q: any) =>
-              q.or(
-                q.eq(q.field("media_storage_id"), previousId),
-                q.eq(q.field("thumbnail_storage_id"), previousId),
-              ),
-            )
-            .first()
-        : null;
-      const attachmentReference = previousId
-        ? await ctx.db
-            .query("support_ticket_attachments")
-            .withIndex("by_storage_id", (q: any) => q.eq("storage_id", previousId))
-            .first()
-        : null;
-      if (
-        previousId &&
-        previousUpload &&
-        previousUpload.bucket === "avatars" &&
-        String(previousUpload.user_id) === String(user._id) &&
-        !anotherAvatarOwner &&
-        !postReference &&
-        !attachmentReference
-      ) {
-        const metadata = await ctx.db.system.get("_storage", previousId);
-        if (metadata) await ctx.storage.delete(previousId);
-        await ctx.db.delete(previousUpload._id);
-      }
+    if (previous && previous !== upload.object_key) {
+      await releasePreviousAvatar(ctx, user._id, previous);
     }
     const updated = await ctx.db.get(user._id);
     return fullProfile(updated, await avatarUrlFor(ctx, updated));

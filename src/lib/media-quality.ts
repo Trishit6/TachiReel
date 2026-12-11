@@ -35,6 +35,43 @@ export function qualityLongEdge(quality: MediaQuality): number | null {
   return quality === 'original' ? null : LONG_EDGE[quality];
 }
 
+/** Convert a profile image to an app-supported JPEG before B2 upload. */
+export async function prepareAvatarForUpload(
+  asset: ImagePickerAsset,
+): Promise<ImagePickerAsset> {
+  try {
+    const context = ImageManipulator.manipulate(asset.uri);
+    context.resize({
+      width: 1024,
+      height: 1024,
+    });
+    const rendered = await context.renderAsync();
+    const result = await rendered.saveAsync({ compress: 0.85, format: SaveFormat.JPEG });
+
+    let fileSize: number | undefined;
+    if (Platform.OS !== 'web') {
+      try {
+        const { File } = await import('expo-file-system');
+        fileSize = new File(result.uri).size ?? undefined;
+      } catch {
+        fileSize = undefined;
+      }
+    }
+
+    return {
+      ...asset,
+      uri: result.uri,
+      width: result.width,
+      height: result.height,
+      fileName: `avatar-${Date.now()}.jpg`,
+      mimeType: 'image/jpeg',
+      fileSize,
+    };
+  } catch {
+    return asset;
+  }
+}
+
 /**
  * Resize + re-encode a photo for the selected quality preset. Videos are
  * returned untouched. Failures fall back to the untouched asset so a

@@ -2,15 +2,16 @@
 
 ## Project
 
-TachiReel is an Expo SDK 58 / React Native 0.88 / React 19 app using Expo Router.
-The authentication provider is Clerk; Convex is the application backend,
-database, and native file storage; Resend is used by trusted Convex functions
-for email. The short-video feature is **Reelyx**. All routes belong under
-`src/app/`; `App.tsx` and `index.ts` are unused template files.
+TachiReel is an Expo SDK 58 / React Native 0.88 / React 19 app using Expo
+Router and TypeScript. Clerk is the identity provider; Convex is the
+application backend and database; Backblaze B2 stores all media (avatars, post
+and Reelyx media, thumbnails, support attachments); Resend sends email from
+trusted Convex functions. The short-video feature is **Reelyx**. All routes
+belong under `src/app/`; `App.tsx` and `index.ts` are unused template files.
 
 ## Commands
 
-Use npm. Run these checks before completing application changes:
+Use npm. Before completing a change run:
 
 ```bash
 npm run lint
@@ -20,76 +21,98 @@ npx expo-doctor
 npx expo export --platform web
 ```
 
-Use `npx expo install <package>` for Expo app dependencies. `npm test` runs
-`node:test` files in `tests/`. Use `npx convex codegen` to regenerate the
-generated TypeScript bindings; it does not deploy functions. Deploy only to the
-intended Convex deployment after reviewing schema compatibility.
+- `npm test` runs `node --experimental-strip-types --test tests/*.test.ts`.
+  Run one file with `node --experimental-strip-types --test tests/routes.test.ts`.
+  Tests are excluded from `tsconfig.json`, import pure `.ts` modules with
+  explicit extensions, and do not use Jest. Only root `tests/*.test.ts` files
+  are picked up, so new tests must not be nested.
+- `npm start`, `npm run web|ios|android` first run
+  `scripts/free-dev-port.mjs`, which stops only a stale Expo/Metro process on
+  port 8081 (`EXPO_DEV_PORT` overrides). Use `npx expo start --clear` for
+  Metro cache errors.
+- Backend: `npm run backend:dev` (`convex dev`) selects a deployment, pushes
+  functions/schema, and regenerates bindings; `npm run backend:deploy`
+  publishes. `npx convex codegen` only regenerates bindings. Review schema
+  compatibility before deploying.
+- `npm run check:env` validates public URLs and reachability before a release
+  Android build; see `docs/ANDROID.md` for the APK/EAS flow.
 
 ## Architecture
 
 - `src/app/_layout.tsx` owns the provider stack: font gate, Clerk, Convex with
-  Clerk auth, theme, toast, session, auth routing, and the headerless router
-  stack. Theme consumers must remain below the root `ThemeProvider` during web
-  static rendering as well as native rendering.
-- `(tabs)/_layout.tsx` wraps app routes in `AppShell`; the mobile bottom
-  navigation includes direct Home, Discover, Inbox, Create, Reelyx, and Profile
-  destinations. `/support/articles/*` remains public.
-- `src/components/` contains shared UI and feature components.
-  `src/components/admin/` contains staff UI. Admin authorization must be
-  repeated inside every protected Convex function; client gates are not the
-  security boundary.
+  Clerk auth, theme, toast, session, and auth routing. Its first import must
+  remain `../lib/web-crypto-polyfill` (Hermes has no `crypto`).
+- `AuthRouter` centrally redirects guests and account states; `(tabs)/_layout`
+  wraps app routes in `AppShell` (desktop sidebar / mobile bottom nav) around a
+  `Slot`, not a Tabs navigator. `/support/articles/*` stays public.
+- Admin routes use `AdminProvider -> AdminGate -> AdminShell`; every protected
+  Convex function must repeat its own staff/permission check.
 - `src/theme/` owns the palette and `useTheme()` tokens. Web fonts are
-  preloaded in `src/app/+html.tsx`; native font loading remains in the root
-  layout.
-- `src/lib/` contains client data and integration helpers. `src/lib/convex.ts`
-  is the single Convex client; `session.tsx` combines Clerk identity with the
-  Convex profile; `routes.ts` owns typed route helpers; `media.ts` owns native
-  storage uploads and URL resolution.
-- `convex/schema.ts` is the application data model. Feature modules in
-  `convex/*.ts` expose typed queries, mutations, actions, and subscriptions.
-  Derive the acting user from `ctx.auth.getUserIdentity()` and resolve the
-  application profile server-side. Re-check ownership, account status,
-  blocking, privacy, and staff permissions for every sensitive operation.
-- New posts remain `sensitive_review_status: "pending"` and must only become
-  visible after moderation marks them `"safe"`.
+  preloaded in `src/app/+html.tsx`; native font loading stays in the root
+  layout. Do not call `useFonts` for text fonts on web.
+- `src/lib/` holds client data helpers. `convex.ts` is the single Convex client
+  (`backend`, `BackendClient`, `api`, `isDemoMode`); `session.tsx` combines
+  Clerk identity with the Convex profile; `routes.ts` owns typed route helpers;
+  `media.ts` owns uploads and URL resolution; `storage.ts` wraps
+  SecureStore/localStorage (never import `expo-secure-store` in screens).
+- `convex/schema.ts` is the data model; `convex/*.ts` expose queries,
+  mutations, and actions. Start handlers with `requireUser`/`requireUserOrNull`
+  from `convex/lib/guards.ts`, resolve the profile by Clerk subject, and
+  re-check ownership, account status, blocking, privacy, and staff permissions
+  server-side.
+- New posts remain `sensitive_review_status: "pending"` and become visible only
+  after moderation marks them `"safe"` (author/staff exceptions live in guards).
 
-## Convex media
+## Convex and media
 
-- New uploads use `ctx.storage.generateUploadUrl()`, raw HTTP POST, and a
-  follow-up authenticated mutation that stores the returned `Id<"_storage">`.
-- Validate the uploader, upload ownership, MIME allowlist, and file size in
-  Convex. New media references must be Convex storage IDs; do not treat legacy
-  object keys or external URLs as a fallback.
-- Resolve public profile pictures with `ctx.storage.getUrl()`. Convex storage
-  URLs are bearer-accessible; private post and support media must go through
-  the authenticated `/media` HTTP action and re-check access on every request.
-- Delete replaced or failed uploads only after checking that no profile, post,
-  thumbnail, or support attachment still references them.
-- Native file reads use `expo-file-system` `File(...).arrayBuffer()`; web uses
-  `Blob`/`File`. Keep browser globals guarded for React Native.
-- The upload endpoint has a two-minute request timeout. The app caps avatar
-  uploads at 5 MiB and post/Reelyx uploads at 50 MiB; do not claim unrestricted
-  video upload support.
+- Every uploaded file lives in Backblaze B2: avatars, post and Reelyx media,
+  thumbnails and support attachments. `convex/b2.ts` (`"use node"`) issues a
+  presigned PUT, then verifies the object with HEAD before the file can be
+  referenced. It requires `B2_KEY_ID`, `B2_APPLICATION_KEY`,
+  `B2_BUCKET_NAME`, `B2_REGION` (optional `B2_ENDPOINT`) in Convex env vars.
+- Every upload creates an owner-bound `media_uploads` record. Never trust an
+  object key as authorization; check the upload record, bucket, owner and
+  references server-side (`convex/lib/storage.ts`).
+- Reads go through the `/media` HTTP action (`convex/http.ts`). It re-checks
+  visibility, then proxies a one-minute presigned B2 GET. Avatars are the only
+  public objects; post/support media and fresh uploads require a signed-in
+  viewer. `ctx.storage.getUrl()` remains only for legacy Convex-storage rows.
+- Caps: avatars 5 MiB, support attachments 10 MiB, post/Reelyx 50 MiB. Upload
+  requests use a two-minute timeout; do not claim unrestricted video support.
+- Native reads use `expo-file-system` `File(...).arrayBuffer()`; web uses
+  `Blob`/`File`. Keep browser globals guarded. Delete failed or replaced
+  uploads only after confirming no profile, post, thumbnail, or support row
+  still references them.
 
 ## Auth, environment, and platforms
 
-- `EXPO_PUBLIC_CONVEX_URL`, `EXPO_PUBLIC_CONVEX_SITE_URL`,
-  `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`, and `EXPO_PUBLIC_APP_URL` are public
-  client values. Never place secrets in `EXPO_PUBLIC_*`.
-- Set `CLERK_JWT_ISSUER_DOMAIN`, `RESEND_API_KEY`, and other backend secrets in
-  Convex environment variables. The Clerk token template used by Convex is
-  named `convex`.
-- Without configured Clerk and Convex values, Preview mode does not persist
-  real account data and must never grant admin access.
-- Use `Platform.OS === "web"` or `typeof` guards around browser-only APIs.
-  Filter `null`/`undefined` from React Native Web style arrays.
-- Web output is static (`app.json`); Vercel must build with
-  `npx expo export --platform web` and serve `dist/`. Dynamic routes export
-  `generateMetadata`; client-only static routes export
-  `generateStaticParams` returning `[]`.
-- Keep reserved Expo web files named `+html.tsx` and `+not-found.tsx`.
-- Native folders are generated and gitignored. Configure native behavior in
-  `app.json` and config plugins, not generated folders.
+- Public client values: `EXPO_PUBLIC_CONVEX_URL`,
+  `EXPO_PUBLIC_CONVEX_SITE_URL` (required for private media),
+  `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`, `EXPO_PUBLIC_APP_URL`. Never put secrets
+  in `EXPO_PUBLIC_*`; Expo embeds them in bundles.
+- Server-only values go in Convex environment variables:
+  `CLERK_JWT_ISSUER_DOMAIN`, `APP_URL`, `RESEND_API_KEY`, `EMAIL_FROM`, and the
+  `B2_*` media settings. The Clerk JWT template used by Convex is `convex`.
+- Without Convex/Clerk values the app shows a backend-configuration screen or
+  Preview data; it must never grant admin access or persist real accounts.
+- Web output is static (`app.json`). Vercel builds with
+  `npx expo export --platform web` and serves `dist/` (gitignored; do not edit).
+  Dynamic routes export `generateMetadata`; client-only static routes export
+  `generateStaticParams` returning `[]`. Keep `+html.tsx`/`+not-found.tsx`.
+- Native folders are generated and gitignored; configure `app.json` and config
+  plugins, not `android/`/`ios/`.
+- `app.json` scheme is still `looply` while the brand is TachiReel; deep links
+  and Clerk callbacks depend on that value.
+
+## Gotchas
+
+- "Route not assignable" for an existing path usually means stale typed routes;
+  restart `expo start` or regenerate `.expo/types`.
+- `docs/convex-conventions.md` and `docs/convex-migration.md` predate the B2
+  post-media split; trust the code when they conflict.
+- React Native Web style arrays must not contain `null`/`undefined`; filter
+  them before passing to `PressableScale`, `ClayCard`, etc.
+- `convex/_generated/*` is codegen output; regenerate it, never hand-edit.
 
 ## Review and change discipline
 
@@ -100,10 +123,18 @@ not add fake data or success-shaped fallbacks for unavailable backend features.
 
 <!-- BEGIN:convex-agent-rules -->
 
-## Installed Convex API
+## This is NOT the Convex you know
 
-Before writing Convex code, read `node_modules/convex/docs/what-to-use-when.md`
-and the relevant guide under `node_modules/convex/docs/`. Installed-version
-documentation takes precedence over memory or older examples.
+<!-- prettier-ignore -->
+This version of Convex may differ from your training data: APIs, conventions and
+recommended components may all have changed. Before writing any Convex code,
+read `node_modules/convex/docs/what-to-use-when.md` first, then the relevant
+guide in `node_modules/convex/docs/`. They match the installed version.
 
+`node_modules/convex/docs/index.md` lists every page.
+
+`npx convex dev` adds this block back if it's removed, so commit it with your
+work.
+
+<!-- To turn this off, run npx convex ai-files disable. -->
 <!-- END:convex-agent-rules -->

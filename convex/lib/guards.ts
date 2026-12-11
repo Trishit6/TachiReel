@@ -1,5 +1,6 @@
 import { ConvexError } from "convex/values";
-import { mediaUrl } from "./storage";
+import { mediaUrl, publicMediaUrl } from "./storage";
+import { isB2ObjectKey } from "./mediaPolicy";
 
 /**
  * Shared access-control helpers for the content core.
@@ -130,14 +131,19 @@ export async function profileVisibleTo(ctx: any, viewer: UserDoc | null, profile
   return followsAccepted(ctx, viewer._id, profile._id);
 }
 
-/** The resolved avatar URL for a users document (storage id first). */
+/**
+ * The resolved avatar URL for a users document.
+ *
+ * New avatars are private Backblaze objects served through the public avatar
+ * route; rows written before the B2 migration still point at a Convex storage
+ * id and keep working through the legacy resolver.
+ */
 export async function avatarUrlFor(ctx: any, user: UserDoc): Promise<string | null> {
   if (!user) return null;
-  if (user.avatar_storage_id) {
-    const url = await mediaUrl(ctx, user.avatar_storage_id);
-    if (url) return url;
-  }
-  return null;
+  const value = user.avatar_storage_id;
+  if (!value) return null;
+  if (isB2ObjectKey(value)) return publicMediaUrl(value);
+  return await mediaUrl(ctx, value);
 }
 
 /** Minimal author projection shared by posts/comments/reelyx rows. */

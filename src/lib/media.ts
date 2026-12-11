@@ -1,15 +1,22 @@
 import { Platform } from 'react-native';
 import type { ImagePickerAsset } from 'expo-image-picker';
 import type { Id } from '../../convex/_generated/dataModel';
-import { isB2ObjectKey } from '../../convex/lib/mediaPolicy';
+import {
+  AVATAR_MAX_BYTES,
+  POST_MAX_BYTES,
+  isAllowedMediaType,
+  isB2ObjectKey,
+  maxBytesForBucket,
+  type MediaBucket,
+} from '../../convex/lib/mediaPolicy';
 import { api, backend, isConvexConfigured, type BackendClient } from './convex';
 
-export type MediaBucket = 'avatars' | 'post-media' | 'support-attachments';
-const PRIVATE_MEDIA_REFERENCE = 'tachireel-private-media:';
-export const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
-const MAX_SUPPORT_BYTES = 10 * 1024 * 1024;
+export type { MediaBucket } from '../../convex/lib/mediaPolicy';
 
-/** Upload directly to a one-shot Convex storage URL and resolve stored IDs. */
+const PRIVATE_MEDIA_REFERENCE = 'tachireel-private-media:';
+export const MAX_AVATAR_BYTES = AVATAR_MAX_BYTES;
+
+/** Upload directly to Backblaze B2 through the Convex upload actions. */
 export const isMediaConfigured = isConvexConfigured;
 
 const MIME_EXTENSIONS: Record<string, string> = {
@@ -25,7 +32,7 @@ const MIME_EXTENSIONS: Record<string, string> = {
   'text/plain': 'txt',
 };
 
-export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = POST_MAX_BYTES;
 
 /** Thrown when a caller aborts an in-flight upload. */
 export class UploadCancelledError extends Error {
@@ -57,17 +64,9 @@ export function fileExtension(asset: ImagePickerAsset): string {
 export function validateAsset(asset: ImagePickerAsset): string | null {
   if (asset.fileSize != null && asset.fileSize > MAX_UPLOAD_BYTES) return 'That file is larger than 50 MB. Choose a smaller one.';
   const type = assetContentType(asset);
-  const allowed = [
-    'image/jpeg',
-    'image/png',
-    'image/webp',
-    'image/heic',
-    'image/heif',
-    'video/mp4',
-    'video/quicktime',
-    'video/webm',
-  ];
-  if (!allowed.includes(type)) return 'Choose a JPG, PNG, WebP, HEIC, HEIF, MP4, MOV or WebM file.';
+  if (!isAllowedMediaType('post-media', type)) {
+    return 'Choose a JPG, PNG, WebP, HEIC, HEIF, MP4, MOV or WebM file.';
+  }
   return null;
 }
 
@@ -80,6 +79,8 @@ function assetContentType(asset: ImagePickerAsset): string {
     jpeg: 'image/jpeg',
     png: 'image/png',
     webp: 'image/webp',
+    heic: 'image/heic',
+    heif: 'image/heif',
     mp4: 'video/mp4',
     mov: 'video/quicktime',
     webm: 'video/webm',
@@ -89,7 +90,7 @@ function assetContentType(asset: ImagePickerAsset): string {
 
 export function validateAvatarAsset(asset: ImagePickerAsset): string | null {
   const contentType = assetContentType(asset);
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(contentType)) {
+  if (!isAllowedMediaType('avatars', contentType)) {
     return 'Choose a JPG, PNG or WebP image.';
   }
   if (asset.fileSize != null && asset.fileSize > MAX_AVATAR_BYTES) {
@@ -100,9 +101,8 @@ export function validateAvatarAsset(asset: ImagePickerAsset): string | null {
 
 /**
  * Read the bytes to send. React Native's fetch cannot serialize a Blob body
- * reliably, so
- * native keeps the ArrayBuffer from `expo-file-system`'s File. Web sends the
- * Blob/File directly.
+ * reliably, so native keeps the ArrayBuffer from `expo-file-system`'s File.
+ * Web sends the Blob/File directly.
  */
 export async function readAssetBody(asset: ImagePickerAsset): Promise<Blob | ArrayBuffer> {
   if (Platform.OS === 'web') {
@@ -126,23 +126,6 @@ export async function readAssetBody(asset: ImagePickerAsset): Promise<Blob | Arr
 function requireMediaClient(client: BackendClient | null): BackendClient {
   if (!client) throw new Error('Connect a Convex project in .env to use media storage.');
   return client;
-}
-
-/** Ask the backend for a one-time Convex upload URL. */
-export async function createUploadUrl(
-  client: BackendClient | null,
-  bucket: MediaBucket = 'post-media',
-  _path?: string,
-  contentType?: string,
-): Promise<{ url: string; uploadId: Id<'media_uploads'> }> {
-  const active = requireMediaClient(client);
-  const resolvedType = (contentType ?? 'application/octet-stream').toLowerCase();
-  const result = (await active.mutation(api.media.createUploadUrl, {
-    bucket,
-    contentType: resolvedType,
-  })) as { uploadUrl: string; uploadId: Id<'media_uploads'> };
-  if (!result?.uploadUrl || !result?.uploadId) throw new Error('Could not create an upload link.');
-  return { url: result.uploadUrl, uploadId: result.uploadId };
 }
 
 /** Resolve storage ids to readable URLs, skipping ids the caller may not see. */
@@ -176,7 +159,19 @@ export function privateMediaUrl(storageId: string): string {
 
 export function isPrivateMediaUrl(url: string | null | undefined): boolean {
   const siteUrl = process.env.EXPO_PUBLIC_CONVEX_SITE_URL?.trim().replace(/\/+$/, '');
-  return Boolean(url && siteUrl && url.startsWith(`${siteUrl}/media?`));
+  if (!url || !siteUrl) return false;
+  const marker = `${siteUrl}/media?storageId=`;
+  if (!url.startsWith(marker)) return false;
+  // //media serves avatars to signed-out viewers; every other object needs the
+  // caller's token, so only those are fetched with an Authorization header.
+  const raw = url.slice(marker.length).split('&')[0];
+  let key = raw;
+  try {
+    key = decodeURIComponent(raw);
+  } catch {
+    // A malformed key stays on the private path and fails server-side.
+  }
+  return !key.startsWith('avatars/');
 }
 
 export async function openPrivateMedia(
@@ -226,7 +221,7 @@ export async function createSignedUrl(
   return url;
 }
 
-/** Delete uploaded objects. `ids` are Convex storage ids (uploads return them). */
+/** Delete uploaded objects. `ids` are B2 object keys (uploads return them). */
 export async function deleteMedia(
   client: BackendClient | null,
   _bucket: MediaBucket,
@@ -241,7 +236,9 @@ export async function deleteMedia(
         await active.action(api.b2.deleteUpload, { objectKey: storageId });
         return;
       }
-      await active.mutation(api.media.deleteStorage, { storageId: storageId as Id<'_storage'> });
+      // Legacy Convex-storage cleanup for files written before the B2 move.
+      const legacy = /^[A-Za-z0-9_-]+$/.test(storageId) ? (storageId as Id<'_storage'>) : null;
+      if (legacy) await active.mutation(api.media.deleteLegacyStorage, { storageId: legacy });
     }),
   );
 }
@@ -281,55 +278,27 @@ export async function deleteOrphanedMedia(
   _client: BackendClient | null,
   _keys: string[],
 ): Promise<OrphanDeleteResult> {
-  throw new Error('Orphan cleanup is not available on the Convex backend yet. Use deleteMedia with storage ids.');
+  throw new Error('Orphan cleanup is not available on the Convex backend yet. Use deleteMedia with object keys.');
 }
 
-/** Point the signed-in user's avatar at an uploaded storage object. */
+/** Point the signed-in user's avatar at a verified B2 upload. */
 export async function setAvatar(
   client: BackendClient | null,
   storageId: string,
 ): Promise<{ avatar_url: string }> {
   const active = requireMediaClient(client);
-  const profile = await active.mutation(api.profiles.setAvatar, {
-    storageId: storageId as Id<'_storage'>,
-  });
+  const profile = await active.mutation(api.profiles.setAvatar, { key: storageId });
   return { avatar_url: profile.avatar_url ?? '' };
 }
 
 /**
- * Insert the post document for a finished upload. The post starts
- * `sensitive_review_status: 'pending'` on the server, so it stays invisible in
- * feeds until a staff moderation step flips it to `'safe'`.
- */
-export async function savePostMedia(
-  client: BackendClient | null,
-  args: {
-    caption: string;
-    mediaType: 'image' | 'video';
-    mediaStorageId: string;
-    thumbnailStorageId?: string | null;
-    topic?: string | null;
-  },
-): Promise<string> {
-  const active = requireMediaClient(client);
-  const postId: string = await active.mutation(api.media.savePostMedia, {
-    caption: args.caption,
-    mediaType: args.mediaType,
-    mediaStorageId: args.mediaStorageId as Id<'_storage'>,
-    thumbnailStorageId: args.thumbnailStorageId ? args.thumbnailStorageId as Id<'_storage'> : undefined,
-    topic: args.topic ?? undefined,
-  });
-  return postId;
-}
-
-/**
- * POST a file body to the Convex upload URL with progress + cancellation.
+ * POST a file body to a presigned upload URL with progress + cancellation.
  *
  * `fetch` cannot report request-body progress on React Native, so the actual
  * transfer uses XMLHttpRequest (available in both Hermes and browsers) and
  * falls back to fetch where XHR is unavailable.
  */
-/** Convex caps upload POSTs at two minutes; keep the client just under it. */
+/** Backblaze uploads are short-lived; keep the client just under the link TTL. */
 export const UPLOAD_TIMEOUT_MS = 120_000;
 
 function postObject(
@@ -337,7 +306,7 @@ function postObject(
   body: Blob | ArrayBuffer,
   contentType: string,
   options: UploadOptions = {},
-  method: 'POST' | 'PUT' = 'POST',
+  method: 'POST' | 'PUT' = 'PUT',
   timeoutMs = UPLOAD_TIMEOUT_MS,
 ): Promise<string> {
   if (options.signal?.aborted) return Promise.reject(new UploadCancelledError());
@@ -407,60 +376,46 @@ function postObject(
   });
 }
 
+function bodySize(body: Blob | ArrayBuffer): number {
+  return body instanceof ArrayBuffer ? body.byteLength : body.size;
+}
+
+function sizeProblem(bucket: MediaBucket): string {
+  if (bucket === 'avatars') return 'Profile pictures must be 5 MB or smaller.';
+  return `Files must be ${Math.floor(maxBytesForBucket(bucket) / (1024 * 1024))} MB or smaller.`;
+}
 
 /**
- * Upload: get a one-shot URL from the backend, POST the raw body,
- * return the Convex storage id. The id is the new "path" every consumer
- * stores (media_key, avatar reference, attachment reference).
+ * Get a presigned PUT from the Convex action, upload directly to the private
+ * B2 bucket, then verify the object with a HEAD before returning its key.
  */
-async function uploadBody(
+async function uploadB2Body(
   client: BackendClient | null,
   bucket: MediaBucket,
   body: Blob | ArrayBuffer,
   contentType: string,
   options: UploadOptions,
-): Promise<{ storageId: Id<'_storage'>; contentType: string }> {
+): Promise<{ objectKey: string; contentType: string }> {
   const active = requireMediaClient(client);
-  const { url, uploadId } = await createUploadUrl(active, bucket, '', contentType);
-  let storageId: Id<'_storage'> | undefined;
-  try {
-    const response = await postObject(url, body, contentType, options);
-    const parsed: unknown = JSON.parse(response);
-    if (
-      typeof parsed !== 'object' ||
-      parsed === null ||
-      !('storageId' in parsed) ||
-      typeof parsed.storageId !== 'string'
-    ) {
-      throw new Error('The upload service returned an invalid storage ID.');
-    }
-    storageId = parsed.storageId as Id<'_storage'>;
-  } catch (error) {
-    try {
-      await active.mutation(api.media.discardUpload, { uploadId });
-    } catch (cleanupError) {
-      throw new AggregateError(
-        [error, cleanupError],
-        'The upload failed before it could be confirmed, and Convex could not clean up the upload record.',
-      );
-    }
-    throw new Error('Could not confirm the uploaded file with Convex.', { cause: error });
+  const type = contentType.toLowerCase();
+  if (!isAllowedMediaType(bucket, type)) {
+    throw new Error('This file type is not supported for that upload.');
   }
+  const size = bodySize(body);
+  if (size <= 0) throw new Error('That file is empty.');
+  if (size > maxBytesForBucket(bucket)) throw new Error(sizeProblem(bucket));
+  if (options.signal?.aborted) throw new UploadCancelledError();
+
+  const begun = await active.action(api.b2.createUpload, { bucket, contentType: type, size });
   try {
-    if (options.signal?.aborted) throw new UploadCancelledError();
-    await active.mutation(api.media.registerUpload, { uploadId, storageId });
-    return { storageId, contentType };
+    await postObject(begun.uploadUrl, body, type, options, 'PUT');
+    const confirmed = await active.action(api.b2.confirmUpload, { uploadId: begun.uploadId });
+    return { objectKey: confirmed.objectKey, contentType: confirmed.contentType };
   } catch (error) {
     try {
-      await active.mutation(api.media.discardUpload, {
-        uploadId,
-        ...(storageId ? { storageId } : {}),
-      });
-    } catch (cleanupError) {
-      throw new AggregateError(
-        [error, cleanupError],
-        'The upload failed and Convex could not confirm cleanup.',
-      );
+      await active.action(api.b2.deleteUpload, { objectKey: begun.objectKey });
+    } catch {
+      // Keep the original error; an unconfirmed upload cannot be referenced.
     }
     throw error;
   }
@@ -469,80 +424,32 @@ async function uploadBody(
 export async function uploadFile(
   client: BackendClient | null,
   _userId: string,
-  _bucket: MediaBucket = 'post-media',
+  bucket: MediaBucket = 'post-media',
   _path = '',
   body: Blob | ArrayBuffer,
   contentType: string,
   options: UploadOptions = {},
-): Promise<{ path: Id<'_storage'>; contentType: string }> {
-  const uploaded = await uploadBody(client, _bucket, body, contentType, options);
-  return { path: uploaded.storageId, contentType: uploaded.contentType };
-}
-
-/**
- * New post and Reelyx media goes straight to Backblaze B2. The Convex action
- * issues a presigned PUT, then verifies the object with a HEAD before the post
- * is allowed to reference it.
- */
-async function uploadB2PostAsset(
-  client: BackendClient | null,
-  asset: ImagePickerAsset,
-  options: UploadOptions,
 ): Promise<{ path: string; contentType: string }> {
-  const active = requireMediaClient(client);
-  const contentType = assetContentType(asset);
-  if (!contentType) throw new Error('Could not determine the selected file type.');
-  const body = await readAssetBody(asset);
-  const size = body instanceof ArrayBuffer ? body.byteLength : body.size;
-  if (!size) throw new Error('That file is empty.');
-  if (size > MAX_UPLOAD_BYTES) throw new Error('That file is larger than 50 MB. Choose a smaller one.');
-  if (options.signal?.aborted) throw new UploadCancelledError();
-
-  const begun = await active.action(api.b2.createUpload, { contentType, size });
-  try {
-    await postObject(begun.uploadUrl, body, contentType, options, 'PUT');
-    const confirmed = await active.action(api.b2.confirmUpload, { uploadId: begun.uploadId });
-    return { path: confirmed.objectKey, contentType: confirmed.contentType };
-  } catch (error) {
-    try {
-      await active.action(api.b2.deleteUpload, { objectKey: begun.objectKey });
-    } catch {
-      // Keep the original error; an unconfirmed record cannot be posted.
-    }
-    throw error;
-  }
+  const uploaded = await uploadB2Body(client, bucket, body, contentType, options);
+  return { path: uploaded.objectKey, contentType: uploaded.contentType };
 }
 
 export async function uploadAsset(
   client: BackendClient | null,
   _userId: string,
   asset: ImagePickerAsset,
-  _bucket: MediaBucket = 'post-media',
+  bucket: MediaBucket = 'post-media',
   options: UploadOptions = {},
-): Promise<{ path: string; contentType: string; provider: 'convex' | 'b2' }> {
+): Promise<{ path: string; contentType: string; provider: 'b2' }> {
   const contentType = assetContentType(asset);
   if (!contentType) throw new Error('Could not determine the selected file type.');
-  if (_bucket === 'avatars') {
+  if (bucket === 'avatars') {
     const problem = validateAvatarAsset(asset);
     if (problem) throw new Error(problem);
   }
-
-  // Post and Reelyx media are stored in Backblaze B2. Avatars and support
-  // attachments stay on Convex File Storage.
-  if (_bucket === 'post-media') {
-    const uploaded = await uploadB2PostAsset(client, asset, options);
-    return { ...uploaded, provider: 'b2' };
-  }
-
   const body = await readAssetBody(asset);
-  const size = body instanceof ArrayBuffer ? body.byteLength : body.size;
-  const maxBytes = _bucket === 'avatars' ? MAX_AVATAR_BYTES : MAX_SUPPORT_BYTES;
-  if (size > maxBytes) {
-    throw new Error(_bucket === 'avatars' ? 'Profile pictures must be 5 MB or smaller.' : `Files must be ${Math.floor(maxBytes / (1024 * 1024))} MB or smaller.`);
-  }
-  if (options.signal?.aborted) throw new UploadCancelledError();
-  const uploaded = await uploadBody(client, _bucket, body, contentType, options);
-  return { path: String(uploaded.storageId), contentType: uploaded.contentType, provider: 'convex' };
+  const uploaded = await uploadB2Body(client, bucket, body, contentType, options);
+  return { path: uploaded.objectKey, contentType: uploaded.contentType, provider: 'b2' };
 }
 
 /**
@@ -570,9 +477,8 @@ const AVATAR_CACHE_MS = 5 * 60 * 1000;
 /**
  * Resolve the value stored on a profile to a displayable URL.
  *
- * New rows hold the Convex storage id (a bare string). Old rows may hold full
- * http(s) URLs (legacy Convex signed URLs or external demo images) — those are
- * returned as-is, local picker URIs are returned as-is too.
+ * New rows hold a B2 object key (a bare string) or a full avatar URL; old rows
+ * may hold a Convex storage id. Local picker URIs are returned as-is too.
  */
 export function avatarStorageIdFromStored(value: string | null | undefined): string | null {
   if (!value) return null;
@@ -580,8 +486,8 @@ export function avatarStorageIdFromStored(value: string | null | undefined): str
   return value || null;
 }
 
-// Kept for compatibility with the old export surface; with Convex the stored
-// value either is a storage id (handled above) or a direct URL.
+// Kept for compatibility with the old export surface; the stored value either
+// is an object key (handled above) or a direct URL.
 export const avatarPathFromStored = avatarStorageIdFromStored;
 
 type AvatarRequest = {
@@ -639,7 +545,7 @@ function flushAvatarQueue(): void {
   }
 }
 
-/** Resolve an avatar storage id on read. Requests are deduplicated and batched. */
+/** Resolve an avatar object key on read. Requests are deduplicated and batched. */
 export function resolveAvatarUrl(
   value: string | null | undefined,
   client: BackendClient | null = backend,

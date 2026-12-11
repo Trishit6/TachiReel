@@ -8,9 +8,10 @@ TachiReel is a React Native social app built with Expo SDK 58 and Expo Router.
 - **Client:** React Native, Expo Router, TypeScript, Clerk Expo authentication.
 - **Backend and database:** Convex, with Clerk identity verified in Convex
   functions.
-- **Media:** Convex native file storage. New uploads use authenticated,
-  owner-bound storage IDs; private posts and support attachments are delivered
-  through the authenticated Convex `/media` HTTP action.
+- **Media:** Backblaze B2 object storage for avatars, posts, Reelyx video,
+  thumbnails and support attachments. Convex stores metadata and ownership;
+  private objects are delivered through the authenticated Convex `/media`
+  action, which proxies short-lived signed B2 URLs.
 - **Email:** Resend from trusted Convex server functions. Its API key belongs in
   Convex environment variables, never in the app.
 - **Web deployment:** static Expo export served by Vercel.
@@ -48,17 +49,24 @@ mode and cannot save real account data.
 
 ## Media and privacy
 
-The client requests a short-lived URL using Convex's native storage API, uploads
-the file, and registers the returned storage ID through an authenticated
-mutation. Profile pictures are limited to 5 MiB; post and Reelyx media are
-limited to 50 MiB. Convex upload requests have a two-minute timeout, and the
-application intentionally caps large media rather than claiming unlimited video
-support.
+The client asks a Convex action for a short-lived presigned PUT, uploads directly
+to a private Backblaze B2 bucket, then asks the action to verify the object with
+a HEAD request before a post or profile can reference it. Convex keeps an
+owner-bound `media_uploads` row for every file. The B2 application key never
+reaches the client. Profile pictures are limited to 5 MiB; support attachments
+to 10 MiB; post and Reelyx media to 50 MiB. Uploads use a two-minute timeout, and
+the application intentionally caps large media rather than claiming unlimited
+video support.
 
-Convex storage URLs are bearer-accessible. The app only returns them directly
-for public profile pictures. Private posts and support files are delivered by
-the authenticated `/media` action, which rechecks the caller's Clerk identity,
-visibility, ownership, staff permission, and block state.
+Objects are never exposed by their key. Reads go through the `/media` action,
+which rechecks the caller's Clerk identity, visibility, ownership, staff
+permission, and block state, then proxies a one-minute signed B2 GET. Public
+profile pictures are the only unauthenticated media.
+
+The bucket must stay private and allow browser CORS for `PUT` from the web app
+origin so presigned uploads work; native uploads do not need CORS. Set
+`B2_KEY_ID`, `B2_APPLICATION_KEY`, `B2_BUCKET_NAME`, `B2_REGION` (and optionally
+`B2_ENDPOINT`) only on the Convex deployment.
 
 Posts remain hidden until moderation marks them safe. Teen account privacy is
 enforced by Convex, not only by the client. Never loosen backend authorization

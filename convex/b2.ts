@@ -7,15 +7,17 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import {
   extensionForType,
-  isAllowedPostType,
+  isAllowedMediaType,
   isB2ObjectKey,
-  POST_MAX_BYTES,
+  maxBytesForBucket,
+  type MediaBucket,
 } from "./lib/mediaPolicy";
 
 /**
- * Backblaze B2 storage for new post and Reelyx media.
+ * Backblaze B2 object storage for every uploaded file: avatars, post and
+ * Reelyx media, thumbnails and support attachments.
  *
- * The client never sees the application key: it asks this action for a
+ * The client never sees the application key. It asks this action for a
  * short-lived presigned PUT, uploads directly to B2, then asks this action to
  * verify the object with a HEAD request. Database ownership records are kept
  * in the V8 functions in convex/media.ts.
@@ -23,6 +25,8 @@ import {
  * Configure the deployment (never the client) with:
  *   B2_KEY_ID, B2_APPLICATION_KEY, B2_BUCKET_NAME, B2_REGION
  * Optional: B2_ENDPOINT (defaults to https://s3.<region>.backblazeb2.com).
+ * The bucket must stay private; reads go through the authenticated /media
+ * proxy, which re-checks authorization before signing a one-minute GET URL.
  */
 
 type B2Config = {
@@ -43,7 +47,7 @@ function required(name: string): string {
   return value;
 }
 
-function b2Config(): B2Config {
+export function b2Config(): B2Config {
   const region = required("B2_REGION");
   if (!/^[a-z0-9-]+$/.test(region)) throw new ConvexError("B2_REGION is not a valid region.");
   const bucket = required("B2_BUCKET_NAME");
@@ -68,7 +72,7 @@ function randomKey(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function awsFor(config: B2Config): AwsClient {
+export function awsFor(config: B2Config): AwsClient {
   return new AwsClient({
     accessKeyId: config.keyId,
     secretAccessKey: config.appKey,
@@ -77,12 +81,12 @@ function awsFor(config: B2Config): AwsClient {
   });
 }
 
-function objectUrl(config: B2Config, objectKey: string): string {
+export function objectUrl(config: B2Config, objectKey: string): string {
   const encodedKey = objectKey.split("/").map((part) => encodeURIComponent(part)).join("/");
   return `${config.endpoint}/${encodeURIComponent(config.bucket)}/${encodedKey}`;
 }
 
-async function presign(
+export async function presign(
   config: B2Config,
   method: "PUT" | "GET",
   objectKey: string,
@@ -100,6 +104,11 @@ async function presign(
 /** Ask for a presigned upload URL and an owner-bound pending upload record. */
 export const createUpload = action({
   args: {
+    bucket: v.union(
+      v.literal("avatars"),
+      v.literal("post-media"),
+      v.literal("support-attachments"),
+    ),
     contentType: v.string(),
     size: v.number(),
   },
@@ -115,9 +124,10 @@ export const createUpload = action({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new ConvexError("UNAUTHENTICATED");
 
+    const bucket = args.bucket as MediaBucket;
     const contentType = args.contentType.trim().toLowerCase();
-    if (!isAllowedPostType(contentType)) throw new ConvexError("MEDIA_TYPE_NOT_ALLOWED");
-    if (!Number.isFinite(args.size) || args.size <= 0 || args.size > POST_MAX_BYTES) {
+    if (!isAllowedMediaType(bucket, contentType)) throw new ConvexError("MEDIA_TYPE_NOT_ALLOWED");
+    if (!Number.isFinite(args.size) || args.size <= 0 || args.size > maxBytesForBucket(bucket)) {
       throw new ConvexError("MEDIA_TOO_LARGE");
     }
 
@@ -127,9 +137,10 @@ export const createUpload = action({
     if (!user) throw new ConvexError("UNAUTHENTICATED");
 
     const config = b2Config();
-    const objectKey = `post-media/${user._id}/${randomKey()}.${extensionForType(contentType)}`;
+    const objectKey = `${bucket}/${user._id}/${randomKey()}.${extensionForType(contentType)}`;
     const uploadId = (await ctx.runMutation(internal.media.beginB2Upload, {
       userId: user._id,
+      bucket,
       contentType,
       size: args.size,
       objectKey,
@@ -161,7 +172,7 @@ export const confirmUpload = action({
     const upload = (await ctx.runQuery(internal.media.b2UploadForConfirm, {
       uploadId: args.uploadId,
       userId: user._id,
-    })) as { object_key?: string; content_type: string } | null;
+    })) as { object_key?: string; content_type: string; bucket: MediaBucket } | null;
     if (!upload?.object_key) throw new ConvexError("MEDIA_UPLOAD_EXPIRED");
 
     const config = b2Config();
@@ -171,7 +182,7 @@ export const confirmUpload = action({
     if (!head.ok) throw new ConvexError("MEDIA_UPLOAD_NOT_FOUND");
 
     const size = Number(head.headers.get("content-length") ?? 0);
-    if (!Number.isFinite(size) || size <= 0 || size > POST_MAX_BYTES) {
+    if (!Number.isFinite(size) || size <= 0 || size > maxBytesForBucket(upload.bucket)) {
       throw new ConvexError("MEDIA_TOO_LARGE");
     }
     const storedType = (head.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
@@ -188,7 +199,7 @@ export const confirmUpload = action({
   },
 });
 
-/** Remove an abandoned or failed B2 upload when no post references it. */
+/** Remove an abandoned or failed B2 upload when nothing references it. */
 export const deleteUpload = action({
   args: { objectKey: v.string() },
   returns: v.null(),
@@ -220,6 +231,26 @@ export const deleteUpload = action({
       throw new ConvexError("MEDIA_DELETE_FAILED");
     }
     await ctx.runMutation(internal.media.removeB2UploadRecord, { uploadId: upload._id });
+    return null;
+  },
+});
+
+/**
+ * Trusted cleanup used after a profile avatar is replaced or a post is
+ * deleted. The calling mutation already verified ownership and references.
+ */
+export const deleteObject = internalAction({
+  args: { objectKey: v.string() },
+  returns: v.null(),
+  handler: async (_ctx, args): Promise<null> => {
+    if (!isB2ObjectKey(args.objectKey)) return null;
+    const config = b2Config();
+    const response = await awsFor(config).fetch(objectUrl(config, args.objectKey), {
+      method: "DELETE",
+    });
+    if (!response.ok && response.status !== 404) {
+      throw new ConvexError("MEDIA_DELETE_FAILED");
+    }
     return null;
   },
 });

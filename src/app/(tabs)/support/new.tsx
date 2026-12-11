@@ -25,6 +25,7 @@ import {
   type SupportCategory,
 } from '../../../lib/support';
 import { backend } from '../../../lib/convex';
+import { friendlyMediaError } from '../../../lib/media-errors';
 import { useTheme } from '../../../theme/theme';
 
 const CATEGORIES: { label: string; value: SupportCategory; icon: IconName }[] = [
@@ -86,7 +87,7 @@ export default function NewSupportTicketScreen() {
           if (item.file) await uploadSupportFile({ client: backend, userId, ticketId: ticket.id, file: item.file });
           else if (item.asset) await uploadSupportImageAsset({ client: backend, userId, ticketId: ticket.id, asset: item.asset });
         } catch (uploadError) {
-          uploadFailures.push(uploadError instanceof Error ? uploadError.message : `${item.name} could not be attached.`);
+          uploadFailures.push(friendlyMediaError(uploadError, `${item.name} could not be attached.`));
         }
       }
       router.push({ pathname: '/(tabs)/support/tickets/[id]', params: { id: ticket.id, uploadError: uploadFailures.join(' ') } });

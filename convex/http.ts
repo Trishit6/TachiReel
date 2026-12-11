@@ -37,14 +37,13 @@ http.route({
   method: "GET",
   handler: httpAction(async (ctx, request) => {
     const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return new Response("Unauthorized", { status: 401, headers: mediaHeaders() });
-
     const requested = new URL(request.url).searchParams.get("storageId");
-    const storageId = convexStorageId(requested);
     const range = request.headers.get("Range");
 
-    // Convex File Storage (avatars, support attachments, legacy posts).
+    // Legacy Convex File Storage (pre-B2 avatars, posts and attachments).
+    const storageId = convexStorageId(requested);
     if (storageId) {
+      if (!identity) return new Response("Unauthorized", { status: 401, headers: mediaHeaders() });
       const authorized = await ctx.runQuery(internal.media.authorizePrivateMedia, {
         storageId,
         subject: identity.subject,
@@ -70,7 +69,8 @@ http.route({
       return new Response(source.body, { status: source.status, headers });
     }
 
-    // Backblaze B2 (new post and Reelyx media).
+    // Backblaze B2. Avatars are public content; every other object needs an
+    // authenticated viewer and the server-side visibility check below.
     const objectKey = requested ?? "";
     if (!isB2ObjectKey(objectKey)) {
       return new Response("Not found", { status: 404, headers: mediaHeaders() });
@@ -78,7 +78,7 @@ http.route({
 
     const authorized = await ctx.runQuery(internal.media.authorizeB2Media, {
       objectKey,
-      subject: identity.subject,
+      subject: identity?.subject,
     });
     if (!authorized) return new Response("Not found", { status: 404, headers: mediaHeaders() });
 

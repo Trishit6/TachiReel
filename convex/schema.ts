@@ -16,8 +16,10 @@ export default defineSchema({
     username: v.optional(v.string()),
     display_name: v.optional(v.string()),
     avatar_url: v.optional(v.string()),
-    // Convex storage ID is the source of truth; avatar URLs are generated on reads.
-    avatar_storage_id: v.optional(v.id("_storage")),
+    // Backblaze B2 object key is the source of truth; avatar URLs are generated
+    // on reads. Pre-migration rows may still hold a Convex storage id, which the
+    // read path resolves as a legacy value.
+    avatar_storage_id: v.optional(v.string()),
     bio: v.optional(v.string()),
     date_of_birth: v.optional(v.string()),
     is_minor: v.optional(v.boolean()),
@@ -48,17 +50,19 @@ export default defineSchema({
     .index("by_clerk_user_id", ["clerk_user_id"])
     .index("by_username", ["username"])
     .index("by_account_status", ["account_status"])
-    .index("by_display_name", ["display_name"]),
+    .index("by_display_name", ["display_name"])
+    .index("by_avatar_storage_id", ["avatar_storage_id"]),
 
   posts: defineTable({
     author_id: v.id("users"),
     caption: v.string(),
     topic: v.optional(v.string()),
     media_type: v.union(v.literal("image"), v.literal("video")),
-    // String permits legacy object keys to remain readable during migration;
-    // every new write validates as a Convex storage ID in its mutation.
-    media_storage_id: v.union(v.id("_storage"), v.string()),
-    thumbnail_storage_id: v.optional(v.union(v.id("_storage"), v.string())),
+    // Backblaze B2 object key. Pre-migration rows may still hold a Convex
+    // storage id (also a string), which the read path resolves as a legacy
+    // value; new writes are validated as owned B2 keys.
+    media_storage_id: v.string(),
+    thumbnail_storage_id: v.optional(v.string()),
     // New posts are pending until a staff moderation step flips them to
     // "safe"; queries only ever expose "safe" posts.
     sensitive_review_status: v.union(
@@ -113,11 +117,11 @@ export default defineSchema({
     .index("by_comment", ["comment_id"])
     .index("by_user", ["user_id", "comment_id"]),
 
-  // The row carries a Convex storage id and attachment metadata.
+  // The row carries a Backblaze B2 object key (or a legacy Convex storage id).
   support_ticket_attachments: defineTable({
     ticket_id: v.id("support_tickets"),
     message_id: v.optional(v.id("support_ticket_messages")),
-    storage_id: v.union(v.id("_storage"), v.string()),
+    storage_id: v.string(),
     name: v.optional(v.string()),
     content_type: v.optional(v.string()),
     size: v.optional(v.number()),

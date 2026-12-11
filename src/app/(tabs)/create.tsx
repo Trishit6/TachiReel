@@ -20,6 +20,7 @@ import { readPreference, writePreference } from '../../lib/storage';
 import { api, backend } from '../../lib/convex';
 import { deleteMedia } from '../../lib/media';
 import { isUploadCancelled, uploadAsset, validateAsset } from '../../lib/upload';
+import { friendlyMediaError } from '../../lib/media-errors';
 import { DEFAULT_MEDIA_QUALITY, MEDIA_QUALITY_OPTIONS, prepareAssetForUpload, type MediaQuality } from '../../lib/media-quality';
 import { useTheme } from '../../theme/theme';
 
@@ -200,13 +201,14 @@ export default function CreateScreen() {
         setFeedback({
           tone: cleanupFailure ? 'error' : 'info',
           text: cleanupFailure
-            ? `Upload cancelled, but the file could not be cleaned up: ${cleanupFailure instanceof Error ? cleanupFailure.message : 'unknown cleanup error'}`
+            ? 'Upload cancelled, but the file could not be cleaned up. Please try again.'
             : 'Upload cancelled. Your media is still here when you are ready.',
         });
       } else {
-        const message = error instanceof Error ? error.message : 'Could not share this post. Please try again.';
+        const fallback = error instanceof Error ? error.message : 'Could not share this post. Please try again.';
+        const message = friendlyMediaError(error, fallback);
         setFeedback({ tone: 'error', text: cleanupFailure
-          ? `${message} The uploaded file could not be cleaned up: ${cleanupFailure instanceof Error ? cleanupFailure.message : 'unknown cleanup error'}`
+          ? `${message} The uploaded file could not be cleaned up.`
           : message });
       }
     } finally {

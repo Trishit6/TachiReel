@@ -16,6 +16,7 @@ import type * as follows from "../follows.js";
 import type * as guardian from "../guardian.js";
 import type * as http from "../http.js";
 import type * as lib_guards from "../lib/guards.js";
+import type * as lib_mediaCleanup from "../lib/mediaCleanup.js";
 import type * as lib_mediaPolicy from "../lib/mediaPolicy.js";
 import type * as lib_notifications from "../lib/notifications.js";
 import type * as lib_storage from "../lib/storage.js";
@@ -48,6 +49,7 @@ declare const fullApi: ApiFromModules<{
   guardian: typeof guardian;
   http: typeof http;
   "lib/guards": typeof lib_guards;
+  "lib/mediaCleanup": typeof lib_mediaCleanup;
   "lib/mediaPolicy": typeof lib_mediaPolicy;
   "lib/notifications": typeof lib_notifications;
   "lib/storage": typeof lib_storage;

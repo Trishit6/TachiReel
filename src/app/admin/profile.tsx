@@ -15,9 +15,10 @@ import {
 } from '../../lib/admin';
 import { useSession } from '../../lib/session';
 import { api, backend } from '../../lib/convex';
-import { deleteMedia, invalidateAvatarUrl, isUploadCancelled, uploadAsset, validateAvatarAsset } from '../../lib/upload';
+import { deleteMedia, invalidateAvatarUrl, uploadAsset, validateAvatarAsset } from '../../lib/upload';
+import { friendlyMediaError } from '../../lib/media-errors';
+import { prepareAvatarForUpload } from '../../lib/media-quality';
 import { useTheme } from '../../theme/theme';
-import type { Id } from '../../../convex/_generated/dataModel';
 
 const USERNAME_PATTERN = /^[A-Za-z0-9._]{3,30}$/;
 
@@ -64,42 +65,64 @@ export default function AdminProfileScreen() {
     setUploadProgress(0);
     const controller = new AbortController();
     uploadController.current = controller;
-    let uploadedPath: Id<'_storage'> | null = null;
-    let avatarSaved = false;
+    let uploadedPath: string | null = null;
     try {
       if (avatar) {
         setUploading(true);
-        const uploaded = await uploadAsset(client, userId, avatar, 'avatars', {
-          signal: controller.signal,
-          onProgress: setUploadProgress,
-        });
-        // Avatars stay on Convex storage, so this path is always a storage id.
-        uploadedPath = uploaded.path as Id<'_storage'>;
-        setUploading(false);
+        try {
+          const preparedAvatar = await prepareAvatarForUpload(avatar);
+          const uploaded = await uploadAsset(client, userId, preparedAvatar, 'avatars', {
+            signal: controller.signal,
+            onProgress: setUploadProgress,
+          });
+          uploadedPath = uploaded.path;
+        } catch (uploadError) {
+          setError(friendlyMediaError(uploadError, 'Could not upload your picture. Please try again.'));
+          return;
+        } finally {
+          setUploading(false);
+        }
       }
-      await client.mutation(api.profiles.update, {
-        display_name: displayName.trim(),
-        username: username.trim().toLowerCase(),
-        bio: bio.trim(),
-      });
+
+      try {
+        await client.mutation(api.profiles.update, {
+          display_name: displayName.trim(),
+          username: username.trim().toLowerCase(),
+          bio: bio.trim(),
+        });
+      } catch (caught) {
+        const message = friendlyError(caught);
+        if (uploadedPath) {
+          try {
+            await deleteMedia(client, 'avatars', [uploadedPath]);
+          } catch {
+            setError(`${message} The unused picture could not be cleaned up.`);
+            return;
+          }
+        }
+        setError(message);
+        return;
+      }
+
       if (uploadedPath) {
-        await client.mutation(api.profiles.setAvatar, { storageId: uploadedPath });
-        avatarSaved = true;
-        invalidateAvatarUrl(profile.avatar_url);
+        try {
+          await client.mutation(api.profiles.setAvatar, { key: uploadedPath });
+          invalidateAvatarUrl(profile.avatar_url);
+        } catch (avatarError) {
+          const message = friendlyMediaError(avatarError, 'Could not save your profile picture.');
+          try {
+            await deleteMedia(client, 'avatars', [uploadedPath]);
+          } catch {
+            setError(`${message} The unused picture could not be cleaned up.`);
+            return;
+          }
+          setError(message);
+          return;
+        }
       }
       await refresh();
       setAvatar(null);
       toast.show('Admin profile updated.', 'success');
-    } catch (caught) {
-      if (uploadedPath && !avatarSaved) {
-        try {
-          await deleteMedia(client, 'avatars', [uploadedPath]);
-        } catch (cleanupError) {
-          setError(`${friendlyError(caught)} The uploaded picture could not be cleaned up: ${friendlyError(cleanupError)}`);
-          return;
-        }
-      }
-      setError(isUploadCancelled(caught) ? 'Picture upload cancelled. Your profile was not changed.' : friendlyError(caught));
     } finally {
       setUploading(false);
       uploadController.current = null;

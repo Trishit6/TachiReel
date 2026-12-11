@@ -9,8 +9,9 @@ import {
   authorOf,
   iso,
 } from "./lib/guards";
-import { requireOwnedPostMedia, requireOwnedUpload } from "./lib/storage";
+import { requireOwnedPostMedia } from "./lib/storage";
 import { insertNotification } from "./lib/notifications";
+import { scheduleMediaCleanup } from "./lib/mediaCleanup";
 
 /**
  * Post reads, likes, saves and the creator's own-post views.
@@ -164,9 +165,9 @@ export const create = mutation({
     caption: v.string(),
     topic: v.optional(v.string()),
     media_type: v.union(v.literal("image"), v.literal("video")),
-    // Convex storage id, or a Backblaze B2 object key for new post media.
-    media_storage_id: v.union(v.id("_storage"), v.string()),
-    thumbnail_storage_id: v.optional(v.id("_storage")),
+    // Backblaze B2 object key issued by the upload pipeline.
+    media_storage_id: v.string(),
+    thumbnail_storage_id: v.optional(v.string()),
     visibility: v.optional(v.union(v.literal("public"), v.literal("followers"), v.literal("private"))),
     publish_status: v.optional(
       v.union(v.literal("draft"), v.literal("scheduled"), v.literal("published"), v.literal("failed")),
@@ -183,17 +184,17 @@ export const create = mutation({
     if (viewer.is_minor && visibility !== "private") {
       throw new ConvexError("TEEN_POSTS_MUST_BE_PRIVATE");
     }
-    const media = await requireOwnedPostMedia(ctx, viewer, String(args.media_storage_id));
+    const media = await requireOwnedPostMedia(ctx, viewer, args.media_storage_id);
     const thumbnail = args.thumbnail_storage_id
-      ? await requireOwnedUpload(ctx, viewer, args.thumbnail_storage_id, "post-media")
+      ? await requireOwnedPostMedia(ctx, viewer, args.thumbnail_storage_id)
       : null;
     return await ctx.db.insert("posts", {
       author_id: viewer._id,
       caption,
       topic: args.topic?.trim().replace(/^#/, "") || undefined,
       media_type: args.media_type,
-      media_storage_id: media.storageId,
-      ...(thumbnail ? { thumbnail_storage_id: thumbnail.storageId } : {}),
+      media_storage_id: media.object_key,
+      ...(thumbnail ? { thumbnail_storage_id: thumbnail.object_key } : {}),
       sensitive_review_status: "pending",
       visibility,
       publish_status: args.publish_status ?? "published",
@@ -493,7 +494,11 @@ export const deleteMine = mutation({
       .collect()) {
       await ctx.db.delete(row._id);
     }
+    const mediaKeys = [post.media_storage_id, post.thumbnail_storage_id].filter(
+      (key: string | undefined): key is string => Boolean(key),
+    );
     await ctx.db.delete(args.postId);
+    for (const key of mediaKeys) await scheduleMediaCleanup(ctx, key);
   },
 });
 

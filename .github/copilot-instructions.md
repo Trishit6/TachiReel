@@ -60,7 +60,7 @@ extensions. Jest is not used.
   editorial palette and `useTheme()` type/tokens.
 - `src/lib/` contains client data and integration helpers. `convex.ts` is the
   single Convex client; `session.tsx` combines Clerk identity with the `api.users.me`
-  profile; `routes.ts` owns typed route helpers; `media.ts` owns Convex storage
+  profile; `routes.ts` owns typed route helpers; `media.ts` owns Backblaze B2
   uploads/URL resolution.
 - `convex/schema.ts` is the application data model. Feature modules in
   `convex/*.ts` expose typed queries/mutations/actions. The schema and functions
@@ -90,9 +90,9 @@ details may differ from older Convex APIs.
 - New posts remain `sensitive_review_status: "pending"` and must be exposed only
   after a staff moderation action marks them `"safe"`; do not bypass moderation
   in client queries.
-- Private or sensitive media must be resolved through Convex storage IDs and
-  `api.media.getUrl`; never persist or expose a public storage URL for private
-  content.
+- Private or sensitive media must be resolved through owner-bound
+  `media_uploads` records and `api.media.getUrl`; never expose a direct B2 bucket
+  URL or treat an object key as authorization.
 - Native media reads use `expo-file-system` `File(...).arrayBuffer()`; web uses
   `Blob`/`File`. Preserve this platform split and delete uploaded media when a
   post/profile mutation fails.
