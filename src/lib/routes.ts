@@ -26,6 +26,12 @@ export function profileHref(username: string): Href {
   return { pathname: '/(tabs)/user/[username]', params: { username } };
 }
 
+export function editProfileHref(pickAvatar = false): Href {
+  return pickAvatar
+    ? ({ pathname: ROUTES.editProfile, params: { pickAvatar: '1' } } as Href)
+    : ROUTES.editProfile;
+}
+
 export function followersHref(profileId: string, username?: string): Href {
   return username
     ? { pathname: '/(tabs)/user/[username]/followers', params: { username, profileId } }

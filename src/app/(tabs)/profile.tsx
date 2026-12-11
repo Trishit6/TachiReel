@@ -4,7 +4,7 @@ import { ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { SemanticHeading } from '../../components/SemanticHeading';
 import { ClayButton, ClayCard, EmptyState, ErrorState, LoadingState, PageHeader } from '../../components/ui';
-import { ROUTES, followersHref, followingHref } from '../../lib/routes';
+import { ROUTES, editProfileHref, followersHref, followingHref } from '../../lib/routes';
 import { ProfileView } from '../../components/ProfileView';
 import { DEMO_POSTS, DEMO_PROFILE, isDemoMode } from '../../lib/demo-data';
 import { fetchFeed, fetchMyStats, fetchSavedPosts, type FeedPost } from '../../lib/posts';
@@ -145,7 +145,7 @@ export default function ProfileScreen() {
           isOwn
           loading={loading}
           onEdit={() => router.push(ROUTES.editProfile)}
-          onAvatarPress={() => router.push({ pathname: ROUTES.editProfile, params: { pickAvatar: '1' } })}
+          onAvatarPress={() => router.push(editProfileHref(true))}
           onSettings={() => router.push(ROUTES.settings)}
           onCreate={() => router.push(ROUTES.create)}
           onOpenPost={(post) => router.push({ pathname: '/(tabs)/post/[postId]', params: { postId: post.id } })}

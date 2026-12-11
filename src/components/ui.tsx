@@ -435,6 +435,19 @@ export function ClayInput({
   const showKeyboardRing = keyboardFocus && !pointerFocus;
 
   const isWeb = Platform.OS === 'web';
+  const inputAppearance: TextStyle = multiline
+    ? {
+        paddingVertical: 10,
+        minHeight: 92,
+        textAlignVertical: 'top',
+      }
+    : {
+        height: 44,
+        paddingVertical: 0,
+        lineHeight: 20,
+        textAlignVertical: 'center',
+        ...(isWeb ? { outlineWidth: 0, outlineColor: 'transparent' } : {}),
+      };
 
   return (
     <View style={[{ gap: 6 }, style]}>
@@ -486,22 +499,8 @@ export function ClayInput({
             {
               flex: 1,
               color: colors.ink,
-              // Single-line: explicit height + centered text; multiline: minHeight + top-aligned
-              ...(multiline
-                ? {
-                    paddingVertical: 10,
-                    minHeight: 92,
-                    textAlignVertical: 'top' as const,
-                  }
-                : {
-                    height: 44,
-                    paddingVertical: 0,
-                    lineHeight: 20,
-                    textAlignVertical: 'center' as const,
-                    // Web: prevent browser outline, let wrapper handle focus ring
-                    ...(isWeb ? { outlineStyle: 'none' as const, outlineWidth: 0, outlineColor: 'transparent' } : {}),
-                  }),
             },
+            inputAppearance,
             inputStyle ?? {},
           ]}
         />
@@ -605,7 +604,7 @@ export function SearchField({
             lineHeight: compact ? 18 : 20,
             textAlignVertical: 'center',
             // Web: prevent browser outline, let wrapper handle focus ring
-            ...(Platform.OS === 'web' ? { outlineStyle: 'none' as const, outlineWidth: 0, outlineColor: 'transparent' } : {}),
+            ...(Platform.OS === 'web' ? { outlineWidth: 0, outlineColor: 'transparent' } : {}),
           },
           {},
         ]}

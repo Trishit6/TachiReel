@@ -94,9 +94,11 @@ export async function presign(
 ): Promise<string> {
   const url = new URL(objectUrl(config, objectKey));
   url.searchParams.set("X-Amz-Expires", String(expiresInSeconds));
+  // Keep the browser upload's Content-Type unsigned; only the URL/host are
+  // signed so native and web clients can set MIME headers without a mismatch.
   const signed = await awsFor(config).sign(url.toString(), {
     method,
-    aws: { signQuery: true },
+    aws: { signQuery: true, allHeaders: false },
   });
   return signed.url.toString();
 }

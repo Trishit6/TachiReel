@@ -9,7 +9,6 @@ import { formatRelativeTime } from '../lib/format';
 
 interface IncomingMessage {
   conversation_id: string;
-  peer_id: string;
   peer_display_name: string;
   peer_username: string;
   peer_avatar_url: string | null;
@@ -41,7 +40,7 @@ export function MessageBanner() {
     if (!conversations || !userId) return;
 
     const openConversationIds = new Set<string>();
-    conversations.forEach((conv: { conversation_id: string }) => {
+    conversations.forEach((conv) => {
       openConversationIds.add(conv.conversation_id);
     });
 
@@ -49,16 +48,7 @@ export function MessageBanner() {
     lastSeenConversations.current = openConversationIds;
 
     // Check for new messages in conversations we're NOT currently viewing
-    conversations.forEach((conv: { 
-      conversation_id: string; 
-      unread_count?: number; 
-      peer_id?: string; 
-      peer_display_name?: string; 
-      peer_username?: string; 
-      peer_avatar_url?: string | null; 
-      last_message?: string; 
-      last_message_at?: string;
-    }) => {
+    conversations.forEach((conv) => {
       const isOpen = conv.conversation_id === currentOpenConversationId.current;
       const hasUnread = (conv.unread_count ?? 0) > 0;
       const lastSeen = lastSeenConversations.current.has(conv.conversation_id);
@@ -68,7 +58,6 @@ export function MessageBanner() {
       if (hasUnread && !isOpen && !lastSeen) {
         showBanner({
           conversation_id: conv.conversation_id,
-          peer_id: conv.peer_id ?? '',
           peer_display_name: conv.peer_display_name ?? 'Unknown',
           peer_username: conv.peer_username ?? '',
           peer_avatar_url: conv.peer_avatar_url ?? null,
