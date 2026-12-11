@@ -158,8 +158,11 @@ export function privateMediaUrl(storageId: string): string {
 }
 
 export function isPrivateMediaUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  // Handle tachireel-private-media: prefix (unresolved private media reference)
+  if (url.startsWith(PRIVATE_MEDIA_REFERENCE)) return true;
   const siteUrl = process.env.EXPO_PUBLIC_CONVEX_SITE_URL?.trim().replace(/\/+$/, '');
-  if (!url || !siteUrl) return false;
+  if (!siteUrl) return false;
   const marker = `${siteUrl}/media?storageId=`;
   if (!url.startsWith(marker)) return false;
   // //media serves avatars to signed-out viewers; every other object needs the
