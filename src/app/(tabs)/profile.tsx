@@ -11,10 +11,12 @@ import { fetchFeed, fetchMyStats, fetchSavedPosts, type FeedPost } from '../../l
 import { profileLink, shareLink } from '../../lib/share';
 import { useSession } from '../../lib/session';
 import { backend } from '../../lib/convex';
+import { useShellBottomInset } from '../../components/AppShell';
 import { useTheme } from '../../theme/theme';
 
 export default function ProfileScreen() {
   const { colors } = useTheme();
+  const footerInset = useShellBottomInset();
   const { userId, profile, loading: sessionLoading } = useSession();
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [saved, setSaved] = useState<FeedPost[]>([]);
@@ -108,7 +110,7 @@ export default function ProfileScreen() {
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: colors.background }}
-      contentContainerStyle={{ width: '100%', maxWidth: 1000, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 24, paddingBottom: 80, gap: 18 }}
+      contentContainerStyle={{ width: '100%', maxWidth: 1000, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 24, paddingBottom: 24 + footerInset, gap: 18 }}
       showsVerticalScrollIndicator={false}
     >
       <PageHeader

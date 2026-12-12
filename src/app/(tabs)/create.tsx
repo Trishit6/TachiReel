@@ -22,6 +22,7 @@ import { deleteMedia } from '../../lib/media';
 import { isUploadCancelled, uploadAsset, validateAsset } from '../../lib/upload';
 import { friendlyMediaError } from '../../lib/media-errors';
 import { DEFAULT_MEDIA_QUALITY, MEDIA_QUALITY_OPTIONS, prepareAssetForUpload, type MediaQuality } from '../../lib/media-quality';
+import { useShellBottomInset } from '../../components/AppShell';
 import { useTheme } from '../../theme/theme';
 
 const CAPTION_LIMIT = 2200;
@@ -34,6 +35,7 @@ type Feedback = { tone: 'success' | 'error' | 'info'; text: string } | null;
 
 export default function CreateScreen() {
   const { colors, type } = useTheme();
+  const footerInset = useShellBottomInset();
   const { width } = useWindowDimensions();
   const { userId, profile, isDemo } = useSession();
   const params = useLocalSearchParams<{ type?: string }>();
@@ -526,7 +528,7 @@ export default function CreateScreen() {
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: colors.background }}
-      contentContainerStyle={{ width: '100%', maxWidth: 1180, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 24, paddingBottom: 80, gap: 18 }}
+      contentContainerStyle={{ width: '100%', maxWidth: 1180, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 24, paddingBottom: 24 + footerInset, gap: 18 }}
       showsVerticalScrollIndicator={false}
     >
       <PageHeader

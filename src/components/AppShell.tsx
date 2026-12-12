@@ -1,4 +1,4 @@
-import { useEffect, useState, type PropsWithChildren } from 'react';
+import { createContext, useContext, useEffect, useState, type PropsWithChildren } from 'react';
 import { Animated, AppState, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useQuery } from 'convex/react';
 import { usePathname, useRouter, useSegments, type Href } from 'expo-router';
@@ -27,6 +27,17 @@ import { surfaceTransition, useTheme } from '../theme/theme';
 
 type NavItem = { label: string; icon: IconName; href: Href };
 
+/**
+ * Height of the measured mobile footer, or 0 when it is not shown. Screens use
+ * it for their bottom padding so no content hides behind the bar and no empty
+ * band is left under a short list.
+ */
+const ShellBottomInsetContext = createContext(0);
+
+export function useShellBottomInset(): number {
+  return useContext(ShellBottomInsetContext);
+}
+
 const NAV: NavItem[] = [
   { label: 'Home', icon: 'home', href: ROUTES.home },
   { label: 'Explore', icon: 'compass', href: ROUTES.discover },
@@ -40,9 +51,11 @@ const NAV: NavItem[] = [
   { label: 'Settings', icon: 'settings', href: ROUTES.settings },
 ];
 
+// Footer tabs: Home, Inbox, Create (center action), Reelyx, Profile. Discover
+// keeps its route (`/discover`) and stays in the sidebar and search; only the
+// footer entry is gone.
 const MOBILE_NAV: NavItem[] = [
   { label: 'Home', icon: 'home', href: ROUTES.home },
-  { label: 'Discover', icon: 'compass', href: ROUTES.discover },
   { label: 'Inbox', icon: 'message-circle', href: ROUTES.inbox },
   { label: 'Create', icon: 'plus-square', href: ROUTES.create },
   { label: 'Reelyx', icon: 'film', href: ROUTES.reelyx },
@@ -95,6 +108,8 @@ export function AppShell({ children }: PropsWithChildren) {
   const compact = width < 820;
   const { collapsed, setCollapsed } = useSidebarPreference(width < 1140);
   const immersive = compact && pathname.startsWith('/reelyx');
+  const [footerHeight, setFooterHeight] = useState(0);
+  const footerInset = compact && !immersive ? footerHeight : 0;
 
   // Presence heartbeat: server-timestamped activity while signed in and the
   // app is foregrounded. Nothing is written for guests.
@@ -122,8 +137,10 @@ export function AppShell({ children }: PropsWithChildren) {
       {!compact ? <Sidebar collapsed={collapsed} onToggleCollapse={() => setCollapsed(!collapsed)} /> : null}
       <View style={{ flex: 1, minWidth: 0 }}>
         {!immersive ? <TopNav compact={compact} /> : null}
-        <View style={{ flex: 1, minHeight: 0 }}>{children}</View>
-        {compact && !immersive ? <MobileNav /> : null}
+        <ShellBottomInsetContext.Provider value={footerInset}>
+          <View style={{ flex: 1, minHeight: 0 }}>{children}</View>
+          {compact && !immersive ? <MobileNav onHeight={setFooterHeight} /> : null}
+        </ShellBottomInsetContext.Provider>
       </View>
     </View>
   );
@@ -544,7 +561,7 @@ function TopNav({ compact }: { compact: boolean }) {
   );
 }
 
-function MobileNav() {
+function MobileNav({ onHeight }: { onHeight: (height: number) => void }) {
   const { type, reduceMotion } = useTheme();
   const { userId, isDemo } = useSession();
   const conversations = useQuery(api.messages.get_my_conversations, userId && !isDemo ? {} : 'skip');
@@ -563,6 +580,7 @@ function MobileNav() {
 
   return (
     <View
+      onLayout={(event) => onHeight(event.nativeEvent.layout.height)}
       style={{
         flexDirection: 'row',
         alignItems: 'flex-end',

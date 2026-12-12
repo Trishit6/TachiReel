@@ -172,7 +172,7 @@ export default function Root({ children, pathname = '/' }: RootProps) {
       <head>
         <meta charSet="utf-8" />
         <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
-        <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no, viewport-fit=cover" />
         <meta name="theme-color" content="#F8F0E6" />
         <link rel="apple-touch-icon" href="/icon-192.png" />
         {WEB_FONTS.map((font) => (

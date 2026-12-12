@@ -29,6 +29,7 @@ import { useLikeAction } from '../../lib/use-like-action';
 import { useSession } from '../../lib/session';
 import { api, backend } from '../../lib/convex';
 import { reelyxHref } from '../../lib/routes';
+import { useShellBottomInset } from '../../components/AppShell';
 import { useTheme } from '../../theme/theme';
 
 type Person = { id: string; username: string; display_name: string; avatar_url: string | null; bio?: string | null };
@@ -37,6 +38,7 @@ type Notice = { text: string; tone: 'info' | 'success' | 'error' } | null;
 
 export default function HomeScreen() {
   const { colors, type, spacing } = useTheme();
+  const footerInset = useShellBottomInset();
   const { width } = useWindowDimensions();
   const { userId, profile, isDemo } = useSession();
   const [mode, setMode] = useState<Mode>('For you');
@@ -529,7 +531,7 @@ export default function HomeScreen() {
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: colors.background }}
-      contentContainerStyle={{ width: '100%', maxWidth: 1240, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 16, paddingBottom: 80 }}
+      contentContainerStyle={{ width: '100%', maxWidth: 1240, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 16, paddingBottom: 24 + footerInset }}
       showsVerticalScrollIndicator={false}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={colors.accent} />}
     >
