@@ -9,6 +9,7 @@ import {
   followsAccepted,
 } from "./lib/guards";
 import { insertNotification } from "./lib/notifications";
+import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 
 /**
@@ -253,6 +254,18 @@ async function deliverMessage(
         actor_id: user._id,
         target_id: String(conversation._id),
         dedupe_key: `${kind}:${id}`,
+      });
+    }
+    // Plain text messages have no bell-feed notification, so they push
+    // directly. Shared posts/reels push from `insertNotification` above.
+    if (kind === "text") {
+      const actorName = user.display_name ?? (user.username ? `@${user.username}` : "Someone");
+      await ctx.scheduler.runAfter(0, internal.pushActions.sendExpoPush, {
+        userId: peerId,
+        title: actorName,
+        body: preview,
+        kind: "message",
+        target: String(conversation._id),
       });
     }
   }

@@ -1,5 +1,6 @@
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
+import { internal } from "../_generated/api";
 
 type NewNotification = {
   user_id: Id<"users">;
@@ -18,5 +19,15 @@ export async function insertNotification(ctx: MutationCtx, notification: NewNoti
     )
     .first();
   if (existing) return existing._id;
-  return await ctx.db.insert("notifications", { ...notification, read: false });
+  const id = await ctx.db.insert("notifications", { ...notification, read: false });
+  // Push is schedule-only: the notification row commits even when Expo is
+  // unreachable, and the action cleans up tokens Expo rejects.
+  await ctx.scheduler.runAfter(0, internal.pushActions.sendExpoPush, {
+    userId: notification.user_id,
+    title: "TachiReel",
+    body: notification.body,
+    kind: notification.type,
+    target: notification.target_id,
+  });
+  return id;
 }

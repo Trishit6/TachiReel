@@ -19,6 +19,7 @@ export function CallProvider({ children }: PropsWithChildren) {
         <IncomingCall
           call={incomingCall}
           busy={call.busy}
+          supported={call.isSupported}
           onAccept={() => call.acceptCall(incomingCall)}
           onDecline={() => call.finishCall("completed")}
         />

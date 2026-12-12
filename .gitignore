@@ -47,3 +47,6 @@ yarn-error.*
 .neon
 
 .tmp-shots/
+
+# PostHog setup wizard artifacts
+.posthog/

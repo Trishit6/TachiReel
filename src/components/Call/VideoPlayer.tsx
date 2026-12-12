@@ -33,12 +33,11 @@ export function VideoPlayer({
   return (
     <View style={[style, { overflow: "hidden" }]}>
       {audioOnly ? (
-        <audio ref={audioRef} autoPlay controls style={{ width: "100%" }} />
+        <audio ref={audioRef} autoPlay muted={muted} />
       ) : (
         <video
           ref={videoRef}
           autoPlay
-          controls={!muted}
           playsInline
           muted={muted}
           style={{

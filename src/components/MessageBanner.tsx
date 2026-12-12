@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { View, Text, Pressable, StyleSheet, Platform, Image, Animated, BackHandler } from 'react-native';
+import { View, Text, Pressable, StyleSheet, Image, Animated, BackHandler } from 'react-native';
 import { useQuery } from 'convex/react';
+import { router } from 'expo-router';
 import { api } from '../lib/convex';
+import { chatHref } from '../lib/routes';
 import { useSession } from '../lib/session';
 import { useTheme } from '../theme/theme';
 import { Feather } from '@expo/vector-icons';
@@ -35,41 +37,28 @@ export function MessageBanner() {
   // Track which conversations we've "seen" (user has open)
   const currentOpenConversationId = useRef<string | null>(null);
 
-  // Detect new messages in conversations we're not currently viewing
-  useEffect(() => {
-    if (!conversations || !userId) return;
+  const dismissBanner = useCallback(() => {
+    // The auto-dismiss timeout captures this callback from the render where the
+    // banner was still invisible, so use the timer ref as the real signal.
+    if (isAnimating) return;
+    if (!visibleMessage && !autoDismissTimer.current) return;
+    
+    if (autoDismissTimer.current) {
+      clearTimeout(autoDismissTimer.current);
+      autoDismissTimer.current = null;
+    }
 
-    const openConversationIds = new Set<string>();
-    conversations.forEach((conv) => {
-      openConversationIds.add(conv.conversation_id);
+    setIsAnimating(true);
+    
+    Animated.timing(translateY, {
+      toValue: -100,
+      duration: 300,
+      useNativeDriver: true,
+    }).start(() => {
+      setVisibleMessage(null);
+      setIsAnimating(false);
     });
-
-    // Update last seen set
-    lastSeenConversations.current = openConversationIds;
-
-    // Check for new messages in conversations we're NOT currently viewing
-    conversations.forEach((conv) => {
-      const isOpen = conv.conversation_id === currentOpenConversationId.current;
-      const hasUnread = (conv.unread_count ?? 0) > 0;
-      const lastSeen = lastSeenConversations.current.has(conv.conversation_id);
-      
-      // If there are unread messages and this conversation isn't currently open,
-      // and we haven't shown a banner for this conversation recently
-      if (hasUnread && !isOpen && !lastSeen) {
-        showBanner({
-          conversation_id: conv.conversation_id,
-          peer_display_name: conv.peer_display_name ?? 'Unknown',
-          peer_username: conv.peer_username ?? '',
-          peer_avatar_url: conv.peer_avatar_url ?? null,
-          last_message: conv.last_message ?? 'New message',
-          last_message_at: conv.last_message_at ?? new Date().toISOString(),
-          unread_count: conv.unread_count ?? 1,
-        });
-        // Mark as shown so we don't spam banners
-        lastSeenConversations.current.add(conv.conversation_id);
-      }
-    });
-  }, [conversations, userId]);
+  }, [isAnimating, visibleMessage, translateY]);
 
   const showBanner = useCallback((message: IncomingMessage) => {
     if (isAnimating) return;
@@ -95,42 +84,47 @@ export function MessageBanner() {
         dismissBanner();
       }, 3500);
     });
-  }, [isAnimating, visibleMessage, translateY]);
+  }, [dismissBanner, isAnimating, visibleMessage, translateY]);
 
-  const dismissBanner = useCallback(() => {
-    if (isAnimating || !visibleMessage) return;
-    
-    if (autoDismissTimer.current) {
-      clearTimeout(autoDismissTimer.current);
-      autoDismissTimer.current = null;
-    }
+  // Detect new messages in conversations we're not currently viewing
+  useEffect(() => {
+    if (!conversations || !userId) return;
 
-    setIsAnimating(true);
-    
-    Animated.timing(translateY, {
-      toValue: -100,
-      duration: 300,
-      useNativeDriver: true,
-    }).start(() => {
-      setVisibleMessage(null);
-      setIsAnimating(false);
+    const previousSeen = lastSeenConversations.current;
+    const nextSeen = new Set<string>();
+    conversations.forEach((conv) => {
+      nextSeen.add(conv.conversation_id);
     });
-  }, [isAnimating, visibleMessage, translateY]);
+
+    // Check for new messages in conversations we're NOT currently viewing
+    conversations.forEach((conv) => {
+      const isOpen = conv.conversation_id === currentOpenConversationId.current;
+      const hasUnread = (conv.unread_count ?? 0) > 0;
+      const lastSeen = previousSeen.has(conv.conversation_id);
+      
+      // If there are unread messages and this conversation isn't currently open,
+      // and we haven't shown a banner for this conversation recently
+      if (hasUnread && !isOpen && !lastSeen) {
+        showBanner({
+          conversation_id: conv.conversation_id,
+          peer_display_name: conv.peer_display_name ?? 'Unknown',
+          peer_username: conv.peer_username ?? '',
+          peer_avatar_url: conv.peer_avatar_url ?? null,
+          last_message: conv.last_message ?? 'New message',
+          last_message_at: conv.last_message_at ?? new Date().toISOString(),
+          unread_count: conv.unread_count ?? 1,
+        });
+      }
+    });
+    lastSeenConversations.current = nextSeen;
+  }, [conversations, showBanner, userId]);
 
   const handlePress = useCallback(() => {
     if (!visibleMessage) return;
     const convId = visibleMessage.conversation_id;
     dismissBanner();
-    // Navigate to the conversation
-    // We'll use a custom event to communicate with the Inbox screen
-    if (Platform.OS === 'web') {
-      window.location.href = `/inbox?conversation=${convId}`;
-    } else {
-      // For native, we'd use router.push
-      // The Inbox screen will listen for this event
-      window.dispatchEvent(new CustomEvent('openConversation', { detail: { conversationId: convId } }));
-    }
-  }, [visibleMessage]);
+    router.push(chatHref(convId));
+  }, [dismissBanner, visibleMessage]);
 
   // Handle hardware back button
   useEffect(() => {

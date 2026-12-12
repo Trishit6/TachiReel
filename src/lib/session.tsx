@@ -6,6 +6,7 @@ import { useToast } from '../components/ui';
 import { api } from './convex';
 import { clerkIdentityKey } from './auth-routing';
 import { clearLikeStates } from './like-store';
+import { unregisterCurrentPushToken } from './push-token';
 
 export type Profile = {
   id: string;
@@ -72,6 +73,9 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const signOut = useCallback(async () => {
     setSigningOut(true);
     try {
+      // Remove this device before Clerk clears the session; afterwards the
+      // Convex mutation would no longer be authorized.
+      await unregisterCurrentPushToken();
       await clerkSignOut();
     } catch (error) {
       setSigningOut(false);

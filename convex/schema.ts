@@ -248,6 +248,18 @@ export default defineSchema({
     .index("by_user", ["user_id"])
     .index("by_user_dedupe_key", ["user_id", "dedupe_key"]),
 
+  // Expo push tokens. A device token belongs to exactly one account at a time;
+  // registering a reused token moves it instead of creating a duplicate.
+  push_tokens: defineTable({
+    userId: v.id("users"),
+    token: v.string(),
+    platform: v.union(v.literal("ios"), v.literal("android")),
+    deviceId: v.optional(v.string()),
+    updatedAt: v.number(),
+  })
+    .index("by_user", ["userId"])
+    .index("by_token", ["token"]),
+
   reports: defineTable({
     reporter_id: v.id("users"),
     kind: v.union(v.literal("user"), v.literal("post"), v.literal("comment")),

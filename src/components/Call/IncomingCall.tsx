@@ -9,11 +9,13 @@ import { CallStatus } from "./CallStatus";
 export function IncomingCall({
   call,
   busy,
+  supported = true,
   onAccept,
   onDecline,
 }: {
   call: CallView;
   busy: boolean;
+  supported?: boolean;
   onAccept: () => Promise<void>;
   onDecline: () => Promise<void>;
 }) {
@@ -68,6 +70,11 @@ export function IncomingCall({
           Incoming {call.callType} call
         </Text>
         {error ? <Text style={[type.small, { color: colors.danger, textAlign: "center" }]}>{error}</Text> : null}
+        {!supported ? (
+          <Text style={[type.small, { color: colors.muted, textAlign: "center" }]}>
+            Calls work in a desktop browser. Open TachiReel there and allow microphone and camera access to answer.
+          </Text>
+        ) : null}
         <View style={{ flexDirection: "row", gap: 28, marginTop: 16 }}>
           <PressableScale
             onPress={() => void respond(onDecline)}
@@ -77,14 +84,16 @@ export function IncomingCall({
           >
             <Feather name="phone-off" size={24} color={colors.accentContrast} />
           </PressableScale>
-          <PressableScale
-            onPress={() => void respond(onAccept)}
-            disabled={responding || busy}
-            accessibilityLabel="Accept call"
-            style={{ width: 62, height: 62, borderRadius: 31, alignItems: "center", justifyContent: "center", backgroundColor: colors.success }}
-          >
-            <Feather name={call.callType === "video" ? "video" : "phone"} size={24} color={colors.accentContrast} />
-          </PressableScale>
+          {supported ? (
+            <PressableScale
+              onPress={() => void respond(onAccept)}
+              disabled={responding || busy}
+              accessibilityLabel="Accept call"
+              style={{ width: 62, height: 62, borderRadius: 31, alignItems: "center", justifyContent: "center", backgroundColor: colors.success }}
+            >
+              <Feather name={call.callType === "video" ? "video" : "phone"} size={24} color={colors.accentContrast} />
+            </PressableScale>
+          ) : null}
         </View>
       </View>
     </View>

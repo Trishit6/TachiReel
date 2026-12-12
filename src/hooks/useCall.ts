@@ -49,8 +49,36 @@ function mediaError(error: unknown): Error {
     if (error.name === "NotReadableError" || error.name === "TrackStartError") {
       return new Error("The microphone or camera is already in use by another application.");
     }
+    if (error.name === "SecurityError") {
+      return new Error("Calling needs a secure HTTPS connection. Open TachiReel over HTTPS and try again.");
+    }
   }
   return error instanceof Error ? error : new Error("Could not access microphone and camera.");
+}
+
+/**
+ * Catch an explicitly blocked permission before `getUserMedia`. Browsers stop
+ * re-prompting after a denial, so the generic "allow access" message is not
+ * enough for a call the user is trying to answer.
+ */
+async function blockedMediaPermission(callType: CallType): Promise<string | null> {
+  if (Platform.OS !== "web" || typeof navigator === "undefined") return null;
+  const permissions = navigator.permissions;
+  if (!permissions?.query) return null;
+  const checks: ("microphone" | "camera")[] = callType === "video"
+    ? ["microphone", "camera"]
+    : ["microphone"];
+  for (const check of checks) {
+    try {
+      const status = await permissions.query({ name: check as PermissionName });
+      if (status.state === "denied") {
+        return `Your browser has blocked ${check} access for TachiReel. Allow it in the site settings, then try the call again.`;
+      }
+    } catch {
+      // Some browsers do not expose camera/microphone through Permissions API.
+    }
+  }
+  return null;
 }
 
 export function useCall() {
@@ -202,6 +230,8 @@ export function useCall() {
       throw new Error("Calling requires a supported browser and a secure HTTPS connection.");
     }
     try {
+      const blocked = await blockedMediaPermission(callType);
+      if (blocked) throw new Error(blocked);
       const stream = await devices.getUserMedia({
         audio: true,
         video: callType === "video",
@@ -236,15 +266,25 @@ export function useCall() {
       observedServerCallRef.current = true;
       await flushLocalCandidates();
     } catch (error) {
-      stopMedia();
       const message = error instanceof Error ? error.message : "Could not start the call.";
+      const pending = callRef.current;
+      stopMedia();
       setCallError(message);
+      if (pending) {
+        // Do not leave the callee ringing when the caller never connected.
+        try {
+          await cancelCallMutation({ ...pending });
+        } catch {
+          // The call may already have ended or expired.
+        }
+      }
       throw new Error(message);
     } finally {
       setBusy(false);
     }
   }, [
     busy,
+    cancelCallMutation,
     createPeerConnection,
     flushLocalCandidates,
     isSupported,
@@ -274,8 +314,17 @@ export function useCall() {
       await flushLocalCandidates();
     } catch (error) {
       const message = error instanceof Error ? error.message : "Could not answer the call.";
+      const pending = callRef.current;
       setCallError(message);
       stopMedia();
+      if (pending) {
+        // A failed media/permission attempt must not leave the caller ringing.
+        try {
+          await rejectCallMutation({ ...pending });
+        } catch {
+          // The call may already have ended or expired.
+        }
+      }
       throw new Error(message);
     } finally {
       setBusy(false);
@@ -287,6 +336,7 @@ export function useCall() {
     flushLocalCandidates,
     flushRemoteCandidates,
     isSupported,
+    rejectCallMutation,
     requestLocalMedia,
     stopMedia,
   ]);

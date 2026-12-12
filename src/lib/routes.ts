@@ -56,6 +56,11 @@ export function reelyxHref(id?: string | null): Href {
   return id ? { pathname: '/(tabs)/reelyx', params: { id } } : ROUTES.reelyx;
 }
 
+/** One-to-one conversation route, used by Inbox and notification taps. */
+export function chatHref(conversationId: string): Href {
+  return { pathname: '/(tabs)/chat/[id]', params: { id: conversationId } };
+}
+
 /**
  * Demo media can be addressed as `demo/post-7`; the stored content id is
  * `demo-post-7`. Live UUIDs pass through unchanged.

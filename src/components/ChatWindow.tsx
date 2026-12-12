@@ -22,6 +22,7 @@ import Feather from '@expo/vector-icons/Feather';
 import { SemanticHeading } from './SemanticHeading';
 import { Avatar, Dialog, EmptyState, ErrorState, Notice, PressableScale } from './ui';
 import { isKeyboardFocus } from '../lib/a11y';
+import { newClientMessageId } from '../lib/ids';
 import {
   fetchMessages,
   messageDay,
@@ -40,10 +41,23 @@ import { postHref, reelyxHref } from '../lib/routes';
 import { isPresenceOnline, isTypingRecent, presenceLabel, readReceiptLabel } from '../lib/presence';
 import { useSession } from '../lib/session';
 import { api, backend } from '../lib/convex';
+import { readPreference, writePreference } from '../lib/storage';
 import { useCallContext } from './Call';
 import { surfaceTransition, useTheme } from '../theme/theme';
 
 const EMOJIS = ['😊', '🌿', '✨', '💛', '☕', '🌙', '🫶', '🌼'];
+
+/** Per-conversation bubble themes. The default is the app accent (sage). */
+const CHAT_THEMES = [
+  { id: 'sage', label: 'Sage', color: '#657457', contrast: '#FFFFFF' },
+  { id: 'rose', label: 'Rose', color: '#A6575B', contrast: '#FFFFFF' },
+  { id: 'sky', label: 'Sky', color: '#4F7299', contrast: '#FFFFFF' },
+  { id: 'amber', label: 'Amber', color: '#8A6229', contrast: '#FFFFFF' },
+  { id: 'plum', label: 'Plum', color: '#6E5078', contrast: '#FFFFFF' },
+] as const;
+
+type ChatThemeId = (typeof CHAT_THEMES)[number]['id'];
+type ChatPreferences = { nickname?: string; theme?: ChatThemeId };
 
 export type DemoChatMessage = { id: string; sender: 'me' | 'peer'; body: string; created_at: string };
 
@@ -122,7 +136,14 @@ export function ChatWindow({
   const [actionMessage, setActionMessage] = useState<Message | null>(null);
   const [confirmUnsend, setConfirmUnsend] = useState<Message | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [nicknameDraft, setNicknameDraft] = useState('');
+  const [themeDraft, setThemeDraft] = useState<ChatThemeId>('sage');
+  const [chatPrefs, setChatPrefs] = useState<ChatPreferences>({});
+  const chatPrefsKey = `tachireel.chat.settings.${userId ?? 'demo'}`;
   const { width } = useWindowDimensions();
+  const activeTheme = CHAT_THEMES.find((theme) => theme.id === chatPrefs.theme) ?? CHAT_THEMES[0];
+  const displayName = chatPrefs.nickname?.trim() || peer.name;
 
   const beginCall = async (callType: 'audio' | 'video') => {
     try {
@@ -130,6 +151,57 @@ export function ChatWindow({
     } catch (callError) {
       setNotice(callError instanceof Error ? callError.message : 'Could not start the call.');
     }
+  };
+
+  // Nickname and bubble theme are local per-account, per-conversation choices.
+  useEffect(() => {
+    let active = true;
+    void readPreference(chatPrefsKey).then((raw) => {
+      if (!active || !raw) return;
+      try {
+        const all = JSON.parse(raw) as Record<string, ChatPreferences>;
+        setChatPrefs(all[conversationId] ?? {});
+      } catch {
+        setChatPrefs({});
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [chatPrefsKey, conversationId]);
+
+  const openSettings = () => {
+    setNicknameDraft(chatPrefs.nickname ?? '');
+    setThemeDraft(chatPrefs.theme ?? 'sage');
+    setSettingsOpen(true);
+  };
+
+  const persistChatPrefs = async (next: ChatPreferences) => {
+    setChatPrefs(next);
+    try {
+      const raw = await readPreference(chatPrefsKey);
+      const all = raw ? (JSON.parse(raw) as Record<string, ChatPreferences>) : {};
+      all[conversationId] = next;
+      await writePreference(chatPrefsKey, JSON.stringify(all));
+    } catch {
+      // Preferences are local-only; a storage failure only affects this view.
+    }
+  };
+
+  const saveSettings = () => {
+    const nickname = nicknameDraft.trim().slice(0, 40);
+    void persistChatPrefs({
+      ...(nickname ? { nickname } : {}),
+      ...(themeDraft !== 'sage' ? { theme: themeDraft } : {}),
+    });
+    setSettingsOpen(false);
+  };
+
+  const resetSettings = () => {
+    setNicknameDraft('');
+    setThemeDraft('sage');
+    void persistChatPrefs({});
+    setSettingsOpen(false);
   };
 
   const applySnapshot = useCallback((snapshot: ChatSnapshot) => {
@@ -242,7 +314,7 @@ export function ChatWindow({
     }
 
     const retry = retryMessageRef.current?.body === body ? retryMessageRef.current : null;
-    const clientMessageId = retry?.id ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const clientMessageId = retry?.id ?? newClientMessageId();
     retryMessageRef.current = { body, id: clientMessageId };
     const tempId = `temp-${clientMessageId}`;
     setMessages((current) => [...current, { id: tempId, sender_id: me, body, created_at: createdAt }]);
@@ -337,7 +409,7 @@ export function ChatWindow({
         typing: peerTyping,
       });
 
-  const InputBar = () => (
+  const inputBar = (
     <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 7, paddingHorizontal: 12, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 12), borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.surface }}>
       <Pressable
         onPress={() => setEmojiOpen((open) => !open)}
@@ -406,7 +478,7 @@ export function ChatWindow({
     </View>
   );
 
-  return (
+  const content = (
     <View style={{ flex: 1, backgroundColor: colors.surface, minHeight: 0 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.line, backgroundColor: colors.surface }}>
         {onBack ? (
@@ -414,9 +486,9 @@ export function ChatWindow({
             <Feather name="chevron-left" size={20} color={colors.ink} />
           </Pressable>
         ) : null}
-        <Avatar uri={peer.avatarUrl} name={peer.name} size={40} />
+        <Avatar uri={peer.avatarUrl} name={displayName} size={40} />
         <View style={{ flex: 1, minWidth: 0 }}>
-          <SemanticHeading level={2} numberOfLines={1} style={[type.smallMedium, { color: colors.ink }]}>{peer.name}</SemanticHeading>
+          <SemanticHeading level={2} numberOfLines={1} style={[type.smallMedium, { color: colors.ink }]}>{displayName}</SemanticHeading>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
             {!demoMessages ? (
               <View
@@ -424,11 +496,11 @@ export function ChatWindow({
                   width: 6,
                   height: 6,
                   borderRadius: 3,
-                  backgroundColor: peerTyping ? colors.accent : isPresenceOnline(peerPresence.last_seen_at, now) ? colors.success : colors.mutedLight,
+                  backgroundColor: peerTyping ? activeTheme.color : isPresenceOnline(peerPresence.last_seen_at, now) ? colors.success : colors.mutedLight,
                 }}
               />
             ) : null}
-            <Text numberOfLines={1} style={[type.small, { color: peerTyping ? colors.accent : colors.muted, fontSize: 10 }]}>
+            <Text numberOfLines={1} style={[type.small, { color: peerTyping ? activeTheme.color : colors.muted, fontSize: 10 }]}>
               {activityLine}
             </Text>
           </View>
@@ -453,6 +525,13 @@ export function ChatWindow({
             </PressableScale>
           </View>
         )}
+        <PressableScale
+          onPress={openSettings}
+          accessibilityLabel="Chat settings"
+          style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.backgroundAlt }}
+        >
+          <Feather name="more-vertical" size={18} color={colors.inkSoft} />
+        </PressableScale>
         <Feather name="lock" size={13} color={colors.mutedLight} />
       </View>
 
@@ -532,7 +611,7 @@ export function ChatWindow({
                         accessibilityLabel={message.shared ? 'Shared content' : 'Message'}
                         accessibilityHint="Long press for message actions"
                         style={{
-                          backgroundColor: message.shared ? colors.surface : mine ? colors.accent : colors.backgroundAlt,
+                          backgroundColor: message.shared ? colors.surface : mine ? activeTheme.color : colors.backgroundAlt,
                           borderRadius: 18,
                           borderBottomRightRadius: mine ? 6 : 18,
                           borderBottomLeftRadius: mine ? 18 : 6,
@@ -544,7 +623,7 @@ export function ChatWindow({
                         }}
                       >
                         {message.body ? (
-                          <Text style={[type.small, { color: message.shared ? colors.ink : mine ? colors.accentContrast : colors.ink, flexShrink: 1, paddingHorizontal: message.shared ? 6 : 0, paddingTop: message.shared ? 4 : 0 }]}>{message.body}</Text>
+                          <Text style={[type.small, { color: message.shared ? colors.ink : mine ? activeTheme.contrast : colors.ink, flexShrink: 1, paddingHorizontal: message.shared ? 6 : 0, paddingTop: message.shared ? 4 : 0 }]}>{message.body}</Text>
                         ) : null}
                         {message.shared ? (
                           <SharedMessageCard
@@ -595,18 +674,7 @@ export function ChatWindow({
         </View>
       ) : null}
 
-      {Platform.OS !== 'web' ? (
-        <KeyboardAvoidingView
-          enabled
-          behavior="height"
-          keyboardVerticalOffset={insets.top}
-          style={{ flex: 0, backgroundColor: colors.surface }}
-        >
-          <InputBar />
-        </KeyboardAvoidingView>
-      ) : (
-        <InputBar />
-      )}
+      {inputBar}
 
       <Modal
         visible={Boolean(actionMessage)}
@@ -677,7 +745,133 @@ export function ChatWindow({
         onConfirm={() => confirmUnsend && void doUnsend(confirmUnsend)}
         onCancel={() => setConfirmUnsend(null)}
       />
+
+      <Modal
+        visible={settingsOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSettingsOpen(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(12,10,14,0.5)',
+            justifyContent: width < 720 ? 'flex-end' : 'center',
+            padding: 16,
+          }}
+        >
+          <Pressable
+            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+            onPress={() => setSettingsOpen(false)}
+            accessibilityLabel="Close chat settings"
+          />
+          <View
+            style={{
+              width: '100%',
+              maxWidth: 380,
+              alignSelf: 'center',
+              backgroundColor: colors.surface,
+              borderRadius: 22,
+              borderWidth: 1,
+              borderColor: colors.line,
+              padding: 18,
+              paddingBottom: Math.max(insets.bottom, 18),
+              gap: 14,
+            }}
+          >
+            <View style={{ gap: 3 }}>
+              <Text style={[type.h3, { color: colors.ink }]}>Chat settings</Text>
+              <Text style={[type.small, { color: colors.muted, fontSize: 11 }]}>
+                Personal to this conversation and this device.
+              </Text>
+            </View>
+            <View style={{ gap: 6 }}>
+              <Text style={[type.tiny, { color: colors.muted }]}>NICKNAME</Text>
+              <TextInput
+                value={nicknameDraft}
+                onChangeText={setNicknameDraft}
+                placeholder={peer.name}
+                placeholderTextColor={colors.mutedLight}
+                maxLength={40}
+                style={[
+                  type.small,
+                  {
+                    color: colors.ink,
+                    backgroundColor: colors.backgroundAlt,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: colors.line,
+                    paddingHorizontal: 12,
+                    paddingVertical: 9,
+                  },
+                ]}
+              />
+            </View>
+            <View style={{ gap: 8 }}>
+              <Text style={[type.tiny, { color: colors.muted }]}>CHAT THEME</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {CHAT_THEMES.map((theme) => {
+                  const selected = theme.id === themeDraft;
+                  return (
+                    <Pressable
+                      key={theme.id}
+                      onPress={() => setThemeDraft(theme.id)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      accessibilityLabel={`${theme.label} chat theme`}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 6,
+                        paddingHorizontal: 10,
+                        paddingVertical: 7,
+                        borderRadius: 999,
+                        borderWidth: 1,
+                        borderColor: selected ? theme.color : colors.line,
+                        backgroundColor: selected ? colors.backgroundAlt : 'transparent',
+                      }}
+                    >
+                      <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: theme.color }} />
+                      <Text style={[type.small, { color: selected ? colors.ink : colors.muted, fontSize: 10 }]}>
+                        {theme.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 2 }}>
+              <Pressable
+                onPress={resetSettings}
+                accessibilityRole="button"
+                style={{ flex: 1, alignItems: 'center', paddingVertical: 11, borderRadius: 12, backgroundColor: colors.backgroundAlt }}
+              >
+                <Text style={[type.smallMedium, { color: colors.muted }]}>Reset</Text>
+              </Pressable>
+              <Pressable
+                onPress={saveSettings}
+                accessibilityRole="button"
+                style={{ flex: 1, alignItems: 'center', paddingVertical: 11, borderRadius: 12, backgroundColor: activeTheme.color }}
+              >
+                <Text style={[type.smallMedium, { color: activeTheme.contrast }]}>Done</Text>
+              </Pressable>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </View>
+  );
+
+  if (Platform.OS === 'web') return content;
+  return (
+    <KeyboardAvoidingView
+      style={{ flex: 1, backgroundColor: colors.surface }}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={insets.top}
+    >
+      {content}
+    </KeyboardAvoidingView>
   );
 }
 

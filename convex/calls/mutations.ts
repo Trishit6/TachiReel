@@ -1,5 +1,6 @@
 import { ConvexError, v } from "convex/values";
 import { mutation } from "../_generated/server";
+import { internal } from "../_generated/api";
 import { requireUser } from "../lib/guards";
 import {
   assertActiveUser,
@@ -82,6 +83,15 @@ export const startCall = mutation({
       type: "offer",
       payload: args.offer,
       createdAt: now,
+    });
+    // Wake the callee even when the app is backgrounded. The in-app overlay
+    // appears from the active-call subscription once the app opens.
+    await ctx.scheduler.runAfter(0, internal.pushActions.sendExpoPush, {
+      userId: callee._id,
+      title: caller.display_name ?? (caller.username ? `@${caller.username}` : "Someone"),
+      body: args.callType === "video" ? "Incoming video call" : "Incoming voice call",
+      kind: "call",
+      target: String(args.conversationId),
     });
     return { callId, sessionId };
   },

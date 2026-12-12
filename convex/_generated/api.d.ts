@@ -35,6 +35,8 @@ import type * as moderation from "../moderation.js";
 import type * as notifications from "../notifications.js";
 import type * as posts from "../posts.js";
 import type * as profiles from "../profiles.js";
+import type * as pushActions from "../pushActions.js";
+import type * as pushTokens from "../pushTokens.js";
 import type * as reelyx from "../reelyx.js";
 import type * as search from "../search.js";
 import type * as settings from "../settings.js";
@@ -75,6 +77,8 @@ declare const fullApi: ApiFromModules<{
   notifications: typeof notifications;
   posts: typeof posts;
   profiles: typeof profiles;
+  pushActions: typeof pushActions;
+  pushTokens: typeof pushTokens;
   reelyx: typeof reelyx;
   search: typeof search;
   settings: typeof settings;

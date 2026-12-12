@@ -6,8 +6,9 @@ TachiReel is an Expo SDK 58 / React Native 0.88 / React 19 app using Expo
 Router and TypeScript. Clerk is the identity provider; Convex is the
 application backend and database; Backblaze B2 stores all media (avatars, post
 and Reelyx media, thumbnails, support attachments); Resend sends email from
-trusted Convex functions. The short-video feature is **Reelyx**. All routes
-belong under `src/app/`; `App.tsx` and `index.ts` are unused template files.
+trusted Convex functions. The short-video feature is **Reelyx**; 1:1 voice and
+video calls are web-only WebRTC. All routes belong under `src/app/`; `App.tsx`
+and `index.ts` are unused template files.
 
 ## Commands
 
@@ -25,7 +26,8 @@ npx expo export --platform web
   Run one file with `node --experimental-strip-types --test tests/routes.test.ts`.
   Tests are excluded from `tsconfig.json`, import pure `.ts` modules with
   explicit extensions, and do not use Jest. Only root `tests/*.test.ts` files
-  are picked up, so new tests must not be nested.
+  are picked up, so new tests must not be nested. Tests cover helpers only;
+  there is no component or E2E suite.
 - `npm start`, `npm run web|ios|android` first run
   `scripts/free-dev-port.mjs`, which stops only a stale Expo/Metro process on
   port 8081 (`EXPO_DEV_PORT` overrides). Use `npx expo start --clear` for
@@ -35,16 +37,27 @@ npx expo export --platform web
   publishes. `npx convex codegen` only regenerates bindings. Review schema
   compatibility before deploying.
 - `npm run check:env` validates public URLs and reachability before a release
-  Android build; see `docs/ANDROID.md` for the APK/EAS flow.
+  Android build (use `-- --no-probe` offline); it rejects localhost and
+  placeholder values. `npm run build:android` / `build:android:preview` build
+  locally, `npm run apk:sign` re-signs, and EAS profiles live in `eas.json`;
+  see `docs/ANDROID.md`.
+- No CI workflow is checked in; Vercel only runs `expo export --platform web`.
+  Run the checks locally before completing work.
 
 ## Architecture
 
 - `src/app/_layout.tsx` owns the provider stack: font gate, Clerk, Convex with
-  Clerk auth, theme, toast, session, and auth routing. Its first import must
-  remain `../lib/web-crypto-polyfill` (Hermes has no `crypto`).
+  Clerk auth, theme, toast, session, calls, message banner, and auth routing.
+  Its first import must remain `../lib/web-crypto-polyfill` (Hermes has no
+  `crypto`). `CallProvider` calls `useSession`; keep it inside
+  `SessionProvider`.
 - `AuthRouter` centrally redirects guests and account states; `(tabs)/_layout`
   wraps app routes in `AppShell` (desktop sidebar / mobile bottom nav) around a
   `Slot`, not a Tabs navigator. `/support/articles/*` stays public.
+- Calls are web-only WebRTC: `src/hooks/useCall.ts` + `src/components/Call/`
+  drive the browser peer connection, and `convex/calls/` stores `calls` and
+  `call_signals` as signaling. `isSupported` is false off web; browser calls
+  need HTTPS (or localhost), so native call controls stay disabled.
 - Admin routes use `AdminProvider -> AdminGate -> AdminShell`; every protected
   Convex function must repeat its own staff/permission check.
 - `src/theme/` owns the palette and `useTheme()` tokens. Web fonts are
@@ -54,7 +67,8 @@ npx expo export --platform web
   (`backend`, `BackendClient`, `api`, `isDemoMode`); `session.tsx` combines
   Clerk identity with the Convex profile; `routes.ts` owns typed route helpers;
   `media.ts` owns uploads and URL resolution; `storage.ts` wraps
-  SecureStore/localStorage (never import `expo-secure-store` in screens).
+  SecureStore/localStorage (never import `expo-secure-store` in screens). Add
+  destinations and `*Href` helpers to `routes.ts` instead of hardcoding paths.
 - `convex/schema.ts` is the data model; `convex/*.ts` expose queries,
   mutations, and actions. Start handlers with `requireUser`/`requireUserOrNull`
   from `convex/lib/guards.ts`, resolve the profile by Clerk subject, and
@@ -71,6 +85,9 @@ npx expo export --platform web
   presigned PUT, then verifies the object with HEAD before the file can be
   referenced. It requires `B2_KEY_ID`, `B2_APPLICATION_KEY`,
   `B2_BUCKET_NAME`, `B2_REGION` (optional `B2_ENDPOINT`) in Convex env vars.
+- Upload size caps, MIME allowlists, and B2 key rules live in
+  `convex/lib/mediaPolicy.ts`, imported by both the client and Convex. Keep it
+  free of runtime-specific imports.
 - Every upload creates an owner-bound `media_uploads` record. Never trust an
   object key as authorization; check the upload record, bucket, owner and
   references server-side (`convex/lib/storage.ts`).
@@ -90,8 +107,11 @@ npx expo export --platform web
 - Public client values: `EXPO_PUBLIC_CONVEX_URL`,
   `EXPO_PUBLIC_CONVEX_SITE_URL` (required for private media),
   `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`, `EXPO_PUBLIC_APP_URL`. Never put secrets
-  in `EXPO_PUBLIC_*`; Expo embeds them in bundles.
-- Server-only values go in Convex environment variables:
+  in `EXPO_PUBLIC_*`; Expo embeds them in bundles. Optional call TURN values
+  are `EXPO_PUBLIC_TURN_URL`, `EXPO_PUBLIC_TURN_USERNAME`, and
+  `EXPO_PUBLIC_TURN_CREDENTIAL` (public bundle values, read in `useCall.ts`;
+  not listed in `.env.example`).
+- Server-only values go in Convex environment variables (`npx convex env set`):
   `CLERK_JWT_ISSUER_DOMAIN`, `APP_URL`, `RESEND_API_KEY`, `EMAIL_FROM`, and the
   `B2_*` media settings. The Clerk JWT template used by Convex is `convex`.
 - Without Convex/Clerk values the app shows a backend-configuration screen or
@@ -121,6 +141,10 @@ Read the installed SDK documentation before relying on version-specific Expo,
 React Native, or Convex APIs. Preserve existing behavior and theme tokens,
 prefer shared helpers, keep changes focused, and run the relevant checks. Do
 not add fake data or success-shaped fallbacks for unavailable backend features.
+
+`knowledge.md` is a longer project map, but its lists have drifted (it predates
+calls and undercounts tests); verify against config and code. `CLAUDE.md` just
+imports this file.
 
 <!-- BEGIN:convex-agent-rules -->
 

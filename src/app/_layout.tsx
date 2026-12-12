@@ -16,7 +16,9 @@ import { FontDisplay, loadAsync, useFonts } from 'expo-font';
 import { ClerkProvider, useAuth, useUser } from '@clerk/expo';
 import { tokenCache } from '@clerk/expo/token-cache';
 import { ConvexProviderWithClerk } from 'convex/react-clerk';
+import { PostHogProvider } from 'posthog-react-native';
 import { backend } from '../lib/convex';
+import { posthog } from '../lib/posthog';
 import { SessionProvider } from '../lib/session';
 import { AuthRouter } from '../components/AuthRouter';
 
@@ -27,6 +29,7 @@ import { dark, light } from '../theme/colors';
 import { clerkIdentityKey } from '../lib/auth-routing';
 import { CallProvider } from '../components/Call';
 import { MessageBanner } from '../components/MessageBanner';
+import { usePushNotifications } from '../hooks/usePushNotifications';
 
 const FEATHER_FAMILY = Feather.getFontFamily();
 const FEATHER_SOURCE = Feather.font[FEATHER_FAMILY];
@@ -78,6 +81,11 @@ function NativeFontGate() {
 const CLERK_KEY = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY?.trim() || '';
 
 function AppProviders() {
+  const tree = <AppTree />;
+  return posthog ? <PostHogProvider client={posthog}>{tree}</PostHogProvider> : tree;
+}
+
+function AppTree() {
   return (
     <SafeAreaProvider>
       <ThemeProvider>
@@ -91,6 +99,7 @@ function AppProviders() {
             <ClerkConvexProvider client={backend}>
               <ToastProvider>
                 <SessionProvider>
+                  <PushNotificationsBridge />
                   <CallProvider>
                     <AuthRouter>
                       <RootStack />
@@ -105,6 +114,11 @@ function AppProviders() {
       </ThemeProvider>
     </SafeAreaProvider>
   );
+}
+
+function PushNotificationsBridge() {
+  usePushNotifications();
+  return null;
 }
 
 function ClerkConvexProvider({
