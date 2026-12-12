@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   KeyboardAvoidingView,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -22,6 +24,7 @@ import { MediaImage } from './MediaImage';
 import { SemanticHeading } from './SemanticHeading';
 import { Avatar, Dialog, EmptyState, ErrorState, Notice, PressableScale } from './ui';
 import { isKeyboardFocus } from '../lib/a11y';
+import { useShellBottomInset } from './AppShell';
 import { newClientMessageId } from '../lib/ids';
 import {
   fetchMessages,
@@ -33,6 +36,7 @@ import {
   deleteMessageForMe,
   type ChatSnapshot,
   type Message,
+  type MessageReply,
   type PeerPresence,
   type SharedContent,
 } from '../lib/messages';
@@ -46,6 +50,16 @@ import { useCallContext } from './Call';
 import { surfaceTransition, useTheme } from '../theme/theme';
 
 const EMOJIS = ['😊', '🌿', '✨', '💛', '☕', '🌙', '🫶', '🌼'];
+/** Drag past this distance (left) to select a message for reply. */
+const REPLY_SWIPE_THRESHOLD = 56;
+
+/** One-line summary of a message for the reply bar and quoted block. */
+function replySnippet(message: Message): string {
+  if (message.kind === 'unsent') return 'Original message unavailable';
+  if (message.kind === 'shared_reel') return 'Video';
+  if (message.kind === 'shared_post') return 'Photo';
+  return (message.body ?? '').trim().slice(0, 120) || 'Message';
+}
 
 /** Per-conversation bubble themes. The default is the app accent (sage). */
 const CHAT_THEMES = [
@@ -80,6 +94,10 @@ export function ChatWindow({
   const { userId, isDemo } = useSession();
   const { startCall, busy: callBusy, activeCall, isSupported } = useCallContext();
   const insets = useSafeAreaInsets();
+  const footerInset = useShellBottomInset();
+  // The footer already reserves its own height; the composer does not need the
+  // home-indicator padding twice.
+  const composerBottomPadding = footerInset > 0 ? 12 : Math.max(insets.bottom, 12);
   const scrollRef = useRef<ScrollViewInstance | null>(null);
   const nearBottomRef = useRef(true);
   const me = userId ?? 'demo-me';
@@ -115,6 +133,10 @@ export function ChatWindow({
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const [replying, setReplying] = useState<Message | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const inputRef = useRef<{ focus: () => void } | null>(null);
+  const rowOffsetsRef = useRef<Record<string, number>>({});
   const [keyboardFocus, setKeyboardFocus] = useState(false);
   const [pointerFocus, setPointerFocus] = useState(false);
   const [composing, setComposing] = useState(false);
@@ -292,6 +314,27 @@ export function ChatWindow({
     return () => cancelAnimationFrame(frame);
   }, [messages.length]);
 
+  const selectReply = (message: Message) => {
+    setReplying(message);
+    setActionMessage(null);
+    setTimeout(() => inputRef.current?.focus(), 0);
+  };
+
+  const cancelReply = () => setReplying(null);
+
+  const scrollToOriginal = (reply: MessageReply) => {
+    if (!reply.available) {
+      setNotice('Original message unavailable');
+      return;
+    }
+    const y = rowOffsetsRef.current[reply.message_id];
+    if (typeof y !== 'number') {
+      setNotice('The original message is not loaded yet.');
+      return;
+    }
+    scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
+  };
+
   const send = async () => {
     const body = text.trim();
     if (!body || sending || sendingRef.current) return;
@@ -300,14 +343,26 @@ export function ChatWindow({
       setNotice('Messages can be up to 4,000 characters.');
       return;
     }
+    const replyTarget = replying;
     setText('');
     setEmojiOpen(false);
     setNotice(null);
     sendingRef.current = true;
     const createdAt = new Date().toISOString();
+    const optimisticReply: MessageReply | null = replyTarget
+      ? {
+          message_id: replyTarget.id,
+          sender_id: replyTarget.sender_id,
+          sender_name: replyTarget.sender_id === me ? 'You' : peer.name,
+          snippet: replySnippet(replyTarget),
+          kind: replyTarget.kind ?? 'text',
+          available: replyTarget.kind !== 'unsent',
+        }
+      : null;
 
     if (isDemo || !backend) {
-      setMessages((current) => [...current, { id: `demo-${Date.now()}`, sender_id: me, body, created_at: createdAt }]);
+      setMessages((current) => [...current, { id: `demo-${Date.now()}`, sender_id: me, body, created_at: createdAt, reply: optimisticReply }]);
+      setReplying(null);
       onSent?.(body);
       sendingRef.current = false;
       return;
@@ -317,10 +372,11 @@ export function ChatWindow({
     const clientMessageId = retry?.id ?? newClientMessageId();
     retryMessageRef.current = { body, id: clientMessageId };
     const tempId = `temp-${clientMessageId}`;
-    setMessages((current) => [...current, { id: tempId, sender_id: me, body, created_at: createdAt }]);
+    setMessages((current) => [...current, { id: tempId, sender_id: me, body, created_at: createdAt, reply: optimisticReply }]);
+    setReplying(null);
     setSending(true);
     try {
-      const saved = await sendMessage(backend, conversationId, me, body, clientMessageId);
+      const saved = await sendMessage(backend, conversationId, me, body, clientMessageId, replyTarget?.id ?? null);
       retryMessageRef.current = null;
       // The live subscription may already have delivered the saved message.
       // Replace the optimistic row without creating a duplicate key.
@@ -333,6 +389,7 @@ export function ChatWindow({
     } catch (sendError) {
       setMessages((current) => current.filter((message) => message.id !== tempId));
       setText(body);
+      if (replyTarget) setReplying(replyTarget);
       setNotice(sendError instanceof Error ? sendError.message : 'Could not send that message.');
     } finally {
       sendingRef.current = false;
@@ -409,8 +466,45 @@ export function ChatWindow({
         typing: peerTyping,
       });
 
+  const replyBar = replying ? (
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        marginHorizontal: 12,
+        marginBottom: 2,
+        paddingVertical: 8,
+        paddingLeft: 10,
+        paddingRight: 4,
+        borderRadius: 12,
+        borderLeftWidth: 3,
+        borderLeftColor: activeTheme.color,
+        backgroundColor: colors.backgroundAlt,
+      }}
+    >
+      <Feather name="corner-up-left" size={14} color={activeTheme.color} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text numberOfLines={1} style={[type.smallMedium, { color: colors.ink }]}>
+          {replying.sender_id === me ? 'Replying to yourself' : `Replying to ${displayName}`}
+        </Text>
+        <Text numberOfLines={1} style={[type.small, { color: colors.muted, fontSize: 10 }]}>
+          {replySnippet(replying)}
+        </Text>
+      </View>
+      <Pressable
+        onPress={cancelReply}
+        accessibilityRole="button"
+        accessibilityLabel="Cancel reply"
+        style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' }}
+      >
+        <Feather name="x" size={16} color={colors.muted} />
+      </Pressable>
+    </View>
+  ) : null;
+
   const inputBar = (
-    <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 7, paddingHorizontal: 12, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 12), borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.surface }}>
+    <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 7, paddingHorizontal: 12, paddingTop: 12, paddingBottom: composerBottomPadding, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.surface }}>
       <Pressable
         onPress={() => setEmojiOpen((open) => !open)}
         accessibilityLabel="Add an emoji"
@@ -419,6 +513,7 @@ export function ChatWindow({
         <Feather name="smile" size={17} color={emojiOpen ? colors.accent : colors.muted} />
       </Pressable>
       <TextInput
+        ref={inputRef as never}
         {...pointerProps}
         {...compositionProps}
         value={text}
@@ -571,7 +666,12 @@ export function ChatWindow({
             const newDay = !previous || messageDay(previous.created_at) !== messageDay(message.created_at);
             const grouped = Boolean(previous && previous.sender_id === message.sender_id && !newDay);
             return (
-              <View key={message.id}>
+              <View
+                key={message.id}
+                onLayout={(event) => {
+                  rowOffsetsRef.current[message.id] = event.nativeEvent.layout.y;
+                }}
+              >
                 {newDay ? (
                   <View style={{ alignItems: 'center', marginVertical: 12 }}>
                     <Text style={[type.tiny, { color: colors.mutedLight, fontSize: 8, backgroundColor: colors.backgroundAlt, borderRadius: 8, paddingHorizontal: 9, paddingVertical: 4 }]}>
@@ -588,10 +688,15 @@ export function ChatWindow({
                         },
                       } as never)
                     : {})}
+                  onMouseEnter={Platform.OS === 'web' ? () => setHoveredId(message.id) : undefined}
+                  onMouseLeave={Platform.OS === 'web' ? () => setHoveredId((current) => (current === message.id ? null : current)) : undefined}
                   style={{ flexDirection: 'row', justifyContent: mine ? 'flex-end' : 'flex-start', gap: 7, marginTop: grouped ? 2 : 8, alignItems: 'flex-end' }}
                 >
                   {!mine ? (
                     grouped ? <View style={{ width: 26 }} /> : <Avatar uri={peer.avatarUrl} name={peer.name} size={26} />
+                  ) : null}
+                  {mine && hoveredId === message.id ? (
+                    <HoverReplyButton label="Reply to this message" onPress={() => selectReply(message)} />
                   ) : null}
                   <View style={{ maxWidth: message.shared ? Math.min(300, width * 0.72) : '78%' }}>
                     {message.kind === 'unsent' ? (
@@ -605,11 +710,16 @@ export function ChatWindow({
                         <Text style={[type.small, { color: colors.mutedLight, fontStyle: 'italic', fontSize: 10 }]}>Message unsent</Text>
                       </Pressable>
                     ) : (
+                      <SwipeToReply onReply={() => selectReply(message)}>
                       <Pressable
                         onLongPress={() => setActionMessage(message)}
                         delayLongPress={350}
                         accessibilityLabel={message.shared ? 'Shared content' : 'Message'}
                         accessibilityHint="Long press for message actions"
+                        accessibilityActions={[{ name: 'reply', label: 'Reply' }]}
+                        onAccessibilityAction={(event) => {
+                          if (event.nativeEvent.actionName === 'reply') selectReply(message);
+                        }}
                         style={{
                           backgroundColor: message.shared ? colors.surface : mine ? activeTheme.color : colors.backgroundAlt,
                           borderRadius: 18,
@@ -622,6 +732,13 @@ export function ChatWindow({
                           gap: 6,
                         }}
                       >
+                        {message.reply ? (
+                          <QuotedMessage
+                            reply={message.reply}
+                            mine={mine}
+                            onPress={() => scrollToOriginal(message.reply as MessageReply)}
+                          />
+                        ) : null}
                         {message.body ? (
                           <Text style={[type.small, { color: message.shared ? colors.ink : mine ? activeTheme.contrast : colors.ink, flexShrink: 1, paddingHorizontal: message.shared ? 6 : 0, paddingTop: message.shared ? 4 : 0 }]}>{message.body}</Text>
                         ) : null}
@@ -638,7 +755,11 @@ export function ChatWindow({
                           </View>
                         ) : null}
                       </Pressable>
+                      </SwipeToReply>
                     )}
+                    {!mine && hoveredId === message.id ? (
+                      <HoverReplyButton label={`Reply to ${peer.name}`} onPress={() => selectReply(message)} />
+                    ) : null}
                     <Text style={[type.small, { color: colors.mutedLight, fontSize: 8, marginTop: 3, textAlign: mine ? 'right' : 'left' }]}>
                       {messageTime(message.created_at)}
                       {mine && message.kind !== 'unsent'
@@ -674,6 +795,8 @@ export function ChatWindow({
         </View>
       ) : null}
 
+      {replyBar}
+
       {inputBar}
 
       <Modal
@@ -708,6 +831,9 @@ export function ChatWindow({
                     : actionMessage?.body}
               </Text>
             </View>
+            {actionMessage && actionMessage.kind !== 'unsent' ? (
+              <MenuItem icon="corner-up-left" label="Reply" onPress={() => actionMessage && selectReply(actionMessage)} />
+            ) : null}
             {actionMessage?.body?.trim() ? (
               <MenuItem icon="copy" label="Copy text" onPress={() => actionMessage && void copyMessage(actionMessage)} />
             ) : null}
@@ -872,6 +998,162 @@ export function ChatWindow({
     >
       {content}
     </KeyboardAvoidingView>
+  );
+}
+
+/**
+ * Swipe a bubble left to select it for reply. The pan only claims horizontal
+ * movement that is clearly larger than the vertical movement, so scrolling the
+ * thread never gets blocked.
+ */
+function SwipeToReply({ children, onReply }: { children: ReactNode; onReply: () => void }) {
+  const { colors } = useTheme();
+  // Animated values live in state so they keep one identity without being read
+  // from a ref during render.
+  const [translateX] = useState(() => new Animated.Value(0));
+  const [progress] = useState(() => new Animated.Value(0));
+  const onReplyRef = useRef(onReply);
+  const armedRef = useRef(false);
+  const [armed, setArmed] = useState(false);
+
+  useEffect(() => {
+    onReplyRef.current = onReply;
+  }, [onReply]);
+
+  // The responder reads refs only from its gesture handlers, which run after
+  // render.
+  // eslint-disable-next-line react-hooks/refs
+  const [responder] = useState(() => {
+    const setArmedState = (next: boolean) => {
+      if (armedRef.current === next) return;
+      armedRef.current = next;
+      setArmed(next);
+    };
+    const settle = (fire: boolean) => {
+      if (fire) onReplyRef.current();
+      setArmedState(false);
+      Animated.parallel([
+        Animated.spring(translateX, {
+          toValue: 0,
+          useNativeDriver: Platform.OS !== 'web',
+          bounciness: 4,
+          speed: 18,
+        }),
+        Animated.timing(progress, { toValue: 0, duration: 120, useNativeDriver: Platform.OS !== 'web' }),
+      ]).start();
+    };
+    return PanResponder.create({
+      onMoveShouldSetPanResponder: (_event, gesture) =>
+        gesture.dx < -12 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.4,
+      onPanResponderMove: (_event, gesture) => {
+        const dx = Math.max(-96, Math.min(0, gesture.dx));
+        translateX.setValue(dx);
+        progress.setValue(Math.min(1, Math.abs(dx) / REPLY_SWIPE_THRESHOLD));
+        setArmedState(dx <= -REPLY_SWIPE_THRESHOLD);
+      },
+      onPanResponderRelease: (_event, gesture) => settle(gesture.dx <= -REPLY_SWIPE_THRESHOLD),
+      onPanResponderTerminate: () => settle(false),
+      onPanResponderTerminationRequest: () => true,
+    });
+  });
+
+  const scale = progress.interpolate({ inputRange: [0, 1], outputRange: [0.7, 1] });
+
+  return (
+    <View style={{ position: 'relative' }}>
+      <Animated.View {...responder.panHandlers} style={{ transform: [{ translateX }] }}>
+        {children}
+      </Animated.View>
+      <Animated.View
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          right: -2,
+          top: '50%',
+          marginTop: -16,
+          width: 32,
+          height: 32,
+          borderRadius: 16,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: colors.backgroundAlt,
+          opacity: progress,
+          transform: [{ scale }],
+        }}
+      >
+        <Feather name="corner-up-left" size={16} color={armed ? colors.accent : colors.muted} />
+      </Animated.View>
+    </View>
+  );
+}
+
+/** Mouse-only "Reply" affordance shown while a bubble is hovered. */
+function HoverReplyButton({
+  label,
+  onPress,
+}: {
+  label: string;
+  onPress: () => void;
+}) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={{
+        width: 30,
+        height: 30,
+        borderRadius: 10,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 2,
+        alignSelf: 'flex-end',
+        backgroundColor: colors.backgroundAlt,
+      }}
+    >
+      <Feather name="corner-up-left" size={14} color={colors.muted} />
+    </Pressable>
+  );
+}
+
+/** Compact quoted block above a message body. */
+function QuotedMessage({
+  reply,
+  mine,
+  onPress,
+}: {
+  reply: MessageReply;
+  mine: boolean;
+  onPress: () => void;
+}) {
+  const { colors, type } = useTheme();
+  const accent = mine ? colors.accentContrast : colors.accent;
+  const text = mine ? colors.accentContrast : colors.inkSoft;
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`Quoted message from ${reply.sender_name}: ${reply.snippet}`}
+      style={{
+        flexDirection: 'row',
+        gap: 7,
+        paddingVertical: 5,
+        paddingHorizontal: 8,
+        borderRadius: 10,
+        backgroundColor: mine ? 'rgba(255,255,255,0.18)' : colors.backgroundAlt,
+      }}
+    >
+      <View style={{ width: 3, borderRadius: 2, backgroundColor: accent }} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text numberOfLines={1} style={[type.smallMedium, { fontSize: 9, color: accent }]}>
+          {reply.sender_name}
+        </Text>
+        <Text numberOfLines={2} style={[type.small, { fontSize: 10, color: text }]}>
+          {reply.snippet}
+        </Text>
+      </View>
+    </Pressable>
   );
 }
 

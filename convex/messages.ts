@@ -9,6 +9,7 @@ import {
   followsAccepted,
 } from "./lib/guards";
 import { insertNotification } from "./lib/notifications";
+import { replySnippet } from "./lib/replies";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 
@@ -150,6 +151,28 @@ async function sharedPostFor(ctx: any, viewer: any, postId: any) {
 }
 
 /** One message shaped for the client, including shared-content metadata. */
+/** One-line quoted snippet for a reply, built from the original message. */
+function replySnippetFor(message: any): string {
+  return replySnippet(message.body, kindOf(message));
+}
+
+/** Quoted context for a reply, or null when the message has no reply. */
+async function replyFor(ctx: any, message: any) {
+  const replyTo = message?.reply_to;
+  if (!replyTo) return null;
+  const original = await ctx.db.get(replyTo.message_id);
+  const sender = original ? await ctx.db.get(replyTo.sender_id) : null;
+  const available = Boolean(original) && kindOf(original) !== "unsent";
+  return {
+    message_id: replyTo.message_id,
+    sender_id: replyTo.sender_id,
+    sender_name: sender?.display_name ?? sender?.username ?? "Member",
+    snippet: available ? replyTo.snippet : "Original message unavailable",
+    kind: replyTo.kind,
+    available,
+  };
+}
+
 async function messageForClient(ctx: any, viewer: any, message: any) {
   const kind = kindOf(message);
   if (kind === "unsent") {
@@ -160,6 +183,7 @@ async function messageForClient(ctx: any, viewer: any, message: any) {
       created_at: new Date(message._creationTime).toISOString(),
       kind,
       shared: null,
+      reply: await replyFor(ctx, message),
     };
   }
   const shared = kind === "shared_post" || kind === "shared_reel"
@@ -172,6 +196,7 @@ async function messageForClient(ctx: any, viewer: any, message: any) {
     created_at: new Date(message._creationTime).toISOString(),
     kind,
     shared,
+    reply: await replyFor(ctx, message),
   };
 }
 
@@ -189,9 +214,10 @@ async function deliverMessage(
     kind: MessageKind;
     postId?: any;
     clientMessageId?: string;
+    replyTo?: { message_id: Id<"messages">; sender_id: Id<"users">; snippet: string; kind: string };
   },
 ) {
-  const { conversation, user, peerId, body, kind, postId, clientMessageId } = options;
+  const { conversation, user, peerId, body, kind, postId, clientMessageId, replyTo } = options;
   if (clientMessageId) {
     const previous = await ctx.db
       .query("messages")
@@ -212,6 +238,7 @@ async function deliverMessage(
     kind,
     ...(postId ? { post_id: postId } : {}),
     ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
+    ...(replyTo ? { reply_to: replyTo } : {}),
   });
 
   const preview = body.trim()
@@ -412,12 +439,24 @@ export const send_message = mutation({
     conversation_id: v.id("conversations"),
     body: v.string(),
     client_message_id: v.optional(v.string()),
+    reply_to_message_id: v.optional(v.id("messages")),
   },
   returns: v.object({
     id: v.id("messages"),
     sender_id: v.id("users"),
     body: v.string(),
     created_at: v.string(),
+    reply: v.union(
+      v.null(),
+      v.object({
+        message_id: v.id("messages"),
+        sender_id: v.id("users"),
+        sender_name: v.string(),
+        snippet: v.string(),
+        kind: v.string(),
+        available: v.boolean(),
+      }),
+    ),
   }),
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
@@ -433,6 +472,22 @@ export const send_message = mutation({
       throw new ConvexError("INVALID_MESSAGE_ID");
     }
 
+    // A reply may only quote a message from this same conversation. The
+    // snippet is built here, never trusted from the client.
+    let replyTo: { message_id: Id<"messages">; sender_id: Id<"users">; snippet: string; kind: string } | undefined;
+    if (args.reply_to_message_id) {
+      const original = await ctx.db.get(args.reply_to_message_id);
+      if (!original || String(original.conversation_id) !== String(conversation._id)) {
+        throw new ConvexError("INVALID_REPLY_TARGET");
+      }
+      replyTo = {
+        message_id: original._id,
+        sender_id: original.sender_id,
+        snippet: replySnippetFor(original),
+        kind: kindOf(original),
+      };
+    }
+
     const message = await deliverMessage(ctx, {
       conversation,
       user,
@@ -440,12 +495,14 @@ export const send_message = mutation({
       body,
       kind: "text",
       clientMessageId: args.client_message_id,
+      ...(replyTo ? { replyTo } : {}),
     });
     return {
       id: message!._id,
       sender_id: message!.sender_id,
       body: message!.body,
       created_at: new Date(message!._creationTime).toISOString(),
+      reply: await replyFor(ctx, message),
     };
   },
 });

@@ -52,6 +52,17 @@ export type SharedContent = {
 
 export type MessageKind = 'text' | 'shared_post' | 'shared_reel' | 'unsent';
 
+export type MessageReply = {
+  message_id: string;
+  sender_id: string;
+  /** Display name of the quoted message's sender. */
+  sender_name: string;
+  snippet: string;
+  kind: string;
+  /** false when the quoted message was deleted or unsent. */
+  available: boolean;
+};
+
 export type Message = {
   id: string;
   sender_id: string;
@@ -60,6 +71,8 @@ export type Message = {
   kind?: MessageKind;
   /** null when the referenced post is deleted or no longer visible. */
   shared?: SharedContent | null;
+  /** Quoted message context, or null/absent for a normal message. */
+  reply?: MessageReply | null;
 };
 
 export type ShareRecipient = {
@@ -207,6 +220,7 @@ export async function sendMessage(
   senderId: string,
   body: string,
   clientMessageId: string,
+  replyToMessageId?: string | null,
 ): Promise<Message> {
   const backend = requireBackend(client);
   void senderId; // the server derives the sender from the auth session
@@ -214,6 +228,7 @@ export async function sendMessage(
     conversation_id: conversationId as Id<'conversations'>,
     body,
     client_message_id: clientMessageId,
+    ...(replyToMessageId ? { reply_to_message_id: replyToMessageId as Id<'messages'> } : {}),
   })) as Message;
 }
 
