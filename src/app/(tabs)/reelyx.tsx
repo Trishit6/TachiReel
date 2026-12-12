@@ -17,6 +17,7 @@ import type { BackendClient } from '../../lib/convex';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MediaImage } from '../../components/MediaImage';
+import { FooterIcon, type FooterIconName } from '../../components/NavIcons';
 import { MediaVideo, type MediaVideoHandle } from '../../components/MediaVideo';
 import Feather from '@expo/vector-icons/Feather';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -1044,13 +1045,14 @@ export default function ReelyxScreen() {
   );
 }
 
-// Same footer order as the rest of the app: Discover is not a footer tab.
+// Same footer order and icons as the rest of the app: Discover is not a
+// footer tab, and Create keeps its own plus button.
 const REELYX_TABS = [
   { key: 'home', label: 'Home', icon: 'home', href: ROUTES.home },
-  { key: 'inbox', label: 'Inbox', icon: 'message-circle', href: ROUTES.inbox },
-  { key: 'create', label: 'Create', icon: 'plus', href: ROUTES.create },
-  { key: 'reelyx', label: 'Reelyx', icon: 'film', href: ROUTES.reelyx },
-  { key: 'profile', label: 'Profile', icon: 'user', href: ROUTES.profile },
+  { key: 'inbox', label: 'Inbox', icon: 'inbox', href: ROUTES.inbox },
+  { key: 'create', label: 'Create', icon: 'home', href: ROUTES.create },
+  { key: 'reelyx', label: 'Reelyx', icon: 'reelyx', href: ROUTES.reelyx },
+  { key: 'profile', label: 'Profile', icon: 'profile', href: ROUTES.profile },
 ] as const;
 
 /**
@@ -1111,7 +1113,7 @@ function ReelyxMobileNav() {
               </View>
             ) : (
               <>
-                <Feather name={item.icon} size={20} color={active ? '#F5F1E9' : 'rgba(245,241,233,0.55)'} />
+                <FooterIcon name={item.icon as FooterIconName} size={20} color={active ? '#F5F1E9' : 'rgba(245,241,233,0.55)'} />
                 <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 9, color: active ? '#F5F1E9' : 'rgba(245,241,233,0.55)' }}>
                   {item.label}
                 </Text>

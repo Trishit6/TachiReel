@@ -17,6 +17,7 @@ import {
   type IconName,
 } from './ui';
 import { ProfileMenu } from './ProfileMenu';
+import { FooterIcon, type FooterIconName } from './NavIcons';
 import { useMobileKeyboard } from '../hooks/useMobileKeyboard';
 import { ROUTES } from '../lib/routes';
 import { getSearchSuggestions, type SearchSuggestion } from '../lib/search';
@@ -64,6 +65,14 @@ const MOBILE_NAV: NavItem[] = [
 ];
 
 const SIDEBAR_KEY = 'tachireel.sidebar.collapsed';
+
+/** Footer tabs use the supplied icon set; Create keeps its own plus button. */
+const FOOTER_ICONS: Record<string, FooterIconName> = {
+  Home: 'home',
+  Inbox: 'inbox',
+  Reelyx: 'reelyx',
+  Profile: 'profile',
+};
 
 function useActiveRoute() {
   const pathname = usePathname();
@@ -660,7 +669,11 @@ function MobileNav({ onHeight }: { onHeight: (height: number) => void }) {
             })}
           >
             <View>
-              <Feather name={item.icon} size={22} color={active ? activeColor : inactive} />
+              {FOOTER_ICONS[item.label] ? (
+                <FooterIcon name={FOOTER_ICONS[item.label]} size={22} color={active ? activeColor : inactive} />
+              ) : (
+                <Feather name={item.icon} size={22} color={active ? activeColor : inactive} />
+              )}
               {item.label === 'Inbox' && unreadMessages > 0 ? (
                 <View style={{ position: 'absolute', right: -9, top: -6, minWidth: 15, height: 15, borderRadius: 8, paddingHorizontal: 3, alignItems: 'center', justifyContent: 'center', backgroundColor: reelRed }}>
                   <Text style={{ color: '#F5F1E9', fontSize: 8, fontWeight: '700' }}>{unreadMessages > 99 ? '99+' : unreadMessages}</Text>
