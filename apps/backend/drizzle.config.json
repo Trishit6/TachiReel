@@ -1,0 +1,14 @@
+{
+  "schema": "./src/db/index.ts",
+  "out": "./migrations",
+  "dialect": "mysql",
+  "dbCredentials": {
+    "host": "localhost",
+    "port": 3307,
+    "user": "root",
+    "password": "1234",
+    "database": "tachireel"
+  },
+  "verbose": true,
+  "strict": true
+}

@@ -3,8 +3,8 @@
  * Uses MariaDB with connection pooling.
  */
 
-import { drizzle } from 'drizzle-orm/mariadb';
-import { createPool, type Pool } from 'mariadb';
+import { drizzle } from 'drizzle-orm/mysql2';
+import { createPool, type Pool } from 'mysql2/promise';
 import * as schema from '@tachireel/shared/db';
 
 let pool: Pool | null = null;
@@ -20,7 +20,6 @@ export function getPool(): Pool {
       connectionLimit: Number(process.env.DB_POOL_SIZE) || 10,
       acquireTimeout: 30000,
       idleTimeout: 300000,
-      // Enable SSL for production (RDS, etc.)
       ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : undefined,
     });
   }

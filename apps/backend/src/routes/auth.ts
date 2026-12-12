@@ -33,21 +33,23 @@ router.get('/me', asyncHandler(async (req: AuthenticatedRequest, res) => {
     const username = req.auth!.claims.username as string || `user_${clerkUserId.slice(0, 8)}`;
     const displayName = req.auth!.claims.full_name as string || username;
 
-    const [newUser] = await db
-      .insert(users)
-      .values({
-        id: randomUUID(),
-        clerkUserId,
-        email,
-        username,
-        displayName,
-        avatarUrl: req.auth!.claims.image_url as string,
-        accountStatus: 'active',
-        profileVisibility: 'public',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      })
-      .returning();
+    const newUserId = randomUUID();
+      await db
+        .insert(users)
+        .values({
+          id: newUserId,
+          clerkUserId,
+          email,
+          username,
+          displayName,
+          avatarUrl: req.auth!.claims.image_url as string,
+          accountStatus: 'active',
+          profileVisibility: 'public',
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        });
+
+    const [newUser] = await db.select().from(users).where(eq(users.id, newUserId)).limit(1);
 
     res.json({ success: true, data: newUser });
     return;

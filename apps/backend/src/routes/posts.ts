@@ -137,8 +137,9 @@ router.post('/', asyncHandler(async (req: AuthenticatedRequest, res) => {
 
   const data = createPostSchema.parse(req.body);
 
-  const [post] = await db.insert(schema.posts).values({
-    id: randomUUID(),
+  const postId = randomUUID();
+  await db.insert(schema.posts).values({
+    id: postId,
     authorId: authorId!,
     caption: data.caption,
     topic: data.topic,
@@ -152,7 +153,9 @@ router.post('/', asyncHandler(async (req: AuthenticatedRequest, res) => {
     sensitiveReviewStatus: 'safe', // Auto-approve for now
     createdAt: Date.now(),
     updatedAt: Date.now(),
-  }).returning();
+  });
+
+  const [post] = await db.select().from(schema.posts).where(eq(schema.posts.id, postId)).limit(1);
 
   // Notify followers via socket
   io.emit('post:created', { post: { ...post, author: { id: authorId } } });
@@ -249,7 +252,9 @@ router.patch('/:postId', asyncHandler(async (req: AuthenticatedRequest, res) => 
   }
   updateData.updatedAt = Date.now();
 
-  const [updated] = await db.update(schema.posts).set(updateData).where(eq(schema.posts.id, post.id)).returning();
+  await db.update(schema.posts).set(updateData).where(eq(schema.posts.id, post.id));
+
+  const [updated] = await db.select().from(schema.posts).where(eq(schema.posts.id, post.id)).limit(1);
 
   io.emit('post:updated', { post: updated });
 

@@ -11,12 +11,10 @@ type MariaDB = MySql2Database<typeof schema>;
 declare global {
   namespace Express {
     interface Request {
-      db?: MariaDB;
+      db: MariaDB;
     }
   }
 }
 
-// Re-export with db
-export type AuthenticatedRequest = BaseAuthenticatedRequest & {
-  db: MariaDB;
-};
+// Re-export with db (db is now required)
+export type AuthenticatedRequest = BaseAuthenticatedRequest;

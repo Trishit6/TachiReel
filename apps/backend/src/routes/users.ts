@@ -80,11 +80,12 @@ router.patch('/me', asyncHandler(async (req: AuthenticatedRequest, res) => {
 
   updateData.updatedAt = Date.now();
 
-  const [updated] = await db
+  await db
     .update(schema.users)
     .set(updateData)
-    .where(eq(schema.users.clerkUserId, userId))
-    .returning();
+    .where(eq(schema.users.clerkUserId, userId));
+
+  const [updated] = await db.select().from(schema.users).where(eq(schema.users.clerkUserId, userId)).limit(1);
 
   if (!updated) {
     return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'User not found' } });
@@ -572,14 +573,17 @@ router.post('/me/deletion-request', asyncHandler(async (req: AuthenticatedReques
   }
 
   const dueAt = Date.now() + 30 * 24 * 60 * 60 * 1000; // 30 days
-  const [request] = await db.insert(schema.deletionRequests).values({
-    id: randomUUID(),
+  const requestId = randomUUID();
+  await db.insert(schema.deletionRequests).values({
+    id: requestId,
     userId: userId!,
     reason,
     dueAt,
     cancelled: false,
     createdAt: Date.now(),
-  }).returning();
+  });
+
+  const [request] = await db.select().from(schema.deletionRequests).where(eq(schema.deletionRequests.id, requestId)).limit(1);
 
   // Schedule account deactivation
   // TODO: Add cron job to process due deletion requests

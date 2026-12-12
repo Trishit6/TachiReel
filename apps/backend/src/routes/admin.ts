@@ -6,7 +6,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '../middleware/error';
 import { requireStaff, requireAdmin, type AuthenticatedRequest } from '../middleware/auth';
-import { eq, desc, and, or, inArray, count, sql } from 'drizzle-orm';
+import { eq, desc, and, or, inArray, count, sql, like } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import * as schema from '@tachireel/shared/db';
 import { io } from '../index';

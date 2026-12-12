@@ -3,9 +3,9 @@
  * Creates the database and runs Drizzle migrations.
  */
 
-import { createPool } from 'mariadb';
-import { drizzle } from 'drizzle-orm/mariadb';
-import { migrate } from 'drizzle-orm/mariadb/migrator';
+import { createPool } from 'mysql2/promise';
+import { drizzle } from 'drizzle-orm/mysql2';
+import { migrate } from 'drizzle-orm/mysql2/migrator';
 import * as schema from '@tachireel/shared/db';
 import { config } from '../config';
 

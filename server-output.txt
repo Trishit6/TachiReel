@@ -1,0 +1,9 @@
+
+╔══════════════════════════════════════════════════════════════╗
+║  TachiReel Backend v1.0.0                                     ║
+║  Environment: development                                    ║
+║  Port: 3000                                               ║
+║  API Prefix: /api/v1                                       ║
+║  Database: localhost:3307/tachireel                                     ║
+╚══════════════════════════════════════════════════════════════╝
+  
