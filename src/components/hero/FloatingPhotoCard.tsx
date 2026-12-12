@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Animated, Easing, Platform, StyleSheet, View } from 'react-native';
-import { Image, type ImageSource } from 'expo-image';
+import type { ImageSource } from 'expo-image';
+import { MediaImage } from '../MediaImage';
 import { HERO } from './heroTheme';
 
 type FloatingPhotoCardProps = {
@@ -109,7 +110,7 @@ export function FloatingPhotoCard({
           },
         ]}
       >
-        <Image
+        <MediaImage
           source={source}
           contentFit="cover"
           transition={240}

@@ -9,7 +9,9 @@ import {
   extensionForType,
   isAllowedMediaType,
   isB2ObjectKey,
+  isSupportedB2BucketName,
   maxBytesForBucket,
+  SUPPORTED_B2_BUCKET_NAMES,
   type MediaBucket,
 } from "./lib/mediaPolicy";
 
@@ -54,6 +56,11 @@ export function b2Config(): B2Config {
   if (!/^[A-Za-z0-9][A-Za-z0-9.-]{1,61}[A-Za-z0-9]$/.test(bucket)) {
     throw new ConvexError("B2_BUCKET_NAME is not a valid bucket name.");
   }
+  if (!isSupportedB2BucketName(bucket)) {
+    throw new ConvexError(
+      `B2_BUCKET_NAME "${bucket}" is not supported. Use one of: ${SUPPORTED_B2_BUCKET_NAMES.join(", ")}.`,
+    );
+  }
   const configuredEndpoint = process.env.B2_ENDPOINT?.trim();
   const endpoint = (configuredEndpoint || `https://s3.${region}.backblazeb2.com`).replace(/\/+$/, "");
   if (!/^https:\/\/[A-Za-z0-9.-]+$/.test(endpoint)) {
@@ -84,6 +91,18 @@ export function awsFor(config: B2Config): AwsClient {
 export function objectUrl(config: B2Config, objectKey: string): string {
   const encodedKey = objectKey.split("/").map((part) => encodeURIComponent(part)).join("/");
   return `${config.endpoint}/${encodeURIComponent(config.bucket)}/${encodedKey}`;
+}
+
+async function assertBucketAvailable(config: B2Config): Promise<void> {
+  const response = await awsFor(config).fetch(
+    `${config.endpoint}/${encodeURIComponent(config.bucket)}`,
+    { method: "HEAD" },
+  );
+  if (response.ok) return;
+  const detail = response.status === 404 ? "does not exist" : "is unavailable";
+  throw new ConvexError(
+    `B2_BUCKET_UNAVAILABLE: Bucket "${config.bucket}" ${detail} in region "${config.region}" (HTTP ${response.status}). Verify B2_BUCKET_NAME, B2_REGION, and application-key access.`,
+  );
 }
 
 export async function presign(
@@ -139,6 +158,7 @@ export const createUpload = action({
     if (!user) throw new ConvexError("UNAUTHENTICATED");
 
     const config = b2Config();
+    await assertBucketAvailable(config);
     const objectKey = `${bucket}/${user._id}/${randomKey()}.${extensionForType(contentType)}`;
     const uploadId = (await ctx.runMutation(internal.media.beginB2Upload, {
       userId: user._id,
@@ -305,6 +325,8 @@ export const signGetUrl = internalAction({
   returns: v.string(),
   handler: async (_ctx, args): Promise<string> => {
     if (!isB2ObjectKey(args.objectKey)) throw new ConvexError("MEDIA_UPLOAD_NOT_FOUND");
-    return await presign(b2Config(), "GET", args.objectKey, 60);
+    const config = b2Config();
+    await assertBucketAvailable(config);
+    return await presign(config, "GET", args.objectKey, 60);
   },
 });

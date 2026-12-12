@@ -12,6 +12,8 @@ export const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
 export const SUPPORT_MAX_BYTES = 10 * 1024 * 1024;
 export const POST_MAX_BYTES = 50 * 1024 * 1024;
 
+export const SUPPORTED_B2_BUCKET_NAMES = ["TachiReel", "TachiReel-key"] as const;
+
 export const AVATAR_CONTENT_TYPES = [
   "image/jpeg",
   "image/png",
@@ -39,6 +41,13 @@ export const POST_CONTENT_TYPES = [
 
 export const MEDIA_BUCKETS = ["avatars", "post-media", "support-attachments"] as const;
 export type MediaBucket = (typeof MEDIA_BUCKETS)[number];
+const B2_OBJECT_KEY_PATTERN = new RegExp(
+  `^(${MEDIA_BUCKETS.join("|")})/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+\\.[A-Za-z0-9]{2,5}$`,
+);
+
+export function isSupportedB2BucketName(value: string): boolean {
+  return SUPPORTED_B2_BUCKET_NAMES.some((supported) => supported === value);
+}
 
 const EXTENSIONS: Record<string, string> = {
   "image/jpeg": "jpg",
@@ -55,10 +64,7 @@ const EXTENSIONS: Record<string, string> = {
 
 /** B2 object keys created by this app: <bucket>/<user>/<id>.<ext>. */
 export function isB2ObjectKey(value: string | null | undefined): boolean {
-  if (!value) return false;
-  return /^(avatars|post-media|support-attachments)\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\.[A-Za-z0-9]{2,5}$/.test(
-    value,
-  );
+  return Boolean(value && B2_OBJECT_KEY_PATTERN.test(value));
 }
 
 /** The bucket encoded in an object key, or null for anything else. */

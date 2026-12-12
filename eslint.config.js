@@ -37,17 +37,7 @@ module.exports = defineConfig([
     },
   },
   {
-    // Static artwork, local picker previews and the resolving wrappers do not
-    // receive server media values, so they may use Image directly.
-    files: [
-      'src/components/MediaImage.tsx',
-      'src/components/MediaVideo.tsx',
-      'src/components/AvatarCropModal.tsx',
-      'src/components/hero/**/*.tsx',
-      'src/app/(tabs)/create.tsx',
-      'src/app/(tabs)/edit-profile.tsx',
-      'src/app/admin/profile.tsx',
-    ],
+    files: ['src/components/media/**/*.{ts,tsx}'],
     rules: { 'no-restricted-imports': 'off' },
   },
 ]);

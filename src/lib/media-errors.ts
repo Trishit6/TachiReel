@@ -24,10 +24,40 @@ export const MEDIA_ERROR = {
   MEDIA_DELETE_FAILED: 'The file could not be removed. Please try again.',
   FORBIDDEN: "You don't have permission to do that.",
   NOT_CONFIGURED: 'Media storage is not configured yet. Please try again later.',
-  NETWORK: 'Check your connection and try again.',
+  OFFLINE: 'Check your connection and try again.',
+  STORAGE_UNREACHABLE: "We couldn't reach the upload service. Please try again.",
+  UPLOAD_FAILED: 'The upload could not be completed. Please try again.',
+  NETWORK: "We couldn't reach the upload service. Please try again.",
   REJECTED: 'The upload was rejected. Choose the file and try again.',
   CANCELLED: 'Upload cancelled. Nothing was saved.',
 } as const;
+
+export type MediaUploadFailureCode =
+  | 'OFFLINE'
+  | 'STORAGE_UNREACHABLE'
+  | 'UPLOAD_EXPIRED'
+  | 'TOO_LARGE'
+  | 'UPLOAD_FAILED';
+
+export class MediaUploadError extends Error {
+  readonly code: MediaUploadFailureCode;
+
+  constructor(code: MediaUploadFailureCode) {
+    super(code);
+    this.name = 'MediaUploadError';
+    this.code = code;
+  }
+}
+
+export function classifyMediaUploadResponse(
+  status: number,
+  online: boolean,
+): MediaUploadFailureCode {
+  if (status === 0) return online ? 'STORAGE_UNREACHABLE' : 'OFFLINE';
+  if (status === 401 || status === 403) return 'UPLOAD_EXPIRED';
+  if (status === 413) return 'TOO_LARGE';
+  return 'UPLOAD_FAILED';
+}
 
 const CODE_MESSAGES: Record<string, string> = {
   UNAUTHENTICATED: MEDIA_ERROR.UNAUTHENTICATED,
@@ -40,9 +70,15 @@ const CODE_MESSAGES: Record<string, string> = {
   MEDIA_IN_USE: MEDIA_ERROR.MEDIA_IN_USE,
   MEDIA_DELETE_FAILED: MEDIA_ERROR.MEDIA_DELETE_FAILED,
   FORBIDDEN: MEDIA_ERROR.FORBIDDEN,
+  OFFLINE: MEDIA_ERROR.OFFLINE,
+  STORAGE_UNREACHABLE: MEDIA_ERROR.STORAGE_UNREACHABLE,
+  UPLOAD_EXPIRED: MEDIA_ERROR.MEDIA_UPLOAD_EXPIRED,
+  TOO_LARGE: MEDIA_ERROR.MEDIA_TOO_LARGE,
+  UPLOAD_FAILED: MEDIA_ERROR.UPLOAD_FAILED,
 };
 
 function errorCode(error: unknown): string | null {
+  if (error instanceof MediaUploadError) return error.code;
   if (error instanceof ConvexError && typeof error.data === 'string') return error.data;
   const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
   for (const code of Object.keys(CODE_MESSAGES)) {

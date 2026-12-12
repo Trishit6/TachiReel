@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Image as RNImage,
   Modal,
   Platform,
   Pressable,
@@ -12,8 +11,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ImagePickerAsset } from 'expo-image-picker';
-import { Image } from 'expo-image';
 import Feather from '@expo/vector-icons/Feather';
+import { MediaImage, getMediaImageDimensions } from './MediaImage';
 import { Avatar, ClayButton, Notice } from './ui';
 import {
   MAX_AVATAR_ZOOM,
@@ -64,11 +63,17 @@ export function AvatarCropModal({ visible, asset, onCancel, onSave }: Props) {
   // defaults; only the missing-dimensions fallback needs an async read.
   useEffect(() => {
     if (!visible || !asset?.uri || dims.width > 0) return;
-    RNImage.getSize(
-      asset.uri,
-      (w, h) => setDims({ width: w, height: h }),
-      () => setError('Could not read that image. Choose another one.'),
-    );
+    let active = true;
+    void getMediaImageDimensions(asset.uri)
+      .then((size) => {
+        if (active) setDims(size);
+      })
+      .catch(() => {
+        if (active) setError('Could not read that image. Choose another one.');
+      });
+    return () => {
+      active = false;
+    };
   }, [visible, asset?.uri, dims.width]);
 
   const drag = useRef({
@@ -292,8 +297,8 @@ export function AvatarCropModal({ visible, asset, onCancel, onSave }: Props) {
                     onTouchCancel={endDrag}
                     style={{ ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' }}
                   >
-                    <Image
-                      source={{ uri: asset.uri }}
+                    <MediaImage
+                      uri={asset.uri}
                       style={{
                         position: 'absolute',
                         left: imageLeft,

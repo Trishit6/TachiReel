@@ -1,8 +1,8 @@
 import type { ComponentProps } from 'react';
 import { Animated, Platform, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Image } from 'expo-image';
 import Feather from '@expo/vector-icons/Feather';
+import { MediaImage } from '../MediaImage';
 import { brand } from '../../theme/brand';
 import { HERO_IMAGES } from './heroTheme';
 import type { ColorPalette } from '../../theme/colors';
@@ -234,7 +234,7 @@ function ReelyxScreen({ s, colors, ambient }: ScreenProps) {
   return (
     <View style={styles.fill}>
       {/* Immersive vertical media */}
-      <Image
+      <MediaImage
         source={HERO_IMAGES.sunset}
         contentFit="cover"
         transition={280}
@@ -357,7 +357,7 @@ function ReelyxScreen({ s, colors, ambient }: ScreenProps) {
       {/* Creator + caption, clear of the action rail */}
       <View style={{ position: 'absolute', left: Math.round(14 * s), right: Math.round(46 * s), bottom: navHeight + Math.round(13 * s) }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: Math.round(5 * s), marginBottom: Math.round(4 * s) }}>
-          <Image
+          <MediaImage
             source={HERO_IMAGES.avatar}
             contentFit="cover"
             transition={200}
@@ -397,7 +397,7 @@ function ReelyxScreen({ s, colors, ambient }: ScreenProps) {
         }}
       >
         <View style={{ alignItems: 'center' }}>
-          <Image
+          <MediaImage
             source={HERO_IMAGES.avatar}
             contentFit="cover"
             transition={200}

@@ -37,6 +37,19 @@ const FONT_CSS = WEB_FONTS.map(
     `@font-face{font-family:'${font.family}';src:url('/fonts/${font.file}') format('woff2');font-style:normal;font-display:block;}`,
 ).join('');
 
+const COLOR_SCHEME_CSS = `
+html, body, #root {
+  background-color: #F5F1E9;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  html, body, #root {
+    background-color: #20221F;
+    color-scheme: dark;
+  }
+}
+`;
+
 // Browser focus rings are only wanted for keyboard users. Mouse focus keeps the
 // component's own border, while :focus-visible gets the TachiReel sage ring.
 const FOCUS_CSS = `
@@ -168,7 +181,7 @@ export default function Root({ children, pathname = '/' }: RootProps) {
   const jsonLd = structuredData(pathname);
 
   return (
-    <html lang="en" {...htmlAttributes} suppressHydrationWarning>
+    <html lang="en" {...htmlAttributes}>
       <head>
         <meta charSet="utf-8" />
         <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
@@ -179,6 +192,7 @@ export default function Root({ children, pathname = '/' }: RootProps) {
           <link key={font.file} rel="preload" href={`/fonts/${font.file}`} as="font" type="font/woff2" crossOrigin="anonymous" />
         ))}
         <style id="tachireel-fonts" dangerouslySetInnerHTML={{ __html: FONT_CSS }} />
+        <style id="tachireel-color-scheme" dangerouslySetInnerHTML={{ __html: COLOR_SCHEME_CSS }} />
         <style id="tachireel-focus" dangerouslySetInnerHTML={{ __html: FOCUS_CSS }} />
         <style id="tachireel-touch-action" dangerouslySetInnerHTML={{ __html: TOUCH_ACTION_CSS }} />
         <ScrollViewStyleReset />
@@ -195,7 +209,7 @@ export default function Root({ children, pathname = '/' }: RootProps) {
           <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }} />
         ) : null}
       </head>
-      <body {...bodyAttributes} suppressHydrationWarning>
+      <body {...bodyAttributes}>
         <noscript>You need to enable JavaScript to run this app.</noscript>
         {children}
         <script dangerouslySetInnerHTML={{ __html: MEDIA_SCRIPT }} />

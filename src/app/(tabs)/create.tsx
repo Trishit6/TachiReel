@@ -12,8 +12,8 @@ import {
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
-import { Image } from 'expo-image';
 import Feather from '@expo/vector-icons/Feather';
+import { MediaImage } from '../../components/MediaImage';
 import { ClayButton, ClayCard, ClayInput, Chip, Dialog, Notice, PageHeader, PressableScale } from '../../components/ui';
 import { useSession } from '../../lib/session';
 import { readPreference, writePreference } from '../../lib/storage';
@@ -296,7 +296,7 @@ export default function CreateScreen() {
                     <Text style={[type.small, { color: colors.white }]}>Video selected · tap to replace</Text>
                   </View>
                 ) : (
-                  <Image source={{ uri: media.uri }} style={{ width: '100%', height: '100%' }} contentFit="cover" transition={200} />
+                  <MediaImage uri={media.uri} style={{ width: '100%', height: '100%' }} contentFit="cover" transition={200} />
                 )}
                 <View style={{ position: 'absolute', top: 12, right: 12, flexDirection: 'row', gap: 8 }}>
                   <Pressable
@@ -552,7 +552,7 @@ export default function CreateScreen() {
       >
         <View style={{ borderRadius: 18, overflow: 'hidden', backgroundColor: colors.surfaceDeep, height: 220 }}>
           {media && media.type !== 'video' ? (
-            <Image source={{ uri: media.uri }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
+            <MediaImage uri={media.uri} style={{ width: '100%', height: '100%' }} contentFit="cover" />
           ) : (
             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 }}>
               <Feather name="video" size={26} color={colors.muted} />

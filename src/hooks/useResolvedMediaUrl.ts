@@ -16,17 +16,21 @@ export type ResolvedMediaSource = {
 } | null;
 
 export function useResolvedMediaUrl(uri: string | null | undefined): ResolvedMediaSource {
-  const { getToken, isLoaded, isSignedIn } = useAuth();
+  const { getToken, isLoaded, isSignedIn, sessionId } = useAuth();
   const normalized = uri ? resolveMediaReference(uri) : null;
-  const [authorized, setAuthorized] = useState<{ uri: string; token: string } | null>(null);
+  const [authorized, setAuthorized] = useState<{
+    uri: string;
+    sessionId: string;
+    token: string;
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
-    if (!normalized || !isPrivateMediaUrl(normalized) || !isLoaded || !isSignedIn) return;
+    if (!normalized || !isPrivateMediaUrl(normalized) || !isLoaded || !isSignedIn || !sessionId) return;
 
     void getToken({ template: 'convex' })
       .then((token) => {
-        if (active && token) setAuthorized({ uri: normalized, token });
+        if (active && token) setAuthorized({ uri: normalized, sessionId, token });
       })
       .catch((error: unknown) => {
         console.error('Could not authorize private media image.', error);
@@ -35,11 +39,11 @@ export function useResolvedMediaUrl(uri: string | null | undefined): ResolvedMed
     return () => {
       active = false;
     };
-  }, [getToken, isLoaded, isSignedIn, normalized]);
+  }, [getToken, isLoaded, isSignedIn, normalized, sessionId]);
 
   if (!normalized) return null;
   if (!isPrivateMediaUrl(normalized)) return { uri: normalized };
-  if (!isLoaded || !isSignedIn) return null;
-  if (authorized?.uri !== normalized) return null;
+  if (!isLoaded || !isSignedIn || !sessionId) return null;
+  if (authorized?.uri !== normalized || authorized.sessionId !== sessionId) return null;
   return { uri: normalized, headers: { Authorization: `Bearer ${authorized.token}` } };
 }

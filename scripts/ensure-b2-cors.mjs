@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Keep the TachiReel bucket's CORS rules in sync without using the Backblaze
+ * Keep the TachiReel buckets' CORS rules in sync without using the Backblaze
  * web UI (its CORS modal can overwrite the s3_put rule presigned uploads need).
  *
  * Usage:
@@ -13,29 +13,19 @@
  * so Backblaze leaves them untouched.
  *
  * Credentials come from the environment or a gitignored .env.admin file:
- *   B2_ADMIN_KEY_ID, B2_ADMIN_APP_KEY, B2_BUCKET_NAME, B2_CORS_ORIGINS
+ *   B2_ADMIN_KEY_ID, B2_ADMIN_APP_KEY, B2_BUCKET_NAMES
+ *   B2_CORS_ORIGINS_TachiReel-key, B2_CORS_ORIGINS_TachiReel
+ *   B2_CORS_ORIGINS (fallback for all buckets)
+ *   B2_BUCKET_NAME remains a single-bucket fallback.
  * This key can edit bucket settings; never put it in Convex or Vercel.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { configuredB2Buckets, corsOriginsForBucket, loadB2EnvFile } from './b2-env.mjs';
 
-function loadEnvFile(file) {
-  if (!existsSync(file)) return;
-  for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
-    const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/.exec(line);
-    if (!match) continue;
-    const [, key, raw] = match;
-    if (process.env[key] !== undefined) continue;
-    process.env[key] = raw.replace(/^(['"])(.*)\1$/, '$2');
-  }
-}
-
-loadEnvFile('.env.admin');
+loadB2EnvFile();
 
 const {
   B2_ADMIN_KEY_ID,
   B2_ADMIN_APP_KEY,
-  B2_BUCKET_NAME = 'TachiReel',
-  B2_CORS_ORIGINS = 'https://tachireel.vercel.app',
 } = process.env;
 
 if (!B2_ADMIN_KEY_ID || !B2_ADMIN_APP_KEY) {
@@ -44,32 +34,14 @@ if (!B2_ADMIN_KEY_ID || !B2_ADMIN_APP_KEY) {
 }
 
 const CHECK = process.argv.includes('--check');
-const origins = B2_CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean);
-if (origins.length === 0) {
-  console.error('B2_CORS_ORIGINS did not contain any origins.');
+const bucketNames = configuredB2Buckets();
+if (bucketNames.length === 0) {
+  console.error('B2_BUCKET_NAMES did not contain any bucket names.');
   process.exit(2);
 }
 
 const API = '/b2api/v4';
 const PREFIX = 'tachireel-';
-const desired = [
-  {
-    corsRuleName: `${PREFIX}s3`,
-    allowedOrigins: origins,
-    allowedOperations: ['s3_put', 's3_post', 's3_get', 's3_head'],
-    allowedHeaders: ['*'],
-    exposeHeaders: ['etag', 'x-amz-request-id'],
-    maxAgeSeconds: 3600,
-  },
-  {
-    corsRuleName: `${PREFIX}native-download`,
-    allowedOrigins: origins,
-    allowedOperations: ['b2_download_file_by_id', 'b2_download_file_by_name'],
-    allowedHeaders: ['range'],
-    exposeHeaders: ['x-bz-content-sha1'],
-    maxAgeSeconds: 3600,
-  },
-];
 
 async function json(response) {
   if (!response.ok) {
@@ -93,22 +65,6 @@ const headers = {
   'Content-Type': 'application/json',
 };
 
-const { buckets } = await fetch(`${base}${API}/b2_list_buckets`, {
-  method: 'POST',
-  headers,
-  body: JSON.stringify({ accountId: auth.accountId, bucketName: B2_BUCKET_NAME }),
-}).then(json);
-
-const bucket = buckets?.find((candidate) => candidate.bucketName === B2_BUCKET_NAME) ?? buckets?.[0];
-if (!bucket) {
-  console.error('Bucket not found, or this key cannot list it.');
-  process.exit(2);
-}
-if (bucket.bucketName !== B2_BUCKET_NAME) {
-  console.error(`Expected bucket "${B2_BUCKET_NAME}" but got "${bucket.bucketName}".`);
-  process.exit(2);
-}
-
 const normalize = (rule) =>
   JSON.stringify([
     rule.corsRuleName,
@@ -119,35 +75,93 @@ const normalize = (rule) =>
     rule.maxAgeSeconds,
   ]);
 
-const existing = Array.isArray(bucket.corsRules) ? bucket.corsRules : [];
-const mine = existing.filter((rule) => rule.corsRuleName?.startsWith(PREFIX));
-const inSync =
-  mine.length === desired.length &&
-  desired.every((wanted) => mine.some((current) => normalize(current) === normalize(wanted)));
+let exitCode = 0;
+for (const bucketName of bucketNames) {
+  const origins = corsOriginsForBucket(bucketName);
+  if (origins.length === 0) {
+    console.error(`No CORS origins configured for bucket "${bucketName}". Set B2_CORS_ORIGINS_${bucketName.replace(/[^A-Za-z0-9]/g, '_')} or B2_CORS_ORIGINS.`);
+    exitCode = 2;
+    continue;
+  }
 
-if (inSync) {
-  console.log(`B2 CORS is in sync (${origins.join(', ')}).`);
-  process.exit(0);
+  const desired = [
+    {
+      corsRuleName: `${PREFIX}media`,
+      allowedOrigins: origins,
+      allowedOperations: [
+        's3_put',
+        's3_post',
+        's3_get',
+        's3_head',
+        'b2_download_file_by_id',
+        'b2_download_file_by_name',
+      ],
+      allowedHeaders: ['*'],
+      exposeHeaders: ['ETag', 'x-amz-request-id'],
+      maxAgeSeconds: 86400,
+    },
+  ];
+
+  let bucket;
+  try {
+    const { buckets } = await fetch(`${base}${API}/b2_list_buckets`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ accountId: auth.accountId, bucketName }),
+    }).then(json);
+    bucket = buckets?.find((candidate) => candidate.bucketName === bucketName);
+  } catch (error) {
+    console.error(
+      `Cannot access bucket "${bucketName}". Check the name and grant this admin key listBuckets and writeBuckets for that bucket.`,
+    );
+    if (process.env.NODE_ENV !== 'production') console.error(error);
+    exitCode = 2;
+    continue;
+  }
+
+  if (!bucket) {
+    console.error(
+      `Cannot access bucket "${bucketName}". Check the name and grant this admin key listBuckets and writeBuckets for that bucket.`,
+    );
+    exitCode = 2;
+    continue;
+  }
+
+  const existing = Array.isArray(bucket.corsRules) ? bucket.corsRules : [];
+  const mine = existing.filter((rule) => rule.corsRuleName?.startsWith(PREFIX));
+  const inSync =
+    mine.length === desired.length &&
+    desired.every((wanted) => mine.some((current) => normalize(current) === normalize(wanted)));
+
+  if (inSync) {
+    console.log(`B2 CORS is in sync for "${bucketName}" (${origins.join(', ')}).`);
+    continue;
+  }
+
+  if (CHECK) {
+    console.error(`B2 CORS has DRIFTED for "${bucketName}": a tachireel- rule is missing or changed.`);
+    console.error('Run "npm run b2:cors" to restore it.');
+    if (exitCode === 0) exitCode = 1;
+    continue;
+  }
+
+  // b2_update_bucket replaces the entire array: keep rules we do not own.
+  const corsRules = [
+    ...existing.filter((rule) => !rule.corsRuleName?.startsWith(PREFIX)),
+    ...desired,
+  ];
+  await fetch(`${base}${API}/b2_update_bucket`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      accountId: auth.accountId,
+      bucketId: bucket.bucketId,
+      corsRules,
+      ifRevisionIs: bucket.revision,
+    }),
+  }).then(json);
+
+  console.log(`B2 CORS updated for "${bucketName}" (${origins.join(', ')}).`);
 }
 
-if (CHECK) {
-  console.error('B2 CORS has DRIFTED: a tachireel- rule is missing or changed.');
-  console.error('Run "npm run b2:cors" to restore it.');
-  process.exit(1);
-}
-
-// b2_update_bucket replaces the entire array: keep rules we do not own.
-const corsRules = [
-  ...existing.filter((rule) => !rule.corsRuleName?.startsWith(PREFIX)),
-  ...desired,
-];
-const body = { accountId: auth.accountId, bucketId: bucket.bucketId, corsRules };
-if (Number.isInteger(bucket.revision)) body.ifRevisionIs = bucket.revision;
-
-await fetch(`${base}${API}/b2_update_bucket`, {
-  method: 'POST',
-  headers,
-  body: JSON.stringify(body),
-}).then(json);
-
-console.log(`B2 CORS updated for ${B2_BUCKET_NAME} (${origins.join(', ')}).`);
+process.exitCode = exitCode;

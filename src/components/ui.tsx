@@ -21,6 +21,7 @@ import {
 import Feather from '@expo/vector-icons/Feather';
 import { ClayCard } from './ClayCard';
 import { SemanticHeading } from './SemanticHeading';
+import { MediaImage } from './media/MediaImage';
 import { isKeyboardFocus } from '../lib/a11y';
 import { invalidateAvatarUrl, resolveAvatarUrl } from '../lib/media';
 import { surfaceTransition, useTheme } from '../theme/theme';
@@ -102,8 +103,8 @@ export function Avatar({
     >
       {showImage ? (
         <View style={{ width: size, height: size, borderRadius: size / 2, overflow: 'hidden' }}>
-          <Animated.Image
-            source={{ uri: resolved ?? undefined }}
+          <MediaImage
+            uri={resolved}
             onError={() => {
               if (retry === 0) {
                 invalidateAvatarUrl(uri);

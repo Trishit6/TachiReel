@@ -5,7 +5,6 @@ import { router, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import Feather from '@expo/vector-icons/Feather';
 import { SemanticHeading } from '../../components/SemanticHeading';
-import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Avatar, ClayButton, ClayCard, ClayInput, EmptyState, Notice, PageHeader, PressableScale } from '../../components/ui';
 import { AvatarCropModal } from '../../components/AvatarCropModal';
@@ -15,6 +14,7 @@ import { api, backend } from '../../lib/convex';
 import { deleteMedia, invalidateAvatarUrl, uploadAsset, validateAvatarAsset } from '../../lib/upload';
 import { friendlyMediaError } from '../../lib/media-errors';
 import { prepareAvatarForUpload } from '../../lib/media-quality';
+import { profileSaveNotice, saveProfileWithAvatar, type ProfileSaveNotice } from '../../lib/profile-save';
 import { usernameProblem } from '../../lib/username';
 import { useTheme } from '../../theme/theme';
 
@@ -34,8 +34,7 @@ export default function EditProfileScreen() {
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const uploadController = useRef<AbortController | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const [notice, setNotice] = useState<ProfileSaveNotice | null>(null);
   const [privacyChoice, setPrivacyChoice] = useState<boolean | null>(null);
   const [privacyBusy, setPrivacyBusy] = useState(false);
   const isPrivate = privacyChoice ?? (profile ? profile.profile_visibility !== 'public' : false);
@@ -43,6 +42,7 @@ export default function EditProfileScreen() {
   const autoPickRef = useRef(false);
 
   const chooseAvatar = useCallback(async () => {
+    setNotice(null);
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       // The in-app circular editor handles framing; the system cropper would
@@ -53,13 +53,12 @@ export default function EditProfileScreen() {
     if (result.canceled || !result.assets[0]) return;
     const problem = validateAvatarAsset(result.assets[0]);
     if (problem) {
-      setError(problem);
+      setNotice({ tone: 'error', text: problem });
       return;
     }
     setSourceAvatar(result.assets[0]);
     setCropOpen(true);
-    setError(null);
-    setSuccess(null);
+    setNotice(null);
   }, []);
 
   // Arriving from the profile avatar opens the picker immediately.
@@ -88,38 +87,36 @@ export default function EditProfileScreen() {
   const applyCrop = (cropped: ImagePicker.ImagePickerAsset) => {
     setAvatar(cropped);
     setCropOpen(false);
-    setError(null);
-    setSuccess('Crop ready. Save your changes to upload it.');
+    setNotice({ tone: 'info', text: 'Crop ready. Save your changes to upload it.' });
   };
 
   const save = async () => {
-    setError(null);
-    setSuccess(null);
+    setNotice(null);
     if (displayName.trim().length < 1) {
-      setError('Add a display name.');
+      setNotice({ tone: 'error', text: 'Add a display name.' });
       return;
     }
     if (displayName.trim().length > 60) {
-      setError('Display names can be up to 60 characters.');
+      setNotice({ tone: 'error', text: 'Display names can be up to 60 characters.' });
       return;
     }
     const usernameIssue = usernameProblem(username);
     if (usernameIssue) {
-      setError(usernameIssue);
+      setNotice({ tone: 'error', text: usernameIssue });
       return;
     }
     if (bio.length > 160) {
-      setError('Your bio can be up to 160 characters.');
+      setNotice({ tone: 'error', text: 'Your bio can be up to 160 characters.' });
       return;
     }
 
     if (isDemoMode) {
-      setSuccess('Preview mode: your edits are validated but need a connected Convex project to save.');
+      setNotice({ tone: 'success', text: 'Preview mode: your edits are validated but need a connected Convex project to save.' });
       return;
     }
     const client = backend;
     if (!client || !userId) {
-      setError('Log in to save your profile.');
+      setNotice({ tone: 'error', text: 'Log in to save your profile.' });
       return;
     }
 
@@ -127,70 +124,59 @@ export default function EditProfileScreen() {
     setUploadProgress(0);
     const controller = new AbortController();
     uploadController.current = controller;
-    let uploadedPath: string | null = null;
-    let avatarUploadError: string | null = null;
+    let avatarReferenceFailed = false;
     try {
-      if (avatar) {
-        setUploading(true);
-        try {
-          const preparedAvatar = await prepareAvatarForUpload(avatar);
-          const uploaded = await uploadAsset(client, userId, preparedAvatar, 'avatars', {
-            signal: controller.signal,
-            onProgress: setUploadProgress,
+      const outcome = await saveProfileWithAvatar({
+        asset: avatar,
+        upload: async (selectedAvatar) => {
+          setUploading(true);
+          try {
+            const preparedAvatar = await prepareAvatarForUpload(selectedAvatar);
+            return await uploadAsset(client, userId, preparedAvatar, 'avatars', {
+              signal: controller.signal,
+              onProgress: setUploadProgress,
+            });
+          } finally {
+            setUploading(false);
+          }
+        },
+        saveDetails: async () => {
+          await client.mutation(api.profiles.update, {
+            display_name: displayName.trim(),
+            username: username.trim().toLowerCase(),
+            bio: bio.trim(),
           });
-          uploadedPath = uploaded.path;
-        } catch (uploadError) {
-          avatarUploadError = friendlyMediaError(uploadError, 'Could not upload your picture. Please try again.');
-        } finally {
-          setUploading(false);
-        }
-      }
-
-      try {
-        await client.mutation(api.profiles.update, {
-          display_name: displayName.trim(),
-          username: username.trim().toLowerCase(),
-          bio: bio.trim(),
-        });
-      } catch (saveError) {
-        const message = saveError instanceof Error ? saveError.message : 'Could not save your profile.';
-        if (uploadedPath) {
+        },
+        setAvatarReference: async (uploaded) => {
           try {
-            await deleteMedia(client, 'avatars', [uploadedPath]);
-          } catch {
-            setError(`${message} The unused picture could not be cleaned up.`);
-            return;
+            await client.mutation(api.profiles.setAvatar, { key: uploaded.path });
+          } catch (error) {
+            avatarReferenceFailed = true;
+            throw error;
           }
-        }
-        setError(message);
-        return;
-      }
-
-      if (uploadedPath) {
-        try {
-          await client.mutation(api.profiles.setAvatar, { key: uploadedPath });
           invalidateAvatarUrl(profile.avatar_url);
-        } catch (avatarError) {
-          const message = friendlyMediaError(avatarError, 'Could not save your profile picture.');
-          try {
-            await deleteMedia(client, 'avatars', [uploadedPath]);
-          } catch {
-            setError(`${message} The unused picture could not be cleaned up.`);
-            return;
-          }
-          setError(message);
-          return;
-        }
-      }
+        },
+        cleanup: async (uploaded) => {
+          await deleteMedia(client, 'avatars', [uploaded.path]);
+        },
+      });
       await refresh();
-      if (!avatarUploadError) {
+      if (!outcome.uploadFailed) {
         setAvatar(null);
         setSourceAvatar(null);
       }
-      setSuccess(avatarUploadError
-        ? 'Profile details saved, but your picture was not uploaded.'
-        : 'Profile updated. Your corner looks good.');
-      if (avatarUploadError) setError(avatarUploadError);
+      setNotice(profileSaveNotice(
+        outcome.uploadFailed
+          ? friendlyMediaError(outcome.uploadError, 'Could not upload your picture. Please try again.')
+          : null,
+      ));
+    } catch (saveError) {
+      const message = friendlyMediaError(saveError, 'Could not save your profile. Please try again.');
+      if (avatarReferenceFailed && avatar) {
+        setNotice(profileSaveNotice(message));
+      } else {
+        setNotice({ tone: 'error', text: message });
+      }
     } finally {
       setUploading(false);
       uploadController.current = null;
@@ -198,20 +184,72 @@ export default function EditProfileScreen() {
     }
   };
 
+  const retryPicture = async () => {
+    if (!avatar || !backend || !userId) return;
+    setNotice(null);
+    setBusy(true);
+    setUploading(true);
+    setUploadProgress(0);
+    const client = backend;
+    const controller = new AbortController();
+    uploadController.current = controller;
+    try {
+      const outcome = await saveProfileWithAvatar({
+        asset: avatar,
+        upload: async (selectedAvatar) => {
+          const preparedAvatar = await prepareAvatarForUpload(selectedAvatar);
+          return await uploadAsset(client, userId, preparedAvatar, 'avatars', {
+            signal: controller.signal,
+            onProgress: setUploadProgress,
+          });
+        },
+        saveDetails: async () => {},
+        setAvatarReference: async (uploaded) => {
+          await client.mutation(api.profiles.setAvatar, { key: uploaded.path });
+          invalidateAvatarUrl(profile.avatar_url);
+        },
+        cleanup: async (uploaded) => {
+          await deleteMedia(client, 'avatars', [uploaded.path]);
+        },
+      });
+      if (outcome.uploadFailed) {
+        setNotice(profileSaveNotice(
+          friendlyMediaError(outcome.uploadError, 'Could not upload your picture. Please try again.'),
+        ));
+        return;
+      }
+      setAvatar(null);
+      setSourceAvatar(null);
+      setNotice(profileSaveNotice());
+      await refresh();
+    } catch (error) {
+      setNotice(profileSaveNotice(friendlyMediaError(error, 'Could not upload your picture. Please try again.')));
+    } finally {
+      setUploading(false);
+      uploadController.current = null;
+      setBusy(false);
+    }
+  };
+
+  const removePictureSelection = () => {
+    setAvatar(null);
+    setSourceAvatar(null);
+    setNotice({ tone: 'info', text: 'Picture selection removed.' });
+  };
+
   const updatePrivacy = async (next: boolean) => {
-    setError(null);
-    setSuccess(null);
+    setNotice(null);
     if (profile?.is_minor && !next) {
-      setError('Teen accounts cannot be public. Private account stays on.');
+      setNotice({ tone: 'error', text: 'Teen accounts cannot be public. Private account stays on.' });
       return;
     }
     if (isDemoMode) {
       setPrivacyChoice(next);
-      setSuccess('Preview mode: your privacy choice is validated but needs a connected backend to save.');
+      setNotice({ tone: 'success', text: 'Preview mode: your privacy choice is validated but needs a connected backend to save.' });
       return;
     }
     if (!backend || !userId) {
-      setError('Log in to change your account privacy.');
+      setNotice({ tone: 'error', text: 'Log in to change your account privacy.' });
       return;
     }
     setPrivacyBusy(true);
@@ -221,15 +259,13 @@ export default function EditProfileScreen() {
       });
       await refresh();
       setPrivacyChoice(next);
-      setSuccess(next ? 'Your account is private. New followers need your approval.' : 'Your account is public. People can follow you immediately.');
+      setNotice({ tone: 'success', text: next ? 'Your account is private. New followers need your approval.' : 'Your account is public. People can follow you immediately.' });
     } catch (privacyError) {
-      setError(privacyError instanceof Error ? privacyError.message : 'Could not update account privacy.');
+      setNotice({ tone: 'error', text: privacyError instanceof Error ? privacyError.message : 'Could not update account privacy.' });
     } finally {
       setPrivacyBusy(false);
     }
   };
-
-  const avatarUri = avatar?.uri;
 
   return (
     <ScrollView
@@ -255,13 +291,7 @@ export default function EditProfileScreen() {
             <View style={{ padding: 18, alignItems: 'center', marginTop: -48 }}>
               <PressableScale onPress={() => void chooseAvatar()} accessibilityLabel="Change profile photo">
                 <View style={{ position: 'relative' }}>
-                  {avatarUri ? (
-                    <View style={{ width: 104, height: 104, borderRadius: 52, overflow: 'hidden', borderWidth: 3, borderColor: colors.accent }}>
-                      <Image source={{ uri: avatarUri }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
-                    </View>
-                  ) : (
-                    <Avatar uri={profile.avatar_url} name={displayName || profile.display_name} size={98} ring />
-                  )}
+                  <Avatar uri={profile.avatar_url} name={displayName || profile.display_name} size={98} ring />
                   <View style={{ position: 'absolute', right: -2, bottom: 0, width: 34, height: 34, borderRadius: 12, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: colors.surface }}>
                     <Feather name="camera" size={14} color={colors.accentContrast} />
                   </View>
@@ -387,12 +417,21 @@ export default function EditProfileScreen() {
               </View>
             </View>
             <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, marginTop: 12 }]}>
-              Profile pictures are saved in Backblaze B2 and refreshed automatically after saving.
+              Profile pictures update shortly after saving.
             </Text>
           </ClayCard>
 
-          {error ? <Notice text={error} tone="error" /> : null}
-          {success ? <Notice text={success} tone="success" /> : null}
+          {notice ? (
+            <View style={{ gap: 8 }}>
+              <Notice text={notice.text} tone={notice.tone} />
+              {notice.retryPicture && avatar ? (
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <ClayButton label="Retry picture" size="sm" onPress={() => void retryPicture()} loading={busy} disabled={busy} />
+                  <ClayButton label="Remove" size="sm" variant="ghost" onPress={removePictureSelection} disabled={busy} />
+                </View>
+              ) : null}
+            </View>
+          ) : null}
 
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
             {avatar && uploading ? <Text style={[type.small, { color: colors.muted }]}>Uploading picture · {Math.round(uploadProgress * 100)}%</Text> : null}
@@ -400,7 +439,7 @@ export default function EditProfileScreen() {
             {uploading ? <ClayButton label="Cancel upload" variant="ghost" onPress={() => uploadController.current?.abort()} /> : null}
             <ClayButton label="Cancel" variant="ghost" onPress={() => router.push('/(tabs)/profile')} />
           </View>
-          {success ? <ClayButton label="Back to profile" variant="secondary" onPress={() => router.push('/(tabs)/profile')} /> : null}
+          {notice?.tone === 'success' ? <ClayButton label="Back to profile" variant="secondary" onPress={() => router.push('/(tabs)/profile')} /> : null}
         </View>
       </View>
 

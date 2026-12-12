@@ -10,8 +10,26 @@
 
 export const PRIVATE_MEDIA_SCHEME = 'tachireel-private-media:';
 
+export const isPrivateMediaRef = (value: unknown): value is string =>
+  typeof value === 'string' && value.startsWith(PRIVATE_MEDIA_SCHEME);
+
 export function isPrivateMediaReference(value: string | null | undefined): boolean {
-  return typeof value === 'string' && value.startsWith(PRIVATE_MEDIA_SCHEME);
+  return isPrivateMediaRef(value);
+}
+
+export function containsPrivateMediaRef(value: unknown): boolean {
+  if (isPrivateMediaRef(value)) return true;
+  if (Array.isArray(value)) return value.some(containsPrivateMediaRef);
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'uri' in value &&
+    isPrivateMediaRef(value.uri)
+  );
+}
+
+export function isDisplayableMediaUri(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && !isPrivateMediaRef(value);
 }
 
 /** The B2 object key (or legacy storage id) inside a private-media reference. */

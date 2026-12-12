@@ -14,6 +14,7 @@ import {
   isPrivateMediaReference,
   resolvePrivateMediaReference,
 } from './media-url';
+import { classifyMediaUploadResponse, MediaUploadError } from './media-errors';
 
 export type { MediaBucket } from '../../convex/lib/mediaPolicy';
 export const MAX_AVATAR_BYTES = AVATAR_MAX_BYTES;
@@ -316,6 +317,21 @@ export async function setAvatar(
 /** Backblaze uploads are short-lived; keep the client just under the link TTL. */
 export const UPLOAD_TIMEOUT_MS = 120_000;
 
+function uploadResponseError(status: number): MediaUploadError {
+  const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+  const code = classifyMediaUploadResponse(status, online);
+  if (
+    status === 0 &&
+    code === 'STORAGE_UNREACHABLE' &&
+    process.env.NODE_ENV !== 'production'
+  ) {
+    console.warn(
+      '[media] The storage upload failed with status 0 while the browser is online; check the bucket CORS policy and storage endpoint.',
+    );
+  }
+  return new MediaUploadError(code);
+}
+
 function postObject(
   url: string,
   body: Blob | ArrayBuffer,
@@ -341,9 +357,17 @@ function postObject(
       signal,
     })
       .then(async (response) => {
-        if (!response.ok) throw new Error(`Upload failed (${response.status}).`);
+        if (!response.ok) throw uploadResponseError(response.status);
         options.onProgress?.(1);
         return await response.text();
+      })
+      .catch((error: unknown) => {
+        if (error instanceof MediaUploadError) throw error;
+        if (options.signal?.aborted) throw new UploadCancelledError();
+        if (error instanceof Error && error.name === 'TimeoutError') {
+          throw new MediaUploadError('UPLOAD_FAILED');
+        }
+        throw uploadResponseError(0);
       });
   }
 
@@ -370,16 +394,16 @@ function postObject(
         options.onProgress?.(1);
         resolve(xhr.responseText ?? '');
       } else {
-        reject(new Error(`Upload failed (${xhr.status}).`));
+        reject(uploadResponseError(xhr.status));
       }
     };
     xhr.onerror = () => {
       cleanup();
-      reject(new Error('Network error while uploading. Please try again.'));
+      reject(uploadResponseError(xhr.status));
     };
     xhr.ontimeout = () => {
       cleanup();
-      reject(new Error('The upload timed out. Please try again.'));
+      reject(new MediaUploadError('UPLOAD_FAILED'));
     };
     xhr.onabort = () => {
       cleanup();
@@ -421,16 +445,46 @@ async function uploadB2Body(
   if (size > maxBytesForBucket(bucket)) throw new Error(sizeProblem(bucket));
   if (options.signal?.aborted) throw new UploadCancelledError();
 
-  const begun = await active.action(api.b2.createUpload, { bucket, contentType: type, size });
+  const begin = () => active.action(api.b2.createUpload, { bucket, contentType: type, size });
+  let begun = await begin();
+  let retriedExpiredUrl = false;
+  while (true) {
+    try {
+      await postObject(begun.uploadUrl, body, type, options, 'PUT');
+      break;
+    } catch (error) {
+      try {
+        await active.action(api.b2.deleteUpload, { objectKey: begun.objectKey });
+      } catch (cleanupError) {
+        throw new AggregateError(
+          [error, cleanupError],
+          'The failed upload could not be cleaned up.',
+        );
+      }
+      if (
+        !retriedExpiredUrl &&
+        error instanceof MediaUploadError &&
+        error.code === 'UPLOAD_EXPIRED'
+      ) {
+        retriedExpiredUrl = true;
+        begun = await begin();
+        continue;
+      }
+      throw error;
+    }
+  }
+
   try {
-    await postObject(begun.uploadUrl, body, type, options, 'PUT');
     const confirmed = await active.action(api.b2.confirmUpload, { uploadId: begun.uploadId });
     return { objectKey: confirmed.objectKey, contentType: confirmed.contentType };
   } catch (error) {
     try {
       await active.action(api.b2.deleteUpload, { objectKey: begun.objectKey });
-    } catch {
-      // Keep the original error; an unconfirmed upload cannot be referenced.
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        'The unconfirmed upload could not be cleaned up.',
+      );
     }
     throw error;
   }

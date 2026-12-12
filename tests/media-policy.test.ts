@@ -9,6 +9,7 @@ import {
   isAllowedMediaType,
   isAllowedPostType,
   isB2ObjectKey,
+  isSupportedB2BucketName,
   maxBytesForBucket,
   POST_CONTENT_TYPES,
 } from '../convex/lib/mediaPolicy.ts';
@@ -21,6 +22,12 @@ test('B2 object keys accept every media bucket', () => {
   assert.equal(isB2ObjectKey('post-media/abc123/../../secret.jpg'), false);
   assert.equal(isB2ObjectKey('avatars/abc123/'), false);
   assert.equal(isB2ObjectKey(''), false);
+});
+
+test('only configured B2 root buckets are accepted', () => {
+  assert.equal(isSupportedB2BucketName('TachiReel'), true);
+  assert.equal(isSupportedB2BucketName('TachiReel-key'), true);
+  assert.equal(isSupportedB2BucketName('TachiReel-typo'), false);
 });
 
 test('object keys map back to their bucket', () => {

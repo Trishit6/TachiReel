@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PRIVATE_MEDIA_SCHEME,
+  containsPrivateMediaRef,
+  isDisplayableMediaUri,
+  isPrivateMediaRef,
   isPrivateMediaReference,
   privateMediaReferenceKey,
   resolvePrivateMediaReference,
@@ -14,6 +17,19 @@ test('identifies only the private media scheme', () => {
   assert.equal(isPrivateMediaReference(null), false);
   assert.equal(isPrivateMediaReference(undefined), false);
   assert.equal(isPrivateMediaReference(42 as never), false);
+});
+
+test('private-media guards accept unknown values and reject private image sources', () => {
+  const ref = `${PRIVATE_MEDIA_SCHEME}post-media/a/b.jpg`;
+  assert.equal(isPrivateMediaRef(ref), true);
+  assert.equal(isPrivateMediaRef(null), false);
+  assert.equal(isPrivateMediaRef({ uri: ref }), false);
+  assert.equal(containsPrivateMediaRef({ uri: ref }), true);
+  assert.equal(containsPrivateMediaRef([{ uri: 'https://cdn.example/a.jpg' }, ref]), true);
+  assert.equal(containsPrivateMediaRef(42), false);
+  assert.equal(isDisplayableMediaUri(ref), false);
+  assert.equal(isDisplayableMediaUri('https://cdn.example/a.jpg'), true);
+  assert.equal(isDisplayableMediaUri(undefined), false);
 });
 
 test('extracts the object key and rejects empty references', () => {

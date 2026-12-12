@@ -4,8 +4,6 @@ import { useRouter, type Href } from 'expo-router';
 import { useMutation } from 'convex/react';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
-import * as Notifications from 'expo-notifications';
-import { AndroidImportance } from 'expo-notifications';
 import { api } from '../lib/convex';
 import { useSession } from '../lib/session';
 import { setCurrentPushToken } from '../lib/push-token';
@@ -74,22 +72,33 @@ export function usePushNotifications(): void {
   // notification that arrives during a cold start renders properly.
   useEffect(() => {
     if (Platform.OS === 'web') return;
-    Notifications.setNotificationHandler({
-      handleNotification: async () => ({
-        shouldShowBanner: true,
-        shouldShowList: true,
-        shouldPlaySound: false,
-        shouldSetBadge: false,
-      }),
-    });
-    if (Platform.OS === 'android') {
-      void Notifications.setNotificationChannelAsync('default', {
-        name: 'TachiReel',
-        importance: AndroidImportance.HIGH,
-        vibrationPattern: [0, 250, 250, 250],
-        lightColor: '#657457',
-      }).catch(() => undefined);
-    }
+    let active = true;
+    void import('expo-notifications')
+      .then(({ AndroidImportance, ...Notifications }) => {
+        if (!active) return;
+        Notifications.setNotificationHandler({
+          handleNotification: async () => ({
+            shouldShowBanner: true,
+            shouldShowList: true,
+            shouldPlaySound: false,
+            shouldSetBadge: false,
+          }),
+        });
+        if (Platform.OS === 'android') {
+          void Notifications.setNotificationChannelAsync('default', {
+            name: 'TachiReel',
+            importance: AndroidImportance.HIGH,
+            vibrationPattern: [0, 250, 250, 250],
+            lightColor: '#657457',
+          }).catch(() => undefined);
+        }
+      })
+      .catch((error: unknown) => {
+        console.warn('Push notifications are not available on this device.', error);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Register (or refresh) this device's token for the signed-in account.
@@ -100,6 +109,7 @@ export function usePushNotifications(): void {
     void (async () => {
       try {
         if (!Device.isDevice) return;
+        const Notifications = await import('expo-notifications');
 
         const existing = await Notifications.getPermissionsAsync();
         let status = existing.status;
@@ -138,16 +148,21 @@ export function usePushNotifications(): void {
     if (Platform.OS === 'web' || !userId) return;
     let active = true;
 
-    const subscription = Notifications.addNotificationResponseReceivedListener(
-      (response) => {
-        const identifier = response.notification.request.identifier;
-        if (lastHandledResponseRef.current === identifier) return;
-        lastHandledResponseRef.current = identifier;
-        routePush(response.notification.request.content.data);
-      },
-    );
-
-    void Notifications.getLastNotificationResponseAsync()
+    let removeSubscription = () => {};
+    void import('expo-notifications')
+      .then((Notifications) => {
+        if (!active) return;
+        const subscription = Notifications.addNotificationResponseReceivedListener(
+          (response) => {
+            const identifier = response.notification.request.identifier;
+            if (lastHandledResponseRef.current === identifier) return;
+            lastHandledResponseRef.current = identifier;
+            routePush(response.notification.request.content.data);
+          },
+        );
+        removeSubscription = () => subscription.remove();
+        return Notifications.getLastNotificationResponseAsync();
+      })
       .then((response) => {
         if (!active || !response) return;
         const identifier = response.notification.request.identifier;
@@ -162,7 +177,7 @@ export function usePushNotifications(): void {
 
     return () => {
       active = false;
-      subscription.remove();
+      removeSubscription();
     };
   }, [routePush, userId]);
 }
