@@ -26,6 +26,7 @@ import type * as lib_guards from "../lib/guards.js";
 import type * as lib_mediaCleanup from "../lib/mediaCleanup.js";
 import type * as lib_mediaPolicy from "../lib/mediaPolicy.js";
 import type * as lib_notifications from "../lib/notifications.js";
+import type * as lib_replies from "../lib/replies.js";
 import type * as lib_storage from "../lib/storage.js";
 import type * as lib_usernames from "../lib/usernames.js";
 import type * as lifecycle from "../lifecycle.js";
@@ -68,6 +69,7 @@ declare const fullApi: ApiFromModules<{
   "lib/mediaCleanup": typeof lib_mediaCleanup;
   "lib/mediaPolicy": typeof lib_mediaPolicy;
   "lib/notifications": typeof lib_notifications;
+  "lib/replies": typeof lib_replies;
   "lib/storage": typeof lib_storage;
   "lib/usernames": typeof lib_usernames;
   lifecycle: typeof lifecycle;

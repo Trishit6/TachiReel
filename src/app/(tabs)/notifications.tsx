@@ -11,7 +11,7 @@ import { useSession } from '../../lib/session';
 import type { Id } from '../../../convex/_generated/dataModel';
 import { api, backend } from '../../lib/convex';
 import { fetchMyNotices, markNoticeRead } from '../../lib/lifecycle';
-import { useToast } from '../../components/ui';
+import { useToast } from '../../components/ui';
 import { ROUTES } from '../../lib/routes';
 import { useTheme } from '../../theme/theme';
 
@@ -20,6 +20,8 @@ type NotificationType = 'like' | 'comment' | 'follow' | 'follow_request' | 'foll
 type Notification = {
   id: string;
   type: NotificationType;
+  /** Profile id of the actor, used to accept or decline a follow request. */
+  actorId: string | null;
   actorName: string;
   actorUsername: string | null;
   actorAvatar: string | null;
@@ -53,6 +55,7 @@ function mapServerRows(rows: ServerNotification[]): Notification[] {
   return rows.map((row) => ({
     id: row.id,
     type: row.type as NotificationType,
+    actorId: row.actor?.id ?? null,
     actorName: row.actor?.display_name ?? 'TachiReel',
     actorUsername: row.actor?.username ?? null,
     actorAvatar: row.actor?.avatar_url ?? null,
@@ -74,6 +77,12 @@ export default function NotificationsScreen() {
   const [category, setCategory] = useState<Category>('All');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Accept/Decline only show for requests that are still pending. The row and
+  // the request are removed together, so a handled request stays gone.
+  const [pendingRequesters, setPendingRequesters] = useState<Set<string>>(new Set());
+  const [requestsLoaded, setRequestsLoaded] = useState(false);
+  const [dismissed, setDismissed] = useState<Set<string>>(new Set());
+  const [requestBusyId, setRequestBusyId] = useState<string | null>(null);
   const liveResult = useQuery(api.notifications.get_my_notifications, isDemoMode || !userId ? 'skip' : {});
   const liveItems = useMemo(() => mapServerRows(liveResult?.notifications ?? []), [liveResult]);
   const items = useMemo(
@@ -99,6 +108,7 @@ export default function NotificationsScreen() {
       setDemoItems(DEMO_NOTIFICATIONS.map((item: DemoNotification) => ({
         id: item.id,
         type: item.type,
+        actorId: null,
         actorName: item.actor.display_name,
         actorUsername: item.actor.username,
         actorAvatar: item.actor.avatar_url,
@@ -116,11 +126,23 @@ export default function NotificationsScreen() {
     if (!client) throw new Error('Connect your Convex project to see notifications.');
     if (!userId) throw new Error('Log in to see notifications.');
 
+    // Pending follow requests decide whether Accept/Decline are shown on a
+    // follow_request notification.
+    try {
+      const requests = (await client.query(api.follows.myRequests, {})) as { follower_id: string }[];
+      setPendingRequesters(new Set(requests.map((request) => String(request.follower_id))));
+    } catch {
+      setPendingRequesters(new Set());
+    } finally {
+      setRequestsLoaded(true);
+    }
+
     // Account and moderation notices are delivered separately from activity
     // notifications. Missing lifecycle_v9 simply yields no notices.
     const notices = (await fetchMyNotices(client, 20, 0)).map((notice) => ({
         id: `notice:${notice.id}`,
         type: 'announcement' as const,
+        actorId: null,
         actorName: 'TachiReel',
         actorUsername: null,
         actorAvatar: null,
@@ -194,19 +216,62 @@ export default function NotificationsScreen() {
     }
   };
 
+  const respondToRequest = useCallback(async (item: Notification, accept: boolean) => {
+    const actorId = item.actorId;
+    if (!actorId || isDemoMode || !backend || requestBusyId) return;
+    setRequestBusyId(actorId);
+    // Optimistic: the row disappears at once and stays gone after refresh,
+    // because the mutation removes the request and its notification.
+    setDismissed((current) => new Set(current).add(item.id));
+    setPendingRequesters((current) => {
+      const next = new Set(current);
+      next.delete(actorId);
+      return next;
+    });
+    try {
+      await backend.mutation(api.follows.respond, {
+        followerId: actorId as Id<'users'>,
+        accept,
+      });
+      showToast(accept ? 'Follow request accepted.' : 'Follow request declined.', 'success');
+    } catch (respondError) {
+      setDismissed((current) => {
+        const next = new Set(current);
+        next.delete(item.id);
+        return next;
+      });
+      setPendingRequesters((current) => new Set(current).add(actorId));
+      showToast(respondError instanceof Error ? respondError.message : 'Could not update that request.', 'error');
+    } finally {
+      setRequestBusyId(null);
+    }
+  }, [requestBusyId, showToast]);
+
+  const visibleItems = useMemo(
+    () => items
+      .filter((item) => !dismissed.has(item.id))
+      .filter((item) => {
+        if (item.type !== 'follow_request') return true;
+        if (!requestsLoaded) return true;
+        const actorId = item.actorId;
+        return Boolean(actorId && pendingRequesters.has(actorId));
+      }),
+    [dismissed, items, pendingRequesters, requestsLoaded],
+  );
+
   const filtered = useMemo(() => {
     const map: Record<Exclude<Category, 'All' | 'Mentions' | 'Followers'>, Notification['type']> = {
       Likes: 'like',
       Comments: 'comment',
       Announcements: 'announcement',
     };
-    if (category === 'All') return items;
+    if (category === 'All') return visibleItems;
     if (category === 'Mentions') return [];
-    if (category === 'Followers') return items.filter((item) => item.type.startsWith('follow'));
-    return items.filter((item) => item.type === map[category]);
-  }, [category, items]);
+    if (category === 'Followers') return visibleItems.filter((item) => item.type.startsWith('follow'));
+    return visibleItems.filter((item) => item.type === map[category]);
+  }, [category, visibleItems]);
 
-  const unreadCount = items.filter(isUnread).length;
+  const unreadCount = visibleItems.filter(isUnread).length;
 
   return (
     <ScrollView
@@ -346,7 +411,56 @@ export default function NotificationsScreen() {
                   <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, marginTop: 4 }]}>{formatRelativeTime(item.createdAt)}</Text>
                 </View>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  {unread ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.accent }} /> : announcement ? null : <Feather name="chevron-right" size={15} color={colors.mutedLight} />}
+                  {item.type === 'follow_request' && item.actorId && pendingRequesters.has(item.actorId) ? (
+                    <View style={{ flexDirection: 'row', gap: 6 }}>
+                      <Pressable
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          e.preventDefault();
+                          void respondToRequest(item, true);
+                        }}
+                        disabled={requestBusyId === item.actorId}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Accept follow request from ${item.actorName}`}
+                        style={({ pressed }) => ({
+                          minHeight: 34,
+                          justifyContent: 'center',
+                          paddingHorizontal: 12,
+                          borderRadius: 10,
+                          backgroundColor: colors.success,
+                          opacity: pressed || requestBusyId === item.actorId ? 0.7 : 1,
+                        })}
+                      >
+                        <Text style={[type.smallMedium, { color: colors.accentContrast, fontSize: 11 }]}>Accept</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          e.preventDefault();
+                          void respondToRequest(item, false);
+                        }}
+                        disabled={requestBusyId === item.actorId}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Decline follow request from ${item.actorName}`}
+                        style={({ pressed }) => ({
+                          minHeight: 34,
+                          justifyContent: 'center',
+                          paddingHorizontal: 12,
+                          borderRadius: 10,
+                          borderWidth: 1,
+                          borderColor: colors.line,
+                          backgroundColor: colors.surface,
+                          opacity: pressed || requestBusyId === item.actorId ? 0.7 : 1,
+                        })}
+                      >
+                        <Text style={[type.smallMedium, { color: colors.muted, fontSize: 11 }]}>Decline</Text>
+                      </Pressable>
+                    </View>
+                  ) : unread ? (
+                    <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.accent }} />
+                  ) : announcement ? null : (
+                    <Feather name="chevron-right" size={15} color={colors.mutedLight} />
+                  )}
                   {!announcement && !isDemoMode && (
                     <Pressable
                       onPress={(e) => {

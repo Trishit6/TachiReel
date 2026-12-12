@@ -205,6 +205,16 @@ export default defineSchema({
     // The original post/reel this message references; cleared on unsend.
     post_id: v.optional(v.id("posts")),
     unsent_at: v.optional(v.number()),
+    // Optional quoted message. The snippet is built server-side from the
+    // original, never taken from the client.
+    reply_to: v.optional(
+      v.object({
+        message_id: v.id("messages"),
+        sender_id: v.id("users"),
+        snippet: v.string(),
+        kind: v.string(),
+      }),
+    ),
   })
     .index("by_conversation", ["conversation_id"])
     .index("by_sender_client_id", ["conversation_id", "sender_id", "client_message_id"]),
@@ -246,7 +256,9 @@ export default defineSchema({
     dedupe_key: v.optional(v.string()),
   })
     .index("by_user", ["user_id"])
-    .index("by_user_dedupe_key", ["user_id", "dedupe_key"]),
+    .index("by_user_dedupe_key", ["user_id", "dedupe_key"])
+    // Dedupe one notification per (recipient, type, actor) pair.
+    .index("by_user_type_actor", ["user_id", "type", "actor_id"]),
 
   // Expo push tokens. A device token belongs to exactly one account at a time;
   // registering a reused token moves it instead of creating a duplicate.

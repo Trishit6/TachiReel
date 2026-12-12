@@ -1,4 +1,4 @@
-import { query, mutation } from "./_generated/server";
+import { query, mutation, internalMutation } from "./_generated/server";
 import { v } from "convex/values";
 import {
   requireUser,
@@ -28,6 +28,55 @@ async function followRow(ctx: any, followerId: any, followedId: any) {
     .first();
 }
 
+/** True when this recipient already has a notification of `type` from `actor`. */
+async function hasNotification(ctx: any, recipientId: any, type: string, actorId: any) {
+  const row = await ctx.db
+    .query("notifications")
+    .withIndex("by_user_type_actor", (q: any) =>
+      q.eq("user_id", recipientId).eq("type", type).eq("actor_id", actorId),
+    )
+    .first();
+  return Boolean(row);
+}
+
+/**
+ * Remove the target's pending "follow_request" notification for a requester.
+ * A request that was accepted, declined or cancelled must never leave a
+ * notification behind that still renders Accept/Decline.
+ */
+async function deletePendingRequestNotifications(ctx: any, recipientId: any, requesterId: any) {
+  const rows = await ctx.db
+    .query("notifications")
+    .withIndex("by_user_type_actor", (q: any) =>
+      q.eq("user_id", recipientId).eq("type", "follow_request").eq("actor_id", requesterId),
+    )
+    .collect();
+  for (const row of rows) await ctx.db.delete(row._id);
+  return rows.length;
+}
+
+/**
+ * One permanent "accepted your follow request" notification for the requester.
+ * Deduped on (recipient, type, actor), so repeated calls never add a second one.
+ * Push and toast use the normal notification path exactly once.
+ */
+async function notifyFollowAccepted(ctx: any, accepter: any, requesterId: any) {
+  const requester = await ctx.db.get(requesterId);
+  if (!requester || requester.account_status !== "active") return;
+  if (accepter.account_status !== "active") return;
+  if (await areBlocked(ctx, accepter._id, requester._id)) return;
+  if (await hasNotification(ctx, requester._id, "follow_accepted", accepter._id)) return;
+  const actorName = accepter.display_name ?? (accepter.username ? `@${accepter.username}` : "Someone");
+  await insertNotification(ctx, {
+    user_id: requester._id,
+    type: "follow_accepted",
+    body: `${actorName} accepted your follow request.`,
+    actor_id: accepter._id,
+    target_id: String(accepter._id),
+    dedupe_key: `follow-accepted:${accepter._id}:${requester._id}`,
+  });
+}
+
 /** Follow. Returns "following" (accepted) or "requested" (pending). */
 export const follow = mutation({
   args: { followedId: v.id("users") },
@@ -42,6 +91,7 @@ export const follow = mutation({
     const existing = await followRow(ctx, me._id, args.followedId);
     const immediate = (target.profile_visibility ?? "public") === "public";
     const status = immediate ? "accepted" : "pending";
+    const wasPending = existing?.status === "pending";
 
     let followId = existing?._id;
     if (existing) {
@@ -56,15 +106,33 @@ export const follow = mutation({
 
     const becameFollow = status === "accepted" && existing?.status !== "accepted";
     const createdRequest = status === "pending" && !existing;
-    if (becameFollow || createdRequest) {
+    if (becameFollow) {
+      if (wasPending) {
+        // The account switched to public while the request was pending: the
+        // pending notification is replaced by one "accepted" notification,
+        // sent to the requester (me) by the account that accepted it (target).
+        await deletePendingRequestNotifications(ctx, target._id, me._id);
+        await notifyFollowAccepted(ctx, target, me._id);
+      } else {
+        const actorName = me.username ? `@${me.username}` : me.display_name ?? "Someone";
+        await insertNotification(ctx, {
+          user_id: target._id,
+          type: "follow",
+          body: `${actorName} followed you.`,
+          actor_id: me._id,
+          target_id: String(me._id),
+          dedupe_key: `follow:${followId}`,
+        });
+      }
+    } else if (createdRequest) {
       const actorName = me.username ? `@${me.username}` : me.display_name ?? "Someone";
       await insertNotification(ctx, {
         user_id: target._id,
-        type: status === "accepted" ? "follow" : "follow_request",
-        body: status === "accepted" ? `${actorName} followed you.` : `${actorName} requested to follow you.`,
+        type: "follow_request",
+        body: `${actorName} requested to follow you.`,
         actor_id: me._id,
         target_id: String(me._id),
-        dedupe_key: `${status === "accepted" ? "follow" : "follow-request"}:${followId}`,
+        dedupe_key: `follow-request:${followId}`,
       });
     }
 
@@ -78,7 +146,12 @@ export const unfollow = mutation({
   handler: async (ctx, args) => {
     const me = await requireUser(ctx);
     const existing = await followRow(ctx, me._id, args.followedId);
-    if (existing) await ctx.db.delete(existing._id);
+    if (existing) {
+      await ctx.db.delete(existing._id);
+      if (existing.status === "pending") {
+        await deletePendingRequestNotifications(ctx, args.followedId, me._id);
+      }
+    }
   },
 });
 
@@ -88,7 +161,10 @@ export const cancelRequest = mutation({
   handler: async (ctx, args) => {
     const me = await requireUser(ctx);
     const existing = await followRow(ctx, me._id, args.followedId);
-    if (existing && existing.status === "pending") await ctx.db.delete(existing._id);
+    if (existing && existing.status === "pending") {
+      await ctx.db.delete(existing._id);
+      await deletePendingRequestNotifications(ctx, args.followedId, me._id);
+    }
   },
 });
 
@@ -156,31 +232,76 @@ export const myRequests = query({
 /** Accept or reject a pending follow request addressed to the caller. */
 export const respond = mutation({
   args: { followerId: v.id("users"), accept: v.boolean() },
+  returns: v.null(),
   handler: async (ctx, args) => {
     const me = await requireUser(ctx);
     const row = await followRow(ctx, args.followerId, me._id);
-    if (!row || row.followed_id !== me._id || row.status !== "pending") {
-      throw new Error("That follow request no longer exists.");
-    }
+    // Idempotent: an already accepted, missing or foreign request changes
+    // nothing and still reports success.
+    if (!row || String(row.followed_id) !== String(me._id)) return null;
+    if (row.status !== "pending") return null;
+
     if (await areBlocked(ctx, args.followerId, me._id)) {
-      throw new Error("That follow request is no longer available.");
+      // A block hides the request for both sides; clean it up silently.
+      await ctx.db.delete(row._id);
+      await deletePendingRequestNotifications(ctx, me._id, args.followerId);
+      return null;
     }
-    if (args.accept) await ctx.db.patch(row._id, { status: "accepted" });
-    else await ctx.db.delete(row._id);
+
     if (args.accept) {
-      const requester = await ctx.db.get(args.followerId);
-      if (requester && requester.account_status === "active" && me.account_status === "active") {
-        const actorName = me.username ? `@${me.username}` : me.display_name ?? "Someone";
-        await insertNotification(ctx, {
-          user_id: requester._id,
-          type: "follow_accepted",
-          body: `${actorName} accepted your follow request.`,
-          actor_id: me._id,
-          target_id: String(me._id),
-          dedupe_key: `follow-accepted:${row._id}`,
-        });
+      await ctx.db.patch(row._id, { status: "accepted" });
+      await deletePendingRequestNotifications(ctx, me._id, args.followerId);
+      await notifyFollowAccepted(ctx, me, args.followerId);
+      return null;
+    }
+
+    // Decline: remove the request and its notification, tell the requester
+    // nothing.
+    await ctx.db.delete(row._id);
+    await deletePendingRequestNotifications(ctx, me._id, args.followerId);
+    return null;
+  },
+});
+
+/**
+ * One-off, bounded cleanup of stale pending "follow_request" notifications
+ * whose request is already accepted, declined, cancelled or missing.
+ * `dryRun` only counts. Internal, so it cannot be called from the app.
+ */
+export const cleanupStaleFollowRequestNotifications = internalMutation({
+  args: {
+    cursor: v.optional(v.string()),
+    batch: v.optional(v.number()),
+    dryRun: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    const dryRun = args.dryRun !== false;
+    const batch = Math.min(Math.max(args.batch ?? 100, 1), 200);
+    const page = await ctx.db
+      .query("notifications")
+      .filter((q) => q.eq(q.field("type"), "follow_request"))
+      .paginate({ cursor: args.cursor ?? null, numItems: batch });
+
+    let stale = 0;
+    let deleted = 0;
+    for (const row of page.page) {
+      if (!row.actor_id) continue;
+      const request = await followRow(ctx, row.actor_id, row.user_id);
+      if (request && request.status === "pending") continue;
+      stale += 1;
+      if (!dryRun) {
+        await ctx.db.delete(row._id);
+        deleted += 1;
       }
     }
+
+    return {
+      scanned: page.page.length,
+      stale,
+      deleted,
+      isDone: page.isDone,
+      continueCursor: page.continueCursor,
+    };
   },
 });
 
