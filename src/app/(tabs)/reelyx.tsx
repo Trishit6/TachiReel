@@ -6,6 +6,7 @@ import {
   AppState,
   BackHandler,
   Easing,
+  FlatList,
   PanResponder,
   Platform,
   Pressable,
@@ -947,46 +948,57 @@ export default function ReelyxScreen() {
 
           <View style={{ width: actionRailWidth, gap: 16, alignItems: 'center' }}>{actions}</View>
         </View>
-      ) : (
+                ) : (
         <View style={{ width: stageWidth, height: stageHeight, maxWidth: '100%', overflow: 'hidden' }}>
-          <Animated.View
-            style={{
-              flex: 1,
-              borderRadius: 0,
-              overflow: 'hidden',
-              backgroundColor: colors.surfaceDeep,
-              opacity,
-              transform: [{ translateY }, { scale }],
-            }}
-          >
-            {activeVideo ? (
-              <ReelStage
-                key={activeVideo.id}
-                reelyx={activeVideo}
-                paused={!shouldPlay}
-                playback={playback}
-                audioLocked={!audioUnlocked}
-                onTogglePause={() => setPaused((value) => !value)}
-                onToggleMute={toggleMute}
-                onVolumeChange={changeVolume}
-                onDoubleLike={() => {
-                  if (activeVideo && !likes.snapshot(activeVideo.id, { liked: false, likeCount: activeVideo.like_count }).liked) void toggleLike();
-                }}
-              />
-            ) : null}
-            {activeVideo ? (
-              <ReelOverlay
-                reelyx={activeVideo}
-                followed={Boolean(activeVideo.author.id && followed.has(activeVideo.author.id))}
-                requested={Boolean(activeVideo.author.id && requested.has(activeVideo.author.id))}
-                isSelf={Boolean(activeVideo.author.id && activeVideo.author.id === userId)}
-                followerCount={activeVideo.author.id ? creatorStats[activeVideo.author.id]?.follower_count ?? 0 : 0}
-                viewCount={activeVideo.view_count ?? 0}
-                onFollow={onFollowPress}
-                compact
-              />
-            ) : null}
-          </Animated.View>
+          <FlatList
+            data={videos}
+            keyExtractor={(item) => item.id}
+            extraData={{ currentIndex, shouldPlay, paused, playback, audioUnlocked, followed, requested, creatorStats, saved, userId }}
+            style={{ flex: 1, width: '100%' }}
+            contentContainerStyle={{ padding: 0 }}
+            showsVerticalScrollIndicator={false}
+            scrollEnabled
+            pagingEnabled
+            snapToInterval={stageHeight}
+            snapToAlignment="start"
+            decelerationRate="fast"
+            disableIntervalMomentum
+            bounces={false}
+            overScrollMode="never"
+            scrollEventThrottle={16}
+            getItemLayout={(_, index) => ({ length: stageHeight, offset: stageHeight * index, index })}
+            initialNumToRender={1}
+            maxToRenderPerBatch={1}
+            windowSize={1}
+            renderItem={({ item }) => (
+              <View style={{ width: stageWidth, height: stageHeight, overflow: 'hidden' }}>
+                <ReelStage
+                  reelyx={item}
+                  paused={!shouldPlay}
+                  playback={playback}
+                  audioLocked={!audioUnlocked}
+                  onTogglePause={() => setPaused((value) => !value)}
+                  onToggleMute={toggleMute}
+                  onVolumeChange={changeVolume}
+                  onDoubleLike={() => {
+                    if (!activeVideo || item.id !== activeVideo.id) return;
+                    if (!likes.snapshot(item.id, { liked: false, likeCount: item.like_count }).liked) void toggleLike();
+                  }}
+                />
+                <ReelOverlay
+                  reelyx={item}
+                  followed={Boolean(item.author.id && followed.has(item.author.id))}
+                  requested={Boolean(item.author.id && requested.has(item.author.id))}
+                  isSelf={Boolean(item.author.id && item.author.id === userId)}
+                  followerCount={item.author.id ? creatorStats[item.author.id]?.follower_count ?? 0 : 0}
+                  viewCount={item.view_count ?? 0}
+                  onFollow={onFollowPress}
+                  compact
+                />
+              </View>
+            )}
+          />
+
           <View
             style={{
               position: 'absolute',
@@ -1295,25 +1307,7 @@ function ReelStage({
           </Animated.View>
         );
       })}
-      <View style={{ position: 'absolute', right: 14, top: 14, flexDirection: 'row', gap: 8 }}>
-        <Pressable
-          onPress={() => onVolumeChange(-0.1)}
-          accessibilityRole="button"
-          accessibilityLabel="Decrease Reelyx volume"
-          hitSlop={8}
-          style={{
-            width: 36,
-            height: 36,
-            borderRadius: 12,
-            backgroundColor: colors.mediaOverlay,
-            alignItems: 'center',
-            justifyContent: 'center',
-            borderWidth: 1,
-            borderColor: 'rgba(255,255,255,0.18)',
-          }}
-        >
-          <Feather name="volume-1" size={16} color="#F5F1E9" />
-        </Pressable>
+      <View style={{ position: 'absolute', right: 14, top: 14 }}>
         <Pressable
           onPress={onToggleMute}
           accessibilityRole="button"
@@ -1323,7 +1317,7 @@ function ReelStage({
           style={{
             width: 44,
             height: 44,
-            borderRadius: 16,
+            borderRadius: 22,
             backgroundColor: colors.mediaOverlay,
             alignItems: 'center',
             justifyContent: 'center',
@@ -1333,51 +1327,7 @@ function ReelStage({
         >
           <Feather name={effectiveMuted ? 'volume-x' : 'volume-2'} size={18} color="#F5F1E9" />
         </Pressable>
-        <Pressable
-          onPress={() => onVolumeChange(0.1)}
-          accessibilityRole="button"
-          accessibilityLabel="Increase Reelyx volume"
-          hitSlop={8}
-          style={{
-            width: 36,
-            height: 36,
-            borderRadius: 12,
-            backgroundColor: colors.mediaOverlay,
-            alignItems: 'center',
-            justifyContent: 'center',
-            borderWidth: 1,
-            borderColor: 'rgba(255,255,255,0.18)',
-          }}
-        >
-          <Feather name="volume-2" size={16} color="#F5F1E9" />
-        </Pressable>
       </View>
-      {audioLocked && !playback.muted ? (
-        <Pressable
-          onPress={onToggleMute}
-          accessibilityRole="button"
-          accessibilityLabel="Tap to unmute"
-          style={{
-            position: 'absolute',
-            right: 14,
-            top: 66,
-            minHeight: 36,
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 6,
-            paddingHorizontal: 11,
-            borderRadius: 999,
-            backgroundColor: 'rgba(16,14,12,0.72)',
-            borderWidth: 1,
-            borderColor: 'rgba(255,255,255,0.2)',
-          }}
-        >
-          <Feather name="volume-x" size={12} color="#F5F1E9" />
-          <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 10, color: '#F5F1E9' }}>
-            Tap to unmute
-          </Text>
-        </Pressable>
-      ) : null}
     </View>
   );
 }
