@@ -61,6 +61,18 @@ function mediaError(error: unknown): Error {
  * re-prompting after a denial, so the generic "allow access" message is not
  * enough for a call the user is trying to answer.
  */
+/** More than one video input means a camera flip is worth offering. */
+async function hasMultipleVideoInputs(): Promise<boolean> {
+  const devices = browserMediaDevices();
+  if (!devices?.enumerateDevices) return false;
+  try {
+    const list = await devices.enumerateDevices();
+    return list.filter((device) => device.kind === "videoinput").length > 1;
+  } catch {
+    return false;
+  }
+}
+
 async function blockedMediaPermission(callType: CallType): Promise<string | null> {
   if (Platform.OS !== "web" || typeof navigator === "undefined") return null;
   const permissions = navigator.permissions;
@@ -120,6 +132,12 @@ export function useCall() {
   const [busy, setBusy] = useState(false);
   const [callError, setCallError] = useState<string | null>(null);
   const [peerConnectionReady, setPeerConnectionReady] = useState(false);
+  const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
+  const facingModeRef = useRef<"user" | "environment">("user");
+  const [canFlipCamera, setCanFlipCamera] = useState(false);
+  const [switchingCamera, setSwitchingCamera] = useState(false);
+  const switchingCameraRef = useRef(false);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isSupported = Platform.OS === "web" && browserMediaDevices() !== null &&
     typeof RTCPeerConnection !== "undefined";
@@ -135,6 +153,11 @@ export function useCall() {
     setRemoteStream(null);
     setConnected(false);
     setPeerConnectionReady(false);
+    switchingCameraRef.current = false;
+    setSwitchingCamera(false);
+    setCanFlipCamera(false);
+    facingModeRef.current = "user";
+    setFacingMode("user");
     remoteDescriptionSetRef.current = false;
     pendingLocalCandidatesRef.current = [];
     pendingRemoteCandidatesRef.current = [];
@@ -240,6 +263,12 @@ export function useCall() {
       setLocalStream(stream);
       setVideoEnabled(callType === "video");
       setMuted(false);
+      facingModeRef.current = "user";
+      setFacingMode("user");
+      if (callType === "video") {
+        // Device labels are empty before permission, so count after the grant.
+        void hasMultipleVideoInputs().then(setCanFlipCamera).catch(() => setCanFlipCamera(false));
+      }
       return stream;
     } catch (error) {
       throw mediaError(error);
@@ -385,6 +414,72 @@ export function useCall() {
     setVideoEnabled(next);
   }, [videoEnabled]);
 
+  const showShortNotice = useCallback((message: string) => {
+    setCallError(message);
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => setCallError(null), 4000);
+  }, []);
+
+  /**
+   * Front/rear switch without renegotiation: get a new track, swap it on the
+   * existing video sender and stop the old track. The audio track and the mute
+   * state are never touched.
+   */
+  const switchCamera = useCallback(async () => {
+    if (switchingCameraRef.current || busy) return;
+    const stream = localStreamRef.current;
+    const devices = browserMediaDevices();
+    if (!stream || !devices || !videoEnabled) return;
+    const previousTrack = stream.getVideoTracks()[0] ?? null;
+    if (!previousTrack) return;
+    const pc = peerConnectionRef.current;
+    const sender = pc?.getSenders().find((candidate) => candidate.track?.kind === "video") ?? null;
+    const nextFacing = facingModeRef.current === "user" ? "environment" : "user";
+    switchingCameraRef.current = true;
+    setSwitchingCamera(true);
+    try {
+      const opened = await devices.getUserMedia({
+        video: { facingMode: { ideal: nextFacing } },
+        audio: false,
+      });
+      const nextTrack = opened.getVideoTracks()[0];
+      if (!nextTrack) throw new Error("No other camera is available on this device.");
+      // Some Android devices cannot open both cameras at once.
+      previousTrack.stop();
+      if (sender) await sender.replaceTrack(nextTrack);
+      const nextStream = new MediaStream();
+      stream.getAudioTracks().forEach((track) => nextStream.addTrack(track));
+      nextStream.addTrack(nextTrack);
+      localStreamRef.current = nextStream;
+      setLocalStream(nextStream);
+      facingModeRef.current = nextFacing;
+      setFacingMode(nextFacing);
+    } catch (error) {
+      // Put the previous camera back so the call keeps its video.
+      try {
+        const restored = await devices.getUserMedia({
+          video: { facingMode: { ideal: facingModeRef.current } },
+          audio: false,
+        });
+        const restoredTrack = restored.getVideoTracks()[0];
+        if (restoredTrack) {
+          if (sender) await sender.replaceTrack(restoredTrack);
+          const restoredStream = new MediaStream();
+          stream.getAudioTracks().forEach((track) => restoredStream.addTrack(track));
+          restoredStream.addTrack(restoredTrack);
+          localStreamRef.current = restoredStream;
+          setLocalStream(restoredStream);
+        }
+      } catch {
+        // Keep the message below; the audio side of the call is unaffected.
+      }
+      showShortNotice(error instanceof Error ? error.message : "Could not switch cameras.");
+    } finally {
+      switchingCameraRef.current = false;
+      setSwitchingCamera(false);
+    }
+  }, [busy, showShortNotice, videoEnabled]);
+
   useEffect(() => {
     if (!activeCall) {
       if (observedServerCallRef.current && callRef.current) stopMedia();
@@ -466,6 +561,7 @@ export function useCall() {
 
   useEffect(() => () => {
     if (disconnectTimerRef.current) clearTimeout(disconnectTimerRef.current);
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     peerConnectionRef.current?.close();
     localStreamRef.current?.getTracks().forEach((track) => track.stop());
   }, []);
@@ -482,10 +578,14 @@ export function useCall() {
     connected,
     muted,
     videoEnabled,
+    facingMode,
+    canFlipCamera,
+    switchingCamera,
     startCall,
     acceptCall,
     finishCall,
     toggleMute,
     toggleVideo,
+    switchCamera,
   };
 }

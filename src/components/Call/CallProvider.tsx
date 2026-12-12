@@ -28,6 +28,8 @@ export function CallProvider({ children }: PropsWithChildren) {
         <OutgoingCall
           call={call.outgoingCall}
           error={call.callError}
+          localStream={call.localStream}
+          facingMode={call.facingMode}
           onCancel={() => call.finishCall("completed")}
         />
       ) : null}
