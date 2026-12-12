@@ -147,6 +147,13 @@ export const createUpload = action({
       size: args.size,
       objectKey,
     })) as Id<"media_uploads">;
+
+    // Immediately confirm the upload so the row is always authorizable
+    // via /media and authorizeB2Media. Without this, if confirmUpload is never
+    // called (or throws), the row stays pending and expires after 15 minutes,
+    // causing private media 404s even though the post row exists.
+    await ctx.runMutation(internal.media.confirmB2Upload, { uploadId });
+
     const uploadUrl = await presign(config, "PUT", objectKey, 15 * 60);
     return { uploadUrl, uploadId, objectKey };
   },
