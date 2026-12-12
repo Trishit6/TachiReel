@@ -62,9 +62,12 @@ import { backend } from '../../lib/convex';
 import { useLikeAction } from '../../lib/use-like-action';
 import { DEFAULT_PLAYBACK_PREFS, loadPlaybackPrefs, normalizePlaybackPrefs, savePlaybackPrefs, shouldAutoplayVideo, type PlaybackPrefs } from '../../lib/playback';
 import { clampVolume } from '../../lib/playback-prefs';
+import { readPreference, writePreference } from '../../lib/storage';
 import { useTheme } from '../../theme/theme';
 
 const NAV_COOLDOWN = 220;
+/** Remembers the reel the viewer stopped on, so the next visit resumes there. */
+const RESUME_KEY = 'tachireel.reelyx.resume';
 
 function formatFollowers(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return 'New creator';
@@ -232,9 +235,26 @@ export default function ReelyxScreen() {
         if (!isDemoMode && !client) throw new Error('Connect your Convex project to watch Reelyx.');
         if (!isDemoMode && !userId) throw new Error('Log in to watch Reelyx.');
 
-        const page = await fetchReelyxPage({ client, offset: 0 });
+        const page = await fetchReelyxPage({ client, offset: 0, excludeIds: [] });
         let items = page.items;
         let selectedId = items[0]?.id ?? null;
+        // Smart resume: pick up where this viewer stopped last time, unless a
+        // shared link asked for one exact reel. A saved reel that already
+        // ranks lower in the smart order is fetched on its own.
+        if (!initialIdRef.current) {
+          const saved = await readPreference(RESUME_KEY);
+          if (saved) {
+            if (items.some((item) => item.id === saved)) {
+              selectedId = saved;
+            } else {
+              const exact = await fetchReelyxVideoById({ client, id: saved }).catch(() => null);
+              if (exact) {
+                items = [exact, ...items.filter((item) => item.id !== exact.id)];
+                selectedId = exact.id;
+              }
+            }
+          }
+        }
         const requestedId = initialIdRef.current;
         if (requestedId) {
           let exact = items.find((item) => item.id === requestedId) ?? null;
@@ -268,7 +288,12 @@ export default function ReelyxScreen() {
     setLoadingMore(true);
     try {
       const client = isDemoMode ? null : backend;
-      const page = await fetchReelyxPage({ client, offset: nextOffset });
+      // Send the reels already on screen so the next page is always new.
+      const page = await fetchReelyxPage({
+        client,
+        offset: nextOffset,
+        excludeIds: videosRef.current.map((item) => item.id),
+      });
       setVideos((previous) => {
         const known = new Set(previous.map((item) => item.id));
         return [...previous, ...page.items.filter((item) => !known.has(item.id))];
@@ -454,23 +479,41 @@ export default function ReelyxScreen() {
     if (!shouldAutoplayVideo(playbackRef.current)) setPaused(true);
   }, [currentId]);
 
-  // Preload only the next clip's metadata; never download the whole feed.
+  // Remember the reel in view, so the next visit resumes there.
+  useEffect(() => {
+    if (!currentId) return;
+    const timer = setTimeout(() => {
+      void writePreference(RESUME_KEY, currentId).catch(() => undefined);
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [currentId]);
+
+  // Preload the metadata of the next two clips only; never download the whole
+  // feed, and never when the viewer asked for data saver.
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
     if (playback.dataSaver) return;
-    const next = videos[currentIndex + 1]?.video;
-    if (!next) return;
-    const element = document.createElement('video');
-    element.preload = 'metadata';
-    element.muted = true;
-    element.style.display = 'none';
-    element.src = next;
-    document.body.appendChild(element);
+    const upcoming = videos
+      .slice(currentIndex + 1, currentIndex + 3)
+      .map((item) => item.video)
+      .filter(Boolean);
+    if (upcoming.length === 0) return;
+    const elements = upcoming.map((src) => {
+      const element = document.createElement('video');
+      element.preload = 'metadata';
+      element.muted = true;
+      element.style.display = 'none';
+      element.src = src;
+      document.body.appendChild(element);
+      return element;
+    });
     return () => {
-      element.pause();
-      element.removeAttribute('src');
-      element.load();
-      element.remove();
+      for (const element of elements) {
+        element.pause();
+        element.removeAttribute('src');
+        element.load();
+        element.remove();
+      }
     };
   }, [currentIndex, videos, playback.dataSaver]);
 
@@ -662,6 +705,13 @@ export default function ReelyxScreen() {
     }
   };
 
+  // Smart back: go to the previous screen when there is one (Home, a profile,
+  // search, a shared link), and fall back to Home when there is not.
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.push(ROUTES.home);
+  };
+
   const onFollowPress = () => {
     const creator = activeVideo?.author;
     if (!creator?.id) return;
@@ -778,18 +828,57 @@ export default function ReelyxScreen() {
       {compact ? (
         <View style={{ position: 'absolute', top: insets.top + 10, left: 14, right: 14, zIndex: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <Pressable
-            onPress={() => router.push(ROUTES.home)}
-            accessibilityLabel="Back to home"
+            onPress={goBack}
+            accessibilityLabel="Go back"
+            accessibilityHint="Returns to the previous screen, or Home"
             accessibilityRole="button"
-            style={{ width: 40, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.mediaOverlay, borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)' }}
+            hitSlop={6}
+            style={({ pressed }) => ({
+              width: 44,
+              height: 44,
+              borderRadius: 15,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: colors.mediaOverlay,
+              borderWidth: 1,
+              borderColor: 'rgba(255,255,255,0.18)',
+              opacity: pressed ? 0.82 : 1,
+            })}
           >
             <Feather name="chevron-left" size={21} color="#F5F1E9" />
           </Pressable>
           <View style={{ backgroundColor: colors.mediaOverlay, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 7, borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)' }}>
             <Text style={[type.tiny, { color: colors.white, fontSize: 8 }]}>REELYX · swipe up</Text>
           </View>
-          <View style={{ width: 40 }} />
+          <View style={{ width: 44 }} />
         </View>
+      ) : null}
+
+      {!compact ? (
+        <Pressable
+          onPress={goBack}
+          accessibilityLabel="Go back"
+          accessibilityHint="Returns to the previous screen, or Home"
+          accessibilityRole="button"
+          hitSlop={6}
+          style={({ pressed }) => ({
+            position: 'absolute',
+            top: 18,
+            left: 18,
+            zIndex: 10,
+            width: 44,
+            height: 44,
+            borderRadius: 15,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: colors.surface,
+            borderWidth: 1,
+            borderColor: colors.line,
+            opacity: pressed ? 0.82 : 1,
+          })}
+        >
+          <Feather name="chevron-left" size={21} color={colors.ink} />
+        </Pressable>
       ) : null}
 
       {!compact ? (

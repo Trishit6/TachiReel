@@ -166,8 +166,10 @@ export default defineSchema({
     post_id: v.id("posts"),
     user_id: v.id("users"),
     day: v.string(),
-  })
-    .index("by_post_user_day", ["post_id", "user_id", "day"]),
+    })
+    .index("by_post_user_day", ["post_id", "user_id", "day"])
+    // Lets the Reelyx feed rank reels the viewer already watched today last.
+    .index("by_user", ["user_id"]),
 
   follows: defineTable({
     follower_id: v.id("users"),

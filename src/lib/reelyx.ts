@@ -129,16 +129,25 @@ export async function fetchReelyxPage(options: {
   client: BackendClient | null;
   offset: number;
   limit?: number;
+  /** Reels the caller already holds, so a page never repeats one. */
+  excludeIds?: string[];
 }): Promise<ReelyxPage> {
   const limit = options.limit ?? REELYX_PAGE_SIZE;
+  const excludeIds = options.excludeIds ?? [];
   const offset = Math.max(0, options.offset);
 
   if (!options.client) {
-    const items = DEMO_REELYX.slice(offset, offset + limit).map(demoVideo);
-    return { items, nextOffset: offset + limit < DEMO_REELYX.length ? offset + limit : null };
+    const known = new Set(excludeIds);
+    const remaining = DEMO_REELYX.filter((item) => !known.has(item.id));
+    const items = remaining.slice(offset, offset + limit).map(demoVideo);
+    return { items, nextOffset: offset + limit < remaining.length ? offset + limit : null };
   }
 
-  const page = (await options.client.query(api.reelyx.videos, { offset, limit })) as {
+  const page = (await options.client.query(api.reelyx.videos, {
+    offset,
+    limit,
+    ...(excludeIds.length > 0 ? { excludeIds: excludeIds as never[] } : {}),
+  })) as {
     items: VideoRow[];
     nextOffset: number | null;
   };

@@ -63,13 +63,47 @@ async function projectVideo(ctx: any, viewer: any, post: any) {
   };
 }
 
-/** One page of safe Reelyx videos, newest first. */
+/**
+ * One page of safe Reelyx videos in the smart order:
+ *   1. creators the viewer follows,
+ *   2. reels the viewer has not watched today,
+ *   3. reels already watched today, as a fallback so the feed never runs dry.
+ * Newest first inside each group. `excludeIds` holds the reels the client
+ * already has, so a new page never repeats one and paging can stop cleanly.
+ */
 export const videos = query({
-  args: { offset: v.optional(v.number()), limit: v.optional(v.number()) },
+  args: {
+    offset: v.optional(v.number()),
+    limit: v.optional(v.number()),
+    excludeIds: v.optional(v.array(v.id("posts"))),
+  },
   handler: async (ctx, args) => {
     const viewer = await requireUserOrNull(ctx);
-    const offset = Math.max(args.offset ?? 0, 0);
     const limit = Math.min(Math.max(args.limit ?? 4, 1), 20);
+    const excluded = new Set((args.excludeIds ?? []).map(String));
+    // When the client sends the reels it already holds, the next page starts at
+    // the top of what is left.
+    const offset = excluded.size > 0 ? 0 : Math.max(args.offset ?? 0, 0);
+
+    const followed = new Set<string>();
+    const watchedToday = new Set<string>();
+    if (viewer) {
+      const followingRows = await ctx.db
+        .query("follows")
+        .withIndex("by_follower", (q: any) => q.eq("follower_id", viewer._id))
+        .collect();
+      for (const row of followingRows) {
+        if (row.status === "accepted") followed.add(String(row.followed_id));
+      }
+      const day = new Date().toISOString().slice(0, 10);
+      const viewRows = await ctx.db
+        .query("post_views")
+        .withIndex("by_user", (q: any) => q.eq("user_id", viewer._id))
+        .take(300);
+      for (const row of viewRows) {
+        if (row.day === day) watchedToday.add(String(row.post_id));
+      }
+    }
 
     const rows = await ctx.db
       .query("posts")
@@ -79,16 +113,29 @@ export const videos = query({
       .order("desc")
       .collect();
 
-    const visible = [];
+    const visible: any[] = [];
     for (const post of rows) {
+      if (excluded.has(String(post._id))) continue;
       if (viewer && (await areBlocked(ctx, viewer._id, post.author_id))) continue;
       if (!(await canViewPost(ctx, viewer, post))) continue;
       visible.push(post);
     }
+
+    if (viewer) {
+      const rank = (post: any) => {
+        let value = 0;
+        if (!followed.has(String(post.author_id))) value += 2;
+        if (watchedToday.has(String(post._id))) value += 1;
+        return value;
+      };
+      visible.sort((a, b) => rank(a) - rank(b) || b._creationTime - a._creationTime);
+    }
+
     const page = visible.slice(offset, offset + limit);
+    const more = offset + limit < visible.length;
     return {
       items: await Promise.all(page.map((post) => projectVideo(ctx, viewer, post))),
-      nextOffset: offset + limit < visible.length ? offset + limit : null,
+      nextOffset: more ? (excluded.size > 0 ? 0 : offset + limit) : null,
     };
   },
 });
