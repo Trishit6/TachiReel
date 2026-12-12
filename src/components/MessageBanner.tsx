@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { View, Text, Pressable, StyleSheet, Image, Animated, BackHandler } from 'react-native';
+import { View, Text, Pressable, StyleSheet, Animated, BackHandler } from 'react-native';
 import { useQuery } from 'convex/react';
 import { router } from 'expo-router';
 import { api } from '../lib/convex';
 import { chatHref } from '../lib/routes';
 import { useSession } from '../lib/session';
 import { useTheme } from '../theme/theme';
+import { Avatar } from './ui';
 import { Feather } from '@expo/vector-icons';
 import { formatRelativeTime } from '../lib/format';
 
@@ -151,10 +152,10 @@ export function MessageBanner() {
     >
       <Pressable onPress={handlePress} style={styles.bannerContent}>
         <View style={styles.leftSection}>
-          <Image
-            source={{ uri: visibleMessage.peer_avatar_url || '' }}
-            style={styles.avatar}
-            defaultSource={{}}
+          <Avatar
+            uri={visibleMessage.peer_avatar_url}
+            name={visibleMessage.peer_display_name}
+            size={44}
           />
         </View>
         <View style={styles.textSection}>

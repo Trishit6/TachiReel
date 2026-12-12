@@ -15,12 +15,9 @@ import {
 } from 'react-native';
 import type { BackendClient } from '../../lib/convex';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useEvent } from 'expo';
-import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useAuth } from '@clerk/expo';
 import { MediaImage } from '../../components/MediaImage';
-import { isPrivateMediaUrl } from '../../lib/media';
+import { MediaVideo, type MediaVideoHandle } from '../../components/MediaVideo';
 import Feather from '@expo/vector-icons/Feather';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -997,73 +994,13 @@ function ReelStage({
   onDoubleLike: () => void;
 }) {
   const { colors, motion, reduceMotion } = useTheme();
-  const { getToken, isLoaded, isSignedIn } = useAuth();
-  const [authorizedVideo, setAuthorizedVideo] = useState<{ uri: string; source: VideoSource } | null>(null);
+  const videoRef = useRef<MediaVideoHandle>(null);
+  const [status, setStatus] = useState('loading');
   const [hearts, setHearts] = useState<FloatingHeart[]>([]);
   const lastTapRef = useRef(0);
   const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const effectiveMuted = playback.muted || playback.volume <= 0.001;
   const effectiveVolume = effectiveMuted ? 0 : playback.volume;
-  useEffect(() => {
-    let active = true;
-    let objectUrl: string | null = null;
-    if (!isPrivateMediaUrl(reelyx.video) || !isLoaded || !isSignedIn) return;
-    void (async () => {
-      try {
-        const token = await getToken({ template: 'convex' });
-        if (!token || !active) return;
-        if (Platform.OS === 'web') {
-          const response = await fetch(reelyx.video, {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          if (!response.ok) throw new Error(`Could not load this Reelyx (${response.status}).`);
-          const blob = await response.blob();
-          if (!active) return;
-          objectUrl = URL.createObjectURL(blob);
-          setAuthorizedVideo({ uri: reelyx.video, source: objectUrl });
-          return;
-        }
-        setAuthorizedVideo({
-          uri: reelyx.video,
-          source: {
-            uri: reelyx.video,
-            headers: { Authorization: `Bearer ${token}` },
-          },
-        });
-      } catch (error) {
-        console.error('Could not authenticate Reelyx media request.', error);
-      }
-    })();
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [getToken, isLoaded, isSignedIn, reelyx.video]);
-  const videoSource = isPrivateMediaUrl(reelyx.video)
-    ? authorizedVideo?.uri === reelyx.video
-      ? authorizedVideo.source
-      : null
-    : reelyx.video;
-  const player = useVideoPlayer(videoSource, (instance) => {
-    instance.loop = true;
-    instance.muted = effectiveMuted;
-    instance.volume = effectiveVolume;
-  });
-  const { status } = useEvent(player, 'statusChange', { status: player.status });
-
-  useEffect(() => {
-    if (paused) player.pause();
-    else player.play();
-  }, [paused, player]);
-
-  useEffect(() => {
-    // expo-video players are mutable native objects, not React state.
-    // eslint-disable-next-line react-hooks/immutability
-    player.muted = effectiveMuted;
-    player.volume = effectiveVolume;
-  }, [effectiveMuted, effectiveVolume, player]);
-
-  useEffect(() => () => { try { player.pause(); } catch { /* noop */ } }, [player]);
 
   useEffect(() => () => {
     if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
@@ -1115,7 +1052,18 @@ function ReelStage({
           accessibilityLabel={`Preview for ${reelyx.author.display_name}'s Reelyx`}
         />
       ) : null}
-      <VideoView player={player} style={{ flex: 1 }} contentFit="cover" nativeControls={false} surfaceType="textureView" />
+      <MediaVideo
+        ref={videoRef}
+        uri={reelyx.video}
+        style={{ flex: 1 }}
+        contentFit="cover"
+        nativeControls={false}
+        surfaceType="textureView"
+        paused={paused}
+        muted={effectiveMuted}
+        volume={effectiveVolume}
+        onStatusChange={setStatus}
+      />
       <LinearGradient
         pointerEvents="none"
         colors={['rgba(10,9,7,0)', 'rgba(10,9,7,0.28)', 'rgba(10,9,7,0.62)']}
@@ -1152,7 +1100,7 @@ function ReelStage({
       ) : null}
       {status === 'error' ? (
         <Pressable
-          onPress={() => videoSource && void player.replaceAsync(videoSource).catch(() => undefined)}
+          onPress={() => videoRef.current?.retry()}
           accessibilityRole="button"
           accessibilityLabel="Retry loading this Reelyx"
           style={{

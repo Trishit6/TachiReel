@@ -10,10 +10,12 @@ import {
   type MediaBucket,
 } from '../../convex/lib/mediaPolicy';
 import { api, backend, isConvexConfigured, type BackendClient } from './convex';
+import {
+  isPrivateMediaReference,
+  resolvePrivateMediaReference,
+} from './media-url';
 
 export type { MediaBucket } from '../../convex/lib/mediaPolicy';
-
-const PRIVATE_MEDIA_REFERENCE = 'tachireel-private-media:';
 export const MAX_AVATAR_BYTES = AVATAR_MAX_BYTES;
 
 /** Upload directly to Backblaze B2 through the Convex upload actions. */
@@ -140,13 +142,23 @@ export async function createSignedUrls(
   const map = (await active.query(api.media.getUrl, { storageIds: unique })) as Record<string, string | null>;
   const result: Record<string, string> = {};
   for (const id of unique) {
-    const reference = map?.[id];
-    const url = reference?.startsWith(PRIVATE_MEDIA_REFERENCE)
-      ? privateMediaUrl(reference.slice(PRIVATE_MEDIA_REFERENCE.length))
-      : reference;
+    // Authorized private files come back as `tachireel-private-media:<key>`.
+    // Exchange them for the authenticated /media proxy URL, never the raw
+    // scheme, and drop references the site URL cannot resolve.
+    const url = resolveMediaReference(map?.[id]);
     if (url) result[id] = url;
   }
   return result;
+}
+
+/**
+ * Normalize any stored media value before it reaches an image/video source.
+ * Raw `tachireel-private-media:` references become `/media?storageId=...`;
+ * unresolvable references become `null` so a placeholder renders instead of
+ * the browser error `net::ERR_UNKNOWN_URL_SCHEME`.
+ */
+export function resolveMediaReference(url: string | null | undefined): string | null {
+  return resolvePrivateMediaReference(url, process.env.EXPO_PUBLIC_CONVEX_SITE_URL);
 }
 
 export function privateMediaUrl(storageId: string): string {
@@ -159,8 +171,8 @@ export function privateMediaUrl(storageId: string): string {
 
 export function isPrivateMediaUrl(url: string | null | undefined): boolean {
   if (!url) return false;
-  // Handle tachireel-private-media: prefix (unresolved private media reference)
-  if (url.startsWith(PRIVATE_MEDIA_REFERENCE)) return true;
+  // Unresolved private media reference (should be normalized before rendering).
+  if (isPrivateMediaReference(url)) return true;
   const siteUrl = process.env.EXPO_PUBLIC_CONVEX_SITE_URL?.trim().replace(/\/+$/, '');
   if (!siteUrl) return false;
   const marker = `${siteUrl}/media?storageId=`;
@@ -528,7 +540,9 @@ function flushAvatarQueue(): void {
           const request = avatarRequests.get(id);
           if (!request) continue;
           avatarRequests.delete(id);
-          const url = map?.[id];
+          // Avatars resolve to public URLs, but normalize defensively so a
+          // private reference can never reach an image source.
+          const url = resolveMediaReference(map?.[id]);
           if (url) {
             avatarCache.set(id, { url, expiresAt: Date.now() + AVATAR_CACHE_MS });
             request.resolve(url);
@@ -575,6 +589,21 @@ export function resolveAvatarUrl(
   if (!avatarTimer) avatarTimer = setTimeout(flushAvatarQueue, 16);
   void client; // the queue uses the shared singleton when one exists
   return promise;
+}
+
+/**
+ * Drop cached media URLs when the session ends so signed/private references do
+ * not outlive the signed-in user. Pending avatar lookups resolve to null.
+ */
+export function clearSignedUrlCache(): void {
+  avatarCache.clear();
+  if (avatarTimer) {
+    clearTimeout(avatarTimer);
+    avatarTimer = null;
+  }
+  avatarQueue = [];
+  for (const request of avatarRequests.values()) request.resolve(null);
+  avatarRequests.clear();
 }
 
 /** Drop a cached avatar URL so the next read resolves it again. */

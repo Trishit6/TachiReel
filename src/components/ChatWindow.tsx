@@ -16,9 +16,9 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Id } from '../../convex/_generated/dataModel';
 import * as Clipboard from 'expo-clipboard';
-import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
+import { MediaImage } from './MediaImage';
 import { SemanticHeading } from './SemanticHeading';
 import { Avatar, Dialog, EmptyState, ErrorState, Notice, PressableScale } from './ui';
 import { isKeyboardFocus } from '../lib/a11y';
@@ -927,7 +927,7 @@ function SharedMessageCard({
     <Pressable onPress={open} accessibilityRole="button" accessibilityLabel={`Open shared ${isVideo ? 'Reel' : 'post'}`} style={{ borderRadius: 13, overflow: 'hidden', backgroundColor: colors.surfaceDeep }}>
       <View style={{ position: 'relative' }}>
         {imageUrl ? (
-          <Image source={{ uri: imageUrl }} style={{ width: '100%', height: 178 }} contentFit="cover" transition={180} />
+          <MediaImage uri={imageUrl} style={{ width: '100%', height: 178 }} contentFit="cover" transition={180} />
         ) : (
           <View style={{ width: '100%', height: 130, alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: colors.ink }}>
             <Feather name={isVideo ? 'film' : 'image'} size={24} color={colors.surface} />
