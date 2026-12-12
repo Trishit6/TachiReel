@@ -1,0 +1,128 @@
+version: '3.8'
+
+services:
+  # MariaDB Database
+  mariadb:
+    image: mariadb:11.4
+    container_name: tachireel-db
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: 1234
+      MYSQL_DATABASE: tachireel
+      MYSQL_USER: tachireel
+      MYSQL_PASSWORD: ${DB_PASSWORD:-tachireel_secure_password}
+    volumes:
+      - mariadb_data:/var/lib/mysql
+      - ./init-db:/docker-entrypoint-initdb.d
+    ports:
+      - "3307:3306"
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - tachireel-network
+
+  # Backend API
+  backend:
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+    container_name: tachireel-backend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DB_HOST: mariadb
+      DB_PORT: 3306
+      DB_USER: tachireel
+      DB_PASSWORD: ${DB_PASSWORD:-tachireel_secure_password}
+      DB_NAME: tachireel
+      DB_POOL_SIZE: 10
+      DB_SSL: "false"
+      
+      # Clerk Auth (REQUIRED - set in .env.production)
+      CLERK_PUBLISHABLE_KEY: ${CLERK_PUBLISHABLE_KEY}
+      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY}
+      CLERK_JWT_TEMPLATE: convex
+      CLERK_ISSUER_URL: ${CLERK_ISSUER_URL}
+      CLERK_JWKS_URL: ${CLERK_JWKS_URL}
+      CLERK_AUTHORIZED_PARTIES: ${CLERK_AUTHORIZED_PARTIES}
+      
+      # File Storage
+      UPLOAD_DIR: /app/uploads
+      MAX_FILE_SIZE: 52428800
+      AVATAR_MAX_SIZE: 5242880
+      SUPPORT_MAX_SIZE: 10485760
+      POST_MAX_SIZE: 52428800
+      
+      # CORS
+      CORS_ORIGIN: ${CORS_ORIGIN:-https://tachireel.vercel.app}
+      SOCKET_CORS_ORIGIN: ${SOCKET_CORS_ORIGIN:-https://tachireel.vercel.app}
+      
+      # Rate Limiting
+      RATE_LIMIT_WINDOW_MS: 900000
+      RATE_LIMIT_MAX: 100
+      
+      # Email (Resend)
+      RESEND_API_KEY: ${RESEND_API_KEY}
+      EMAIL_FROM: ${EMAIL_FROM}
+      APP_URL: ${APP_URL}
+      
+      # App URLs
+      WEB_URL: ${WEB_URL:-https://tachireel.vercel.app}
+      
+      # Logging
+      LOG_LEVEL: info
+      LOG_PRETTY: "false"
+    volumes:
+      - backend_uploads:/app/uploads
+    ports:
+      - "3000:3000"
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    networks:
+      - tachireel-network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Nginx Reverse Proxy with SSL
+  nginx:
+    image: nginx:alpine
+    container_name: tachireel-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./certbot/conf:/etc/letsencrypt:ro
+      - ./certbot/www:/var/www/certbot:ro
+      - backend_uploads:/app/uploads:ro
+    depends_on:
+      - backend
+    networks:
+      - tachireel-network
+
+  # Certbot for Let's Encrypt SSL
+  certbot:
+    image: certbot/certbot
+    container_name: tachireel-certbot
+    volumes:
+      - ./certbot/conf:/etc/letsencrypt
+      - ./certbot/www:/var/www/certbot
+    entrypoint: "/bin/sh -c 'trap exit TERM; while :; do certbot renew; sleep 12h & wait $${!}; done'"
+
+volumes:
+  mariadb_data:
+  backend_uploads:
+
+networks:
+  tachireel-network:
+    driver: bridge
