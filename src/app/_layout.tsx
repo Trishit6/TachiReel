@@ -29,6 +29,7 @@ import { dark, light } from '../theme/colors';
 import { clerkIdentityKey } from '../lib/auth-routing';
 import { CallProvider } from '../components/Call';
 import { MessageBanner } from '../components/MessageBanner';
+import { NotificationPopup } from '../components/NotificationPopup';
 import { usePushNotifications } from '../hooks/usePushNotifications';
 
 const FEATHER_FAMILY = Feather.getFontFamily();
@@ -105,6 +106,7 @@ function AppTree() {
                       <RootStack />
                     </AuthRouter>
                     <MessageBanner />
+                    <NotificationPopup />
                   </CallProvider>
                 </SessionProvider>
               </ToastProvider>
