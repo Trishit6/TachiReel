@@ -60,7 +60,7 @@ import { normalizeReelyxId, publicReelyxId, reelyxHref, ROUTES } from '../../lib
 import { useSession } from '../../lib/session';
 import { backend } from '../../lib/convex';
 import { useLikeAction } from '../../lib/use-like-action';
-import { DEFAULT_PLAYBACK_PREFS, loadPlaybackPrefs, normalizePlaybackPrefs, savePlaybackPrefs, shouldAutoplayVideo, webAutoplayMuted, type PlaybackPrefs } from '../../lib/playback';
+import { DEFAULT_PLAYBACK_PREFS, loadPlaybackPrefs, normalizePlaybackPrefs, savePlaybackPrefs, shouldAutoplayVideo, type PlaybackPrefs } from '../../lib/playback';
 import { clampVolume } from '../../lib/playback-prefs';
 import { useTheme } from '../../theme/theme';
 
@@ -90,10 +90,17 @@ export default function ReelyxScreen() {
   const [requested, setRequested] = useState<Set<string>>(new Set());
   const [creatorStats, setCreatorStats] = useState<Record<string, ReelyxCreatorStats>>({});
   const [paused, setPaused] = useState(false);
+  // Measured size of the reel area, so one reel fits exactly between the bars
+  // instead of using the whole window height.
+  const [stageBox, setStageBox] = useState({ width: 0, height: 0 });
   const [playback, setPlayback] = useState<PlaybackPrefs>(() => {
     const base = typeof window === 'undefined' ? DEFAULT_PLAYBACK_PREFS : normalizePlaybackPrefs(DEFAULT_PLAYBACK_PREFS);
-    return { ...base, muted: webAutoplayMuted() || base.muted };
+    return base;
   });
+  // Browsers only allow audible playback after a user gesture. Until the user
+  // asks for sound, every reel starts muted.
+  const audioUnlockedRef = useRef(Platform.OS !== 'web');
+  const [audioUnlocked, setAudioUnlocked] = useState(Platform.OS !== 'web');
   const playbackRef = useRef<PlaybackPrefs>(playback);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [loading, setLoading] = useState(true);
@@ -124,6 +131,14 @@ export default function ReelyxScreen() {
       setAppActive(state === 'active');
     });
     return () => subscription.remove();
+  }, []);
+
+  // A hidden browser tab must not keep playing audio.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const onVisibility = () => setAppActive(document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
   }, []);
 
   // Android hardware back: close overlays first, then return to Home instead of
@@ -157,7 +172,7 @@ export default function ReelyxScreen() {
   const activeVideo = videos[currentIndex] ?? null;
   const isFirst = currentIndex <= 0;
   const isLast = videos.length === 0 || currentIndex >= videos.length - 1;
-  const shouldPlay = !paused && !commentsOpen && screenFocused && appActive;
+  const shouldPlay = !paused && !commentsOpen && !shareOpen && !unfollowTarget && screenFocused && appActive;
 
   useEffect(() => {
     videosRef.current = videos;
@@ -386,7 +401,7 @@ export default function ReelyxScreen() {
     let active = true;
     void loadPlaybackPrefs(isDemoMode ? null : backend, isDemoMode ? null : userId).then((prefs) => {
       if (!active) return;
-      const next = { ...prefs, muted: webAutoplayMuted() ? true : prefs.muted };
+      const next = prefs;
       setPlayback(next);
       playbackRef.current = next;
     });
@@ -403,6 +418,36 @@ export default function ReelyxScreen() {
   }, [userId]);
 
   useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); }, []);
+
+  const persistPlaybackRef = useRef(persistPlayback);
+  useEffect(() => {
+    persistPlaybackRef.current = persistPlayback;
+  }, [persistPlayback]);
+
+  // The mute button is a user gesture on web: it unlocks audible playback for
+  // this page and applies the global preference to the active player at once.
+  const toggleMute = useCallback(() => {
+    audioUnlockedRef.current = true;
+    setAudioUnlocked(true);
+    const current = playbackRef.current;
+    const willUnmute = current.muted || current.volume <= 0.001;
+    persistPlaybackRef.current({
+      ...current,
+      muted: !willUnmute,
+      volume: willUnmute && current.volume <= 0.001 ? 0.8 : current.volume,
+    });
+  }, []);
+
+  const changeVolume = useCallback((delta: number) => {
+    audioUnlockedRef.current = true;
+    setAudioUnlocked(true);
+    const current = playbackRef.current;
+    persistPlaybackRef.current({
+      ...current,
+      volume: clampVolume(current.volume + delta),
+      muted: delta > 0 ? false : current.muted,
+    });
+  }, []);
 
   // Respect autoplay preference for the active clip.
   useEffect(() => {
@@ -446,22 +491,24 @@ export default function ReelyxScreen() {
   }, [commentsOpen, hovered]);
 
   useEffect(() => {
-    if (Platform.OS !== 'web' || commentsOpen) return;
+    if (Platform.OS !== 'web' || commentsOpen || shareOpen || Boolean(unfollowTarget)) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'button' || tag === 'a' || target?.isContentEditable) return;
-      if (event.key === 'ArrowDown') {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const key = event.key;
+      if (key === 'ArrowDown' || key === 'j' || key === 'J') {
         event.preventDefault();
         goRef.current(1);
-      } else if (event.key === 'ArrowUp') {
+      } else if (key === 'ArrowUp' || key === 'k' || key === 'K') {
         event.preventDefault();
         goRef.current(-1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [commentsOpen]);
+  }, [commentsOpen, shareOpen, unfollowTarget]);
 
   // Mobile-web swipe navigation (native uses PanResponder below).
   useEffect(() => {
@@ -633,12 +680,15 @@ export default function ReelyxScreen() {
 
   const introWidth = width < 940 ? 0 : width < 1140 ? 220 : 290;
   const actionRailWidth = width < 1140 ? 62 : 70;
-  const desktopAvailableHeight = Math.max(420, height - 128);
+  const desktopAvailableHeight = Math.max(420, (stageBox.height > 0 ? stageBox.height : height) - 32);
   const desktopStageHeight = Math.min(820, desktopAvailableHeight);
   const desktopStageWidth = desktopStageHeight * (9 / 16);
   const desktopMaxWidth = width - introWidth - actionRailWidth - (introWidth > 0 ? 90 : 54);
-  const stageWidth = compact ? width : Math.max(300, Math.min(desktopStageWidth, desktopMaxWidth));
-  const stageHeight = compact ? height : stageWidth * (16 / 9);
+  const measuredHeight = stageBox.height > 0 ? stageBox.height : height;
+  const stageWidth = compact
+    ? Math.min(width, stageBox.width > 0 ? stageBox.width : width)
+    : Math.max(300, Math.min(desktopStageWidth, desktopMaxWidth));
+  const stageHeight = compact ? measuredHeight : stageWidth * (16 / 9);
 
   if (loading && videos.length === 0) {
     return (
@@ -697,6 +747,15 @@ export default function ReelyxScreen() {
       ref={rootRef as never}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
+      onLayout={(event) => {
+        const { width: layoutWidth, height: layoutHeight } = event.nativeEvent.layout;
+        if (layoutWidth <= 0 || layoutHeight <= 0) return;
+        setStageBox((current) => (
+          Math.abs(current.width - layoutWidth) < 1 && Math.abs(current.height - layoutHeight) < 1
+            ? current
+            : { width: layoutWidth, height: layoutHeight }
+        ));
+      }}
       style={{
         flex: 1,
         backgroundColor: colors.background,
@@ -773,9 +832,10 @@ export default function ReelyxScreen() {
                 reelyx={activeVideo}
                 paused={!shouldPlay}
                 playback={playback}
+                audioLocked={!audioUnlocked}
                 onTogglePause={() => setPaused((value) => !value)}
-                onToggleMute={() => persistPlayback({ ...playbackRef.current, muted: !playbackRef.current.muted })}
-                onVolumeChange={(delta) => persistPlayback({ ...playbackRef.current, volume: clampVolume(playbackRef.current.volume + delta), muted: delta > 0 ? false : playbackRef.current.muted })}
+                onToggleMute={toggleMute}
+                onVolumeChange={changeVolume}
                 onDoubleLike={() => {
                   if (activeVideo && !likes.snapshot(activeVideo.id, { liked: false, likeCount: activeVideo.like_count }).liked) void toggleLike();
                 }}
@@ -815,9 +875,10 @@ export default function ReelyxScreen() {
                 reelyx={activeVideo}
                 paused={!shouldPlay}
                 playback={playback}
+                audioLocked={!audioUnlocked}
                 onTogglePause={() => setPaused((value) => !value)}
-                onToggleMute={() => persistPlayback({ ...playbackRef.current, muted: !playbackRef.current.muted })}
-                onVolumeChange={(delta) => persistPlayback({ ...playbackRef.current, volume: clampVolume(playbackRef.current.volume + delta), muted: delta > 0 ? false : playbackRef.current.muted })}
+                onToggleMute={toggleMute}
+                onVolumeChange={changeVolume}
                 onDoubleLike={() => {
                   if (activeVideo && !likes.snapshot(activeVideo.id, { liked: false, likeCount: activeVideo.like_count }).liked) void toggleLike();
                 }}
@@ -894,9 +955,10 @@ export default function ReelyxScreen() {
   );
 }
 
+// Same footer order as the rest of the app: Discover is not a footer tab.
 const REELYX_TABS = [
   { key: 'home', label: 'Home', icon: 'home', href: ROUTES.home },
-  { key: 'discover', label: 'Discover', icon: 'compass', href: ROUTES.discover },
+  { key: 'inbox', label: 'Inbox', icon: 'message-circle', href: ROUTES.inbox },
   { key: 'create', label: 'Create', icon: 'plus', href: ROUTES.create },
   { key: 'reelyx', label: 'Reelyx', icon: 'film', href: ROUTES.reelyx },
   { key: 'profile', label: 'Profile', icon: 'user', href: ROUTES.profile },
@@ -980,6 +1042,7 @@ function ReelStage({
   reelyx,
   paused,
   playback,
+  audioLocked,
   onTogglePause,
   onToggleMute,
   onVolumeChange,
@@ -988,6 +1051,8 @@ function ReelStage({
   reelyx: ReelyxVideo;
   paused: boolean;
   playback: PlaybackPrefs;
+  /** True while the browser blocks audible autoplay. */
+  audioLocked: boolean;
   onTogglePause: () => void;
   onToggleMute: () => void;
   onVolumeChange: (delta: number) => void;
@@ -999,7 +1064,7 @@ function ReelStage({
   const [hearts, setHearts] = useState<FloatingHeart[]>([]);
   const lastTapRef = useRef(0);
   const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const effectiveMuted = playback.muted || playback.volume <= 0.001;
+  const effectiveMuted = audioLocked || playback.muted || playback.volume <= 0.001;
   const effectiveVolume = effectiveMuted ? 0 : playback.volume;
 
   useEffect(() => () => {
@@ -1161,12 +1226,13 @@ function ReelStage({
         <Pressable
           onPress={onToggleMute}
           accessibilityRole="button"
-          accessibilityLabel={effectiveMuted ? 'Unmute Reelyx' : 'Mute Reelyx'}
-          hitSlop={8}
+          accessibilityLabel={effectiveMuted ? 'Unmute' : 'Mute'}
+          accessibilityState={{ selected: !effectiveMuted }}
+          hitSlop={6}
           style={{
-            width: 40,
-            height: 40,
-            borderRadius: 14,
+            width: 44,
+            height: 44,
+            borderRadius: 16,
             backgroundColor: colors.mediaOverlay,
             alignItems: 'center',
             justifyContent: 'center',
@@ -1195,6 +1261,32 @@ function ReelStage({
           <Feather name="volume-2" size={16} color="#F5F1E9" />
         </Pressable>
       </View>
+      {audioLocked && !playback.muted ? (
+        <Pressable
+          onPress={onToggleMute}
+          accessibilityRole="button"
+          accessibilityLabel="Tap to unmute"
+          style={{
+            position: 'absolute',
+            right: 14,
+            top: 66,
+            minHeight: 36,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 6,
+            paddingHorizontal: 11,
+            borderRadius: 999,
+            backgroundColor: 'rgba(16,14,12,0.72)',
+            borderWidth: 1,
+            borderColor: 'rgba(255,255,255,0.2)',
+          }}
+        >
+          <Feather name="volume-x" size={12} color="#F5F1E9" />
+          <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 10, color: '#F5F1E9' }}>
+            Tap to unmute
+          </Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
