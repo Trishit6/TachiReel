@@ -222,7 +222,11 @@ export const confirmUpload = action({
         }
         // 403 on HEAD can happen when the bucket ACL blocks HEAD but allows GET;
         // fall through to the GET-range check below.
-        if (h.status !== 403) throw new Error(`HEAD ${h.status}`);
+        if (h.status !== 403) {
+          const text = await h.text().catch(() => "");
+          console.error(`HEAD attempt ${attempt + 1} failed: HTTP ${h.status} ${text}`);
+          throw new Error(`HEAD ${h.status}`);
+        }
       } catch (e) {
         console.error(`HEAD attempt ${attempt + 1} error:`, e);
       }
@@ -239,11 +243,17 @@ export const confirmUpload = action({
           size = Number(get.headers.get("content-length") ?? 0);
           storedType = (get.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
         } else if (get.status === 403) {
+          const text = await get.text().catch(() => "");
+          console.error(`GET range failed: HTTP 403 ${text}`);
           throw new ConvexError("MEDIA_UPLOAD_NOT_FOUND");
         } else {
+          const text = await get.text().catch(() => "");
+          console.error(`GET range failed: HTTP ${get.status} ${text}`);
           throw new ConvexError("MEDIA_UPLOAD_NOT_FOUND");
         }
       } catch (e) {
+        if (e instanceof ConvexError) throw e;
+        console.error("GET range error:", e);
         throw new ConvexError("MEDIA_UPLOAD_NOT_FOUND");
       }
     }

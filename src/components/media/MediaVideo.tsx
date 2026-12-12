@@ -126,6 +126,25 @@ export const MediaVideo = forwardRef<MediaVideoHandle, Props>(function MediaVide
     player.volume = volume;
   }, [muted, volume, player]);
 
+  // On web, ensure the underlying HTML5 video element respects muted/volume
+  // changes immediately. expo-video's player is a wrapper; force sync on mount
+  // and when muted/volume change to avoid desync with the native element.
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    // The player's internal element may not reflect prop changes instantly.
+    // Access the native element via the player's `_webPlayer` or similar.
+    // expo-video exposes `player._webPlayer` as the HTMLVideoElement on web.
+    const webPlayer = (player as any)?._webPlayer;
+    if (webPlayer) {
+      try {
+        webPlayer.muted = muted;
+        webPlayer.volume = volume;
+      } catch {
+        // Ignore if internal structure changes.
+      }
+    }
+  }, [muted, volume, player, Platform.OS]);
+
 
   useEffect(() => {
     onStatusChange?.(status);

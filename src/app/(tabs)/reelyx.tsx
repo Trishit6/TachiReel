@@ -458,22 +458,29 @@ export default function ReelyxScreen() {
     setAudioUnlocked(true);
     const current = playbackRef.current;
     const willUnmute = current.muted || current.volume <= 0.001;
-    persistPlaybackRef.current({
+    const nextPlayback = {
       ...current,
       muted: !willUnmute,
-      volume: willUnmute && current.volume <= 0.001 ? 0.8 : current.volume,
-    });
+      // When muting, set volume to 0 in state so it persists correctly.
+      // When unmuting, restore to 0.8 if volume was effectively 0.
+      volume: willUnmute ? (current.volume <= 0.001 ? 0.8 : current.volume) : 0,
+    };
+    playbackRef.current = nextPlayback; // Update ref immediately for synchronous reads
+    persistPlaybackRef.current(nextPlayback);
   }, []);
 
   const changeVolume = useCallback((delta: number) => {
     audioUnlockedRef.current = true;
     setAudioUnlocked(true);
     const current = playbackRef.current;
-    persistPlaybackRef.current({
+    const nextVolume = clampVolume(current.volume + delta);
+    const nextPlayback = {
       ...current,
-      volume: clampVolume(current.volume + delta),
-      muted: delta > 0 ? false : current.muted,
-    });
+      volume: nextVolume,
+      muted: delta > 0 ? false : (nextVolume <= 0.001 ? true : current.muted),
+    };
+    playbackRef.current = nextPlayback;
+    persistPlaybackRef.current(nextPlayback);
   }, []);
 
   // Respect autoplay preference for the active clip.

@@ -291,7 +291,12 @@ export default function EditProfileScreen() {
             <View style={{ padding: 18, alignItems: 'center', marginTop: -48 }}>
               <PressableScale onPress={() => void chooseAvatar()} accessibilityLabel="Change profile photo">
                 <View style={{ position: 'relative' }}>
-                  <Avatar uri={profile.avatar_url} name={displayName || profile.display_name} size={98} ring />
+                  <Avatar
+                    uri={avatar?.uri ?? profile.avatar_url}
+                    name={displayName || profile.display_name}
+                    size={98}
+                    ring
+                  />
                   <View style={{ position: 'absolute', right: -2, bottom: 0, width: 34, height: 34, borderRadius: 12, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: colors.surface }}>
                     <Feather name="camera" size={14} color={colors.accentContrast} />
                   </View>
