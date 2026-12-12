@@ -240,7 +240,12 @@ export const heartbeat = mutation({
     const call = await requireCallParticipant(ctx, args.callId, args.sessionId, user._id);
     if (call.status !== "active") throw new ConvexError("CALL_NOT_ACTIVE");
     const now = Date.now();
-    await ctx.db.patch(args.callId, String(call.callerId) === String(user._id)
+    const isCaller = String(call.callerId) === String(user._id);
+    // Clients heartbeat faster than the call needs; skip patches that would
+    // only rewrite the same timestamp and cause avoidable conflict retries.
+    const lastHeartbeat = (isCaller ? call.lastCallerHeartbeat : call.lastCalleeHeartbeat) ?? 0;
+    if (now - lastHeartbeat < 4000) return null;
+    await ctx.db.patch(args.callId, isCaller
       ? { lastCallerHeartbeat: now, updatedAt: now }
       : { lastCalleeHeartbeat: now, updatedAt: now });
     return null;
