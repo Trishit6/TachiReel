@@ -66,7 +66,9 @@
     "apk:sign": "node scripts/sign-apk.mjs",
     "build:android": "node scripts/build-android-apk.mjs",
     "build:android:preview": "node scripts/build-android-apk.mjs --preview",
-    "check:env": "node scripts/check-public-env.mjs"
+    "check:env": "node scripts/check-public-env.mjs",
+    "b2:cors": "node scripts/ensure-b2-cors.mjs",
+    "b2:cors:check": "node scripts/ensure-b2-cors.mjs --check"
   },
   "private": true,
   "allowScripts": {
