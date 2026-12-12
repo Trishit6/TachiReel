@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type PropsWithChildren } from 'react';
-import { Animated, AppState, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { Animated, AppState, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useQuery } from 'convex/react';
 import { usePathname, useRouter, useSegments, type Href } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
@@ -17,6 +17,7 @@ import {
   type IconName,
 } from './ui';
 import { ProfileMenu } from './ProfileMenu';
+import { useMobileKeyboard } from '../hooks/useMobileKeyboard';
 import { ROUTES } from '../lib/routes';
 import { getSearchSuggestions, type SearchSuggestion } from '../lib/search';
 import { readPreference, readPreferenceSync, writePreference } from '../lib/storage';
@@ -107,9 +108,17 @@ export function AppShell({ children }: PropsWithChildren) {
   const pathname = usePathname();
   const compact = width < 820;
   const { collapsed, setCollapsed } = useSidebarPreference(width < 1140);
-  const immersive = compact && pathname.startsWith('/reelyx');
+  // Reelyx and an open chat thread own the full screen on a phone.
+  const immersive = compact && (pathname.startsWith('/reelyx') || pathname.startsWith('/chat/'));
+  const keyboard = useMobileKeyboard();
   const [footerHeight, setFooterHeight] = useState(0);
-  const footerInset = compact && !immersive ? footerHeight : 0;
+  const showFooter = compact && !immersive && !keyboard.visible;
+  const footerInset = showFooter ? footerHeight : 0;
+  // On mobile web the keyboard covers the bottom of the page; shrink the shell
+  // to the visible viewport so the composer stays right above the keyboard.
+  const keyboardViewportHeight = keyboard.visible && keyboard.viewportHeight
+    ? keyboard.viewportHeight
+    : null;
 
   // Presence heartbeat: server-timestamped activity while signed in and the
   // app is foregrounded. Nothing is written for guests.
@@ -133,13 +142,24 @@ export function AppShell({ children }: PropsWithChildren) {
   }, [userId]);
 
   return (
-    <View style={{ flex: 1, flexDirection: 'row', backgroundColor: colors.background }}>
+    <View
+      style={keyboardViewportHeight && Platform.OS === 'web'
+        ? {
+            flexDirection: 'row',
+            backgroundColor: colors.background,
+            height: keyboardViewportHeight,
+            flexGrow: 0,
+            flexShrink: 0,
+            flexBasis: keyboardViewportHeight,
+          }
+        : { flex: 1, flexDirection: 'row', backgroundColor: colors.background }}
+    >
       {!compact ? <Sidebar collapsed={collapsed} onToggleCollapse={() => setCollapsed(!collapsed)} /> : null}
       <View style={{ flex: 1, minWidth: 0 }}>
         {!immersive ? <TopNav compact={compact} /> : null}
         <ShellBottomInsetContext.Provider value={footerInset}>
           <View style={{ flex: 1, minHeight: 0 }}>{children}</View>
-          {compact && !immersive ? <MobileNav onHeight={setFooterHeight} /> : null}
+          {showFooter ? <MobileNav onHeight={setFooterHeight} /> : null}
         </ShellBottomInsetContext.Provider>
       </View>
     </View>

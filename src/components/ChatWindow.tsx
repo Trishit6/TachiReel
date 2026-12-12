@@ -25,6 +25,7 @@ import { SemanticHeading } from './SemanticHeading';
 import { Avatar, Dialog, EmptyState, ErrorState, Notice, PressableScale } from './ui';
 import { isKeyboardFocus } from '../lib/a11y';
 import { useShellBottomInset } from './AppShell';
+import { useMobileKeyboard } from '../hooks/useMobileKeyboard';
 import { newClientMessageId } from '../lib/ids';
 import {
   fetchMessages,
@@ -95,9 +96,15 @@ export function ChatWindow({
   const { startCall, busy: callBusy, activeCall, isSupported } = useCallContext();
   const insets = useSafeAreaInsets();
   const footerInset = useShellBottomInset();
-  // The footer already reserves its own height; the composer does not need the
-  // home-indicator padding twice.
-  const composerBottomPadding = footerInset > 0 ? 12 : Math.max(insets.bottom, 12);
+  const keyboard = useMobileKeyboard();
+  // With the keyboard open the composer sits on the keyboard edge, so the home
+  // indicator inset would only add a gap. A visible footer already reserves
+  // its own height, so the inset is not needed twice either.
+  const composerBottomPadding = keyboard.visible
+    ? 10
+    : footerInset > 0
+      ? 12
+      : Math.max(insets.bottom, 12);
   const scrollRef = useRef<ScrollViewInstance | null>(null);
   const nearBottomRef = useRef(true);
   const me = userId ?? 'demo-me';
