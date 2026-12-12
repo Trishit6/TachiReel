@@ -7,6 +7,7 @@ import { ClayButton } from './ui';
 import { useSession } from '../lib/session';
 import { resolveAuthRoute } from '../lib/auth-routing';
 import { useTheme } from '../theme/theme';
+import { useHydrated } from '../hooks/useHydrated';
 
 export function AuthRouter({ children }: PropsWithChildren) {
   const { isSignedIn, isLoaded } = useAuth();
@@ -15,6 +16,7 @@ export function AuthRouter({ children }: PropsWithChildren) {
   const pathname = usePathname();
   const router = useRouter();
   const { colors, type } = useTheme();
+  const hydrated = useHydrated();
   const invalidSessionSignOut = useRef(false);
 
   const decision = resolveAuthRoute({
@@ -50,7 +52,16 @@ export function AuthRouter({ children }: PropsWithChildren) {
     void signOut().catch(() => undefined);
   }, [invalidConvexSession, signOut]);
 
-  if (decision.kind === 'loading' || decision.kind === 'redirect') {
+  // The static export always renders this spinner for auth-dependent routes
+  // (Clerk is unavailable while the HTML is generated). Keep the first client
+  // render identical, then let hydration resolve the real route, otherwise
+  // React reports #418. Public article pages render on both sides, so they
+  // keep their static HTML.
+  if (
+    (!hydrated && decision.kind !== 'render') ||
+    decision.kind === 'loading' ||
+    decision.kind === 'redirect'
+  ) {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }}>
         <ActivityIndicator color={colors.accent} />

@@ -18,6 +18,7 @@ import {
 } from 'react';
 import { Easing, Platform, useColorScheme, type ViewStyle } from 'react-native';
 import { readPreferenceSync } from '../lib/storage';
+import { useHydrated } from '../hooks/useHydrated';
 import { dark, light, handwritten, type ColorPalette } from './colors';
 
 // ============================
@@ -275,12 +276,21 @@ export function surfaceTransition(duration = motion.duration.fast): ViewStyle | 
 const ThemeContext = createContext<ThemeValue | null>(null);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
+  const hydrated = useHydrated();
   const colorScheme = useColorScheme();
   const mode = useSyncExternalStore(subscribeThemeMode, getThemeModeSnapshot, getThemeModeServerSnapshot);
   const [reduceMotion, setReduceMotion] = useState(false);
 
-  const resolved: 'light' | 'dark' =
-    mode === 'system' ? (colorScheme === 'dark' || (colorScheme == null && systemPrefersDark()) ? 'dark' : 'light') : mode;
+  // The OS color scheme is unknown during static rendering, so the first
+  // client render stays light until hydration completes (dark backgrounds are
+  // painted by the +html.tsx script, so there is no white flash).
+  const resolved: 'light' | 'dark' = !hydrated
+    ? 'light'
+    : mode === 'system'
+      ? colorScheme === 'dark' || (colorScheme == null && systemPrefersDark())
+        ? 'dark'
+        : 'light'
+      : mode;
 
   const colors: ColorPalette = resolved === 'dark' ? dark : light;
 

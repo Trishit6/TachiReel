@@ -1,4 +1,5 @@
-import PostHog from 'posthog-react-native';
+import { Platform } from 'react-native';
+import PostHog, { type PostHogCustomStorage } from 'posthog-react-native';
 
 // Expo inlines EXPO_PUBLIC_* values at build time, so each must be read as a literal
 // `process.env.NAME` access. A missing token never breaks the app: PostHog is simply
@@ -17,10 +18,41 @@ if (!projectToken && __DEV__) {
  * Inside components use `usePostHog()`; outside React import `posthog` from here.
  * Always call it optionally (`posthog?.capture(...)`).
  */
+// posthog-react-native's default storage is native-only (expo-file-system or
+// AsyncStorage). On web that constructor throws "No storage available", which
+// crashes the whole app before hydration, so give it a localStorage adapter.
+const webStorage: PostHogCustomStorage | undefined =
+  Platform.OS === 'web' && typeof window !== 'undefined'
+    ? {
+        getItem: (key) => {
+          try {
+            return window.localStorage.getItem(key);
+          } catch {
+            return null;
+          }
+        },
+        setItem: (key, value) => {
+          try {
+            window.localStorage.setItem(key, value);
+          } catch {
+            // Analytics must never break the app (private mode, quota).
+          }
+        },
+        removeItem: (key) => {
+          try {
+            window.localStorage.removeItem(key);
+          } catch {
+            // Ignore unavailable storage.
+          }
+        },
+      }
+    : undefined;
+
 export const posthog: PostHog | null = projectToken
   ? new PostHog(projectToken, {
       host,
       captureAppLifecycleEvents: true,
+      ...(webStorage ? { customStorage: webStorage } : {}),
     })
   : null;
 

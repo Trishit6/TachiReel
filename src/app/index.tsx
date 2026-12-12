@@ -10,6 +10,8 @@ import { useConvexAuth, useQuery } from 'convex/react';
 import { api } from '../lib/convex';
 import { useSession } from '../lib/session';
 import { useTheme } from '../theme/theme';
+import { useHydrated } from '../hooks/useHydrated';
+import { landingAuthView } from '../lib/hydration';
 
 const FEATURES = [
   {
@@ -41,14 +43,22 @@ const HIGHLIGHTS = [
 
 export default function IndexScreen() {
   const { colors, type, resolved, toggleTheme } = useTheme();
+  const hydrated = useHydrated();
   const { width } = useWindowDimensions();
-  const wide = width >= 960;
-  const showWordmark = width >= 370;
+  // First render must match the static HTML, then adapt to the real viewport.
+  const wide = hydrated ? width >= 960 : false;
+  const showWordmark = hydrated ? width >= 370 : false;
   const scrollRef = useRef<ScrollViewInstance | null>(null);
   const sectionY = useRef<Record<string, number>>({});
   const { isAuthenticated, isLoading } = useConvexAuth();
   const me = useQuery(api.users.me, isAuthenticated ? {} : 'skip');
   const { signOut } = useSession();
+  const signedIn = landingAuthView(hydrated, isLoading, isAuthenticated) === 'member';
+  // Clerk/Convex auth never resolves during the static render, so the guest
+  // markup is the neutral first-render default.
+  const authReady = hydrated && !isLoading;
+  // Mirror the static render's light palette until hydration finishes.
+  const shownTheme = hydrated ? resolved : 'light';
 
   useEffect(() => {
     if (isLoading || !isAuthenticated || !me) return;
@@ -102,7 +112,7 @@ export default function IndexScreen() {
             <View style={{ flex: 1 }} />
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={resolved === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              accessibilityLabel={shownTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
               onPress={toggleTheme}
               hitSlop={6}
               style={({ pressed }) => ({
@@ -114,10 +124,9 @@ export default function IndexScreen() {
                 backgroundColor: pressed ? colors.backgroundAlt : 'transparent',
               })}
             >
-              <Feather name={resolved === 'dark' ? 'sun' : 'moon'} size={18} color={colors.inkSoft} />
+              <Feather name={shownTheme === 'dark' ? 'sun' : 'moon'} size={18} color={colors.inkSoft} />
             </Pressable>
-            {!isLoading ? (
-              isAuthenticated ? (
+            {authReady && signedIn ? (
                 <>
                   <Pressable
                     onPress={() => router.replace('/(tabs)/home')}
@@ -138,13 +147,12 @@ export default function IndexScreen() {
                   ) : null}
                   <ClayButton label={wide ? 'Get started' : 'Join'} size="sm" onPress={() => router.push('/auth')} />
                 </>
-              )
-            ) : null}
+              )}
           </View>
 
         </View>
 
-        <HeroSection wide={wide} isAuthenticated={isAuthenticated} />
+        <HeroSection wide={wide} isAuthenticated={signedIn} />
 
         <View
           onLayout={(event) => { sectionY.current.discover = event.nativeEvent.layout.y; }}
@@ -187,7 +195,7 @@ export default function IndexScreen() {
                   Follow thoughtfully, comment kindly, and message privately. TachiReel is built around small circles and real connection.
                 </Text>
                 <View style={{ flexDirection: 'row', gap: 10, marginTop: 24, flexWrap: 'wrap' }}>
-                  {isAuthenticated ? (
+                  {signedIn ? (
                     <ClayButton label="Open your dashboard" icon="home" onPress={() => router.replace('/(tabs)/home')} />
                   ) : (
                     <>
@@ -256,7 +264,7 @@ export default function IndexScreen() {
               Bring the moments that matter. Leave the noise behind.
             </Text>
             <View style={{ marginTop: 22 }}>
-              {isAuthenticated ? (
+              {signedIn ? (
                 <ClayButton label="Go to your dashboard" size="lg" iconRight="arrow-right" onPress={() => router.replace('/(tabs)/home')} />
               ) : (
                 <ClayButton label="Get started — it's free" size="lg" iconRight="arrow-right" onPress={() => router.push('/auth')} />
@@ -305,7 +313,7 @@ export default function IndexScreen() {
               </View>
               <View style={{ gap: 7 }}>
                 <Text style={[type.tiny, { color: colors.mutedLight }]}>Account</Text>
-                {(isAuthenticated
+                {(signedIn
                   ? ([
                       { label: 'Your dashboard', href: '/(tabs)/home' },
                       { label: 'Settings', href: '/(tabs)/settings' },
@@ -327,7 +335,7 @@ export default function IndexScreen() {
           </View>
           <View style={{ width: '100%', maxWidth: 1240, alignSelf: 'center', paddingHorizontal: wide ? 40 : 20, paddingBottom: 24 }}>
             <View style={{ height: 1, backgroundColor: colors.line, marginBottom: 14 }} />
-            <Text style={[type.small, { color: colors.mutedLight, fontSize: 10 }]}>© {new Date().getFullYear()} TachiReel. Made for softer days.</Text>
+            <Text style={[type.small, { color: colors.mutedLight, fontSize: 10 }]}>© {hydrated ? `${new Date().getFullYear()} ` : ''}TachiReel. Made for softer days.</Text>
           </View>
         </View>
       </ScrollView>

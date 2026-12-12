@@ -7,6 +7,7 @@ import { SemanticHeading } from '../SemanticHeading';
 import { useTheme } from '../../theme/theme';
 import { HeroScene } from './HeroScene';
 import { HERO } from './heroTheme';
+import { useHydrated } from '../../hooks/useHydrated';
 
 type HeroSectionProps = {
   wide: boolean;
@@ -23,8 +24,9 @@ type HeroSectionProps = {
  */
 export function HeroSection({ wide, isAuthenticated = false }: HeroSectionProps) {
   const { type } = useTheme();
+  const hydrated = useHydrated();
   const { height } = useWindowDimensions();
-  const shortViewport = height > 0 && height < 820;
+  const shortViewport = hydrated && height > 0 && height < 820;
 
   return (
     <LinearGradient
