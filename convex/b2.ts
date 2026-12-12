@@ -185,16 +185,51 @@ export const confirmUpload = action({
     if (!upload?.object_key) throw new ConvexError("MEDIA_UPLOAD_EXPIRED");
 
     const config = b2Config();
-    const head = await awsFor(config).fetch(objectUrl(config, upload.object_key), {
-      method: "HEAD",
-    });
-    if (!head.ok) throw new ConvexError("MEDIA_UPLOAD_NOT_FOUND");
-
-    const size = Number(head.headers.get("content-length") ?? 0);
-    if (!Number.isFinite(size) || size <= 0 || size > maxBytesForBucket(upload.bucket)) {
+    const objectKey = upload.object_key;
+    // Retry HEAD 3× with backoff in case B2 has eventual consistency after PUT.
+    let headOk = false;
+    let size: number | null = null;
+    let storedType = "";
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+      try {
+        const h = await awsFor(config).fetch(objectUrl(config, objectKey), { method: "HEAD" });
+        if (h.ok) {
+          headOk = true;
+          size = Number(h.headers.get("content-length") ?? 0);
+          storedType = (h.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+          break;
+        }
+        // 403 on HEAD can happen when the bucket ACL blocks HEAD but allows GET;
+        // fall through to the GET-range check below.
+        if (h.status !== 403) throw new Error(`HEAD ${h.status}`);
+      } catch (e) {
+        console.error(`HEAD attempt ${attempt + 1} error:`, e);
+      }
+    }
+    // If HEAD never succeeded, try a partial GET to fetch size / content-type.
+    if (!headOk) {
+      try {
+        const get = await awsFor(config).fetch(objectUrl(config, objectKey), {
+          method: "GET",
+          headers: { "Range": "bytes=0-0" },
+        });
+        if (get.status === 206) {
+          headOk = true;
+          size = Number(get.headers.get("content-length") ?? 0);
+          storedType = (get.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+        } else if (get.status === 403) {
+          throw new ConvexError("MEDIA_UPLOAD_NOT_FOUND");
+        } else {
+          throw new ConvexError("MEDIA_UPLOAD_NOT_FOUND");
+        }
+      } catch (e) {
+        throw new ConvexError("MEDIA_UPLOAD_NOT_FOUND");
+      }
+    }
+    if (size == null || !Number.isFinite(size) || size <= 0 || size > maxBytesForBucket(upload.bucket)) {
       throw new ConvexError("MEDIA_TOO_LARGE");
     }
-    const storedType = (head.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
     if (storedType && storedType !== upload.content_type) {
       throw new ConvexError("MEDIA_TYPE_MISMATCH");
     }
