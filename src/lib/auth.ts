@@ -5,6 +5,17 @@
 
 import { clearSession, saveSession } from './backend';
 import { PasswordUpdateError } from './signup-validation';
+import {
+  createLocalAccount,
+  findLocalAccount,
+  getActiveLocalAccount,
+  isLocalUsernameTaken,
+  localProfile,
+  localSessionToken,
+  setActiveLocalAccount,
+  verifyLocalLogin,
+  type LocalAccount,
+} from './local-accounts';
 
 const API_BASE = (process.env.EXPO_PUBLIC_API_URL ?? '').trim().replace(/\/+$/, '');
 const API_PREFIX = '/api/v1';
@@ -60,6 +71,30 @@ export type AccountUser = {
 
 type SessionPayload = { token: string; user: AccountUser };
 
+/** A local device account, shaped like the user the backend returns. */
+function accountUser(account: LocalAccount): AccountUser {
+  const profile = localProfile(account);
+  return {
+    id: profile.id,
+    username: profile.username,
+    display_name: profile.display_name,
+    email: profile.email,
+    avatar_url: profile.avatar_url,
+    account_status: profile.account_status,
+  };
+}
+
+async function startLocalSession(account: LocalAccount): Promise<AccountUser> {
+  await setActiveLocalAccount(account);
+  await saveSession(localSessionToken(account));
+  return accountUser(account);
+}
+
+/** A fetch that never reached the server (offline, wrong host, server down). */
+function isNetworkFailure(error: unknown): boolean {
+  return !(error && typeof error === 'object' && 'code' in error);
+}
+
 export type SignUpInput = {
   email: string;
   password: string;
@@ -68,16 +103,55 @@ export type SignUpInput = {
   dateOfBirth: string;
 };
 
+const BACKEND_UNREACHABLE = 'Could not reach the TachiReel server. Check that the backend is running and that this phone is on the same Wi-Fi.';
+
 export async function createAccount(input: SignUpInput): Promise<AccountUser> {
-  const data = await post<SessionPayload>('/auth/register', input);
-  await saveSession(data.token);
-  return data.user;
+  if (API_BASE) {
+    try {
+      const data = await post<SessionPayload>('/auth/register', input);
+      await saveSession(data.token);
+      return data.user;
+    } catch (error) {
+      // A real server answer (bad input, taken email) is shown as it is.
+      if (!isNetworkFailure(error)) throw error;
+      // Never create a device-only account that cannot reach the feed.
+      throw Object.assign(new Error(BACKEND_UNREACHABLE), { code: 'NETWORK_ERROR' });
+    }
+  }
+  const account = await createLocalAccount(input);
+  return startLocalSession(account);
 }
 
 export async function signInWithPassword(email: string, password: string): Promise<AccountUser> {
-  const data = await post<SessionPayload>('/auth/login', { email, password });
-  await saveSession(data.token);
-  return data.user;
+  if (API_BASE) {
+    try {
+      const data = await post<SessionPayload>('/auth/login', { email, password });
+      await setActiveLocalAccount(null);
+      await saveSession(data.token);
+      return data.user;
+    } catch (error) {
+      if (!isNetworkFailure(error)) throw error;
+      throw Object.assign(new Error(BACKEND_UNREACHABLE), { code: 'NETWORK_ERROR' });
+    }
+  }
+
+  const local = await verifyLocalLogin(email, password);
+  if (local) return startLocalSession(local);
+
+  if (await findLocalAccount(email)) {
+    throw Object.assign(new Error('That email and password combination is not recognised.'), {
+      code: 'INVALID_CREDENTIALS',
+    });
+  }
+
+  if (!API_BASE) {
+    throw Object.assign(new Error('Set EXPO_PUBLIC_API_URL in .env so the app can reach its backend.'), {
+      code: 'NO_BACKEND',
+    });
+  }
+  throw Object.assign(new Error('Could not reach the server. Check that the backend is running.'), {
+    code: 'NETWORK_ERROR',
+  });
 }
 
 export async function signOutAccount(): Promise<void> {
@@ -87,16 +161,27 @@ export async function signOutAccount(): Promise<void> {
   } catch {
     // The token is stateless; a failed logout call must not block sign-out.
   }
+  await setActiveLocalAccount(null);
   await clearSession();
 }
 
 export async function checkUsername(username: string): Promise<{ available: boolean; reason?: string }> {
-  if (!API_BASE) return { available: false, reason: 'invalid' };
-  const response = await fetch(
-    `${API_BASE}${API_PREFIX}/auth/username-available?username=${encodeURIComponent(username)}`,
-  );
-  const payload = (await response.json()) as { data?: { available: boolean; reason?: string } };
-  return payload.data ?? { available: false, reason: 'invalid' };
+  if (await isLocalUsernameTaken(username)) return { available: false, reason: 'taken' };
+  if (!API_BASE) return { available: true };
+  try {
+    const response = await fetch(
+      `${API_BASE}${API_PREFIX}/auth/username-available?username=${encodeURIComponent(username)}`,
+    );
+    const payload = (await response.json()) as { data?: { available: boolean; reason?: string } };
+    return payload.data ?? { available: false, reason: 'invalid' };
+  } catch {
+    return { available: true };
+  }
+}
+
+/** The device account that is signed in, if any. */
+export function activeLocalAccount(): Promise<LocalAccount | null> {
+  return getActiveLocalAccount();
 }
 
 export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {

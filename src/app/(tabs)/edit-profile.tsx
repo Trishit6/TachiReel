@@ -111,7 +111,7 @@ export default function EditProfileScreen() {
     }
 
     if (isDemoMode) {
-      setNotice({ tone: 'success', text: 'Preview mode: your edits are validated but need a connected Convex project to save.' });
+      setNotice({ tone: 'success', text: 'Preview mode: your edits are validated but need a running backend to save.' });
       return;
     }
     const client = backend;

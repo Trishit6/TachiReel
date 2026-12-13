@@ -87,7 +87,7 @@ export default function InboxScreen() {
       return;
     }
     const client = backend;
-    if (!client) throw new Error('Connect your Convex project to load messages.');
+    if (!client) throw new Error('Connect the TachiReel backend to load messages.');
     if (!userId) throw new Error('Log in to see your messages.');
     const rows = await fetchConversations(client, userId);
     setConversations(rows);

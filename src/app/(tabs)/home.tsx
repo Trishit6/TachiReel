@@ -88,7 +88,7 @@ export default function HomeScreen() {
     }
 
     const client = backend;
-    if (!client) throw new Error('Connect your Convex project to load the live feed.');
+    if (!client) throw new Error('Connect the TachiReel backend to load the live feed.');
     if (!userId) throw new Error('Log in to see your feed.');
 
     const [feed, people, suggestions] = await Promise.all([
@@ -522,7 +522,7 @@ export default function HomeScreen() {
 
       {isDemo ? (
         <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, textAlign: 'center' }]}>
-          Preview mode uses sample content. Connect Convex for live data.
+          Preview mode uses sample content. Start the backend for live data.
         </Text>
       ) : null}
     </View>

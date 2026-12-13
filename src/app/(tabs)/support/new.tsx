@@ -74,7 +74,7 @@ export default function NewSupportTicketScreen() {
       return;
     }
     if (!canUseBackend || !backend || !userId) {
-      setError('Tickets need a connected Convex project. You are currently in Preview mode.');
+      setError('Tickets need a running backend. You are currently in Preview mode.');
       return;
     }
 
@@ -112,7 +112,7 @@ export default function NewSupportTicketScreen() {
       />
 
       {isDemoMode ? (
-        <Notice tone="info" text="Preview mode: this form is ready, but tickets are not stored until Convex is connected and the support schema is applied." />
+        <Notice tone="info" text="Preview mode: this form is ready, but tickets are not stored until the backend is running." />
       ) : null}
       {error ? <Notice tone="error" text={error} /> : null}
 

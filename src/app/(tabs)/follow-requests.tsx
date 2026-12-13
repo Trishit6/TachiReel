@@ -48,7 +48,7 @@ export default function FollowRequestsScreen() {
       setError(null);
       return;
     }
-    if (!backend) throw new Error('Connect your Convex project to manage follow requests.');
+    if (!backend) throw new Error('Connect the TachiReel backend to manage follow requests.');
     if (!userId) throw new Error('Log in to manage follow requests.');
     const [requestRows, followerRows] = await Promise.all([
       fetchFollowRequests(backend),
@@ -173,7 +173,7 @@ export default function FollowRequestsScreen() {
           <EmptyState
             icon="lock"
             title="Preview mode has no follow requests."
-            description="Connect Convex and sign in to review real requests, accept followers, and manage your circle."
+            description="Start the backend and sign in to review real requests, accept followers, and manage your circle."
           />
         </ClayCard>
       ) : tab === 'requests' ? (

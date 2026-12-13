@@ -35,6 +35,6 @@
     "zod": "^3.22.0"
   },
   "dependencies": {
-    "drizzle-orm": "^0.30.10"
+    "drizzle-orm": "^0.38.0"
   }
 }

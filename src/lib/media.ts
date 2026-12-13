@@ -584,7 +584,7 @@ function flushAvatarQueue(): void {
     }
     return;
   }
-  // Convex accepts a large batch per query; keep chunks bounded anyway.
+  // The backend accepts a large batch per query; keep chunks bounded anyway.
   for (let start = 0; start < ids.length; start += 50) {
     const batch = ids.slice(start, start + 50);
     void client

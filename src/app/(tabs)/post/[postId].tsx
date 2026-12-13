@@ -50,7 +50,7 @@ export default function PostDetailScreen() {
       return;
     }
     const client = backend;
-    if (!client) throw new Error('Connect your Convex project to open posts.');
+    if (!client) throw new Error('Connect the TachiReel backend to open posts.');
     if (!userId) throw new Error('Log in to open posts.');
 
     const row = (await client.query(api.posts.byId, { id: postId as Id<'posts'> })) as {

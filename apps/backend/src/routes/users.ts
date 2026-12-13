@@ -175,6 +175,113 @@ router.post('/me/avatar', asyncHandler(async (req: AuthenticatedRequest, res) =>
   });
 }));
 
+// PATCH /users/me/avatar - Point the profile at an already uploaded avatar.
+router.patch('/me/avatar', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const db = req.db!;
+  const userId = req.auth!.userId;
+  const key = typeof req.body?.key === 'string' ? req.body.key : '';
+
+  if (!key.startsWith('avatars/')) {
+    return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Choose an uploaded profile picture.' } });
+  }
+
+  const [current] = await db.select().from(schema.users).where(eq(schema.users.clerkUserId, userId)).limit(1);
+  if (!current) {
+    return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'User not found' } });
+  }
+
+  const [upload] = await db.select().from(schema.mediaUploads)
+    .where(and(eq(schema.mediaUploads.objectKey, key), eq(schema.mediaUploads.userId, current.id)))
+    .limit(1);
+  if (!upload) {
+    return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Upload not found' } });
+  }
+
+  await db.update(schema.users)
+    .set({ avatarUrl: upload.objectKey, avatarStorageId: upload.objectKey, updatedAt: Date.now() })
+    .where(eq(schema.users.id, current.id));
+
+  const [updated] = await db.select().from(schema.users).where(eq(schema.users.id, current.id)).limit(1);
+  res.json({ success: true, data: updated });
+}));
+
+// GET /users/me/followers - the caller's followers
+router.get('/me/followers', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const db = req.db!;
+  const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
+  const userId = currentUser[0]?.id;
+  const limit = Math.min(Number(req.query.limit) || 100, 200);
+
+  const rows = await db
+    .select({ user: schema.users, followedAt: schema.follows.createdAt })
+    .from(schema.follows)
+    .innerJoin(schema.users, eq(schema.follows.followerId, schema.users.id))
+    .where(and(eq(schema.follows.followedId, userId!), eq(schema.follows.status, 'accepted')))
+    .orderBy(desc(schema.follows.createdAt))
+    .limit(limit);
+
+  res.json({ success: true, data: rows.map((row) => ({ ...row.user, createdAt: row.followedAt })) });
+}));
+
+// DELETE /users/me/followers/:followerId - remove one of your followers
+router.delete('/me/followers/:followerId', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const db = req.db!;
+  const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
+  const userId = currentUser[0]?.id;
+
+  await db.delete(schema.follows).where(
+    and(eq(schema.follows.followerId, req.params.followerId), eq(schema.follows.followedId, userId!)),
+  );
+
+  res.json({ success: true, data: { removed: true } });
+}));
+
+// GET /users/me/playback-prefs
+router.get('/me/playback-prefs', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const db = req.db!;
+  const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
+  const userId = currentUser[0]?.id;
+
+  const [row] = await db.select().from(schema.userSettings).where(eq(schema.userSettings.userId, userId!)).limit(1);
+  let prefs: Record<string, unknown> = {};
+  if (row?.playbackPrefs) {
+    try {
+      prefs = JSON.parse(row.playbackPrefs) as Record<string, unknown>;
+    } catch {
+      prefs = {};
+    }
+  }
+  res.json({ success: true, data: prefs });
+}));
+
+// GET /users/me/deletion-request
+router.get('/me/deletion-request', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const db = req.db!;
+  const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
+  const userId = currentUser[0]?.id;
+
+  const [row] = await db.select().from(schema.deletionRequests)
+    .where(and(eq(schema.deletionRequests.userId, userId!), eq(schema.deletionRequests.cancelled, false)))
+    .limit(1);
+
+  res.json({ success: true, data: row ? { id: row.id, due_at: new Date(row.dueAt).toISOString(), reason: row.reason ?? '', cancelled: false } : null });
+}));
+
+// POST /users/me/deactivate and /reactivate
+router.post('/me/deactivate', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const db = req.db!;
+  const userId = req.auth!.userId;
+  await db.update(schema.users).set({ accountStatus: 'deactivated', updatedAt: Date.now() }).where(eq(schema.users.clerkUserId, userId));
+  res.json({ success: true, data: { account_status: 'deactivated' } });
+}));
+
+router.post('/me/reactivate', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const db = req.db!;
+  const userId = req.auth!.userId;
+  await db.update(schema.users).set({ accountStatus: 'active', updatedAt: Date.now() }).where(eq(schema.users.clerkUserId, userId));
+  res.json({ success: true, data: { account_status: 'active' } });
+}));
+
 // DELETE /users/me - Delete account (requires confirmation)
 router.delete('/me', asyncHandler(async (req: AuthenticatedRequest, res) => {
   const db = req.db!;
@@ -366,6 +473,33 @@ router.delete('/:userId/block', asyncHandler(async (req: AuthenticatedRequest, r
   await db.delete(schema.blocks).where(and(eq(schema.blocks.blockerId, blockerId), eq(schema.blocks.blockedId, blockedId)));
 
   res.json({ success: true, data: { unblocked: true } });
+}));
+
+// POST /users/:userId/report - Report a user
+router.post('/:userId/report', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const db = req.db!;
+  const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
+  const reporterId = currentUser[0]?.id;
+  const { kind = 'user', category = 'other', details = '' } = req.body ?? {};
+
+  if (!reporterId) {
+    return res.status(401).json({ success: false, error: { code: 'UNAUTHENTICATED', message: 'Authentication required' } });
+  }
+
+  const reportId = randomUUID();
+  await db.insert(schema.reports).values({
+    id: reportId,
+    reporterId,
+    kind,
+    targetId: req.params.userId,
+    category,
+    details,
+    status: 'open',
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  });
+
+  res.status(201).json({ success: true, data: { id: reportId } });
 }));
 
 // GET /users/:userId/followers

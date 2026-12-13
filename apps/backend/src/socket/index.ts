@@ -4,7 +4,7 @@
  */
 
 import { Server } from 'socket.io';
-import { createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';
+import { jwtVerify, type JWTPayload } from 'jose';
 import { config } from '../config';
 import { getDb } from '../db';
 import * as schema from '@tachireel/shared/db';
@@ -13,7 +13,8 @@ import { randomUUID } from 'crypto';
 import type { ServerToClientEvents, ClientToServerEvents, InterServerEvents, SocketData } from '@tachireel/shared/socket';
 import { createNotification } from '../routes/notifications';
 
-const JWKS = createRemoteJWKSet(new URL(config.clerk.jwksUrl));
+/** Same secret the REST API signs its session tokens with. */
+const JWT_SECRET = new TextEncoder().encode(config.jwt.secret);
 
 // In-memory presence tracking (use Redis in production for multi-instance)
 const userSockets = new Map<string, Set<AuthenticatedSocket>>();
@@ -28,13 +29,10 @@ export function initializeSocket(io: Server<ClientToServerEvents, ServerToClient
         return next(new Error('Authentication required'));
       }
 
-      const { payload } = await jwtVerify(token, JWKS, {
-        issuer: config.clerk.issuerUrl,
-        audience: config.clerk.authorizedParties.length > 0 ? config.clerk.authorizedParties : undefined,
-      });
+      const { payload } = await jwtVerify(token, JWT_SECRET);
 
       const userId = payload.sub as string;
-      const sessionId = payload.sid as string;
+      const sessionId = String(payload.jti ?? payload.sid ?? '');
 
       if (!userId || !sessionId) {
         return next(new Error('Invalid token claims'));

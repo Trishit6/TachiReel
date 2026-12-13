@@ -1,18 +1,28 @@
 /**
- * Media upload routes.
- * Handles presigned URLs and direct uploads for local storage.
+ * Media routes for the local file storage.
+ *
+ * Upload flow used by the app:
+ *   POST /media/upload-url  -> { uploadUrl, uploadId, objectKey }
+ *   PUT  <uploadUrl>        -> raw bytes, answered with { objectKey, contentType, size }
+ *   POST /media/confirm     -> { objectKey, contentType, size }
+ *
+ * Reads go through POST /media/urls (a map of object key -> absolute URL) and
+ * GET /media/file?key=... (the signed bytes). URLs are built from the request
+ * host, so a phone on the LAN gets `http://<pc-ip>:3000/...` automatically.
  */
 
-import { Router } from 'express';
+import { Router, raw } from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '../middleware/error';
 import type { AuthenticatedRequest } from '../types';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, inArray } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
+import { createHmac } from 'crypto';
 import * as schema from '@tachireel/shared/db';
 import { config } from '../config';
-import { storeUpload, deleteFile, getMaxSizeForBucket, isAllowedMimeType, MediaBucket, StoredFile } from '../services/storage';
+import { storeUpload, deleteFile, getMaxSizeForBucket, isAllowedMimeType, MediaBucket } from '../services/storage';
 import * as fs from 'fs';
+import * as path from 'path';
 
 const router = Router();
 
@@ -22,7 +32,26 @@ const createUploadUrlSchema = z.object({
   size: z.number().positive(),
 });
 
-// POST /media/upload-url - Get direct upload info (for local storage, we return a session ID)
+/** Absolute prefix for this API, taken from the request so LAN clients work. */
+function apiBase(req: AuthenticatedRequest): string {
+  const host = req.get('host');
+  return `${req.protocol}://${host}${config.apiPrefix}`;
+}
+
+function sign(key: string, expiry: number): string {
+  return createHmac('sha256', config.jwt.secret).update(`${key}:${expiry}`).digest('hex');
+}
+
+function signedFileUrl(req: AuthenticatedRequest, key: string): string {
+  const expiry = Date.now() + 60 * 60 * 1000;
+  return `${apiBase(req)}/media/file?key=${encodeURIComponent(key)}&t=${expiry}&s=${sign(key, expiry)}`;
+}
+
+function isExternalUrl(value: string): boolean {
+  return /^https?:\/\//i.test(value);
+}
+
+// POST /media/upload-url - Reserve an upload slot and return where to PUT the bytes.
 router.post('/upload-url', asyncHandler(async (req: AuthenticatedRequest, res) => {
   const db = req.db!;
   const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
@@ -31,17 +60,14 @@ router.post('/upload-url', asyncHandler(async (req: AuthenticatedRequest, res) =
   const data = createUploadUrlSchema.parse(req.body);
   const { bucket, contentType, size } = data;
 
-  // Validate
   const maxSize = getMaxSizeForBucket(bucket);
   if (size > maxSize) {
     return res.status(400).json({ success: false, error: { code: 'TOO_LARGE', message: `File size exceeds ${maxSize} bytes` } });
   }
-
   if (!isAllowedMimeType(bucket, contentType)) {
     return res.status(400).json({ success: false, error: { code: 'INVALID_TYPE', message: `File type ${contentType} not allowed for ${bucket}` } });
   }
 
-  // Create upload record
   const uploadId = randomUUID();
   const ext = getExtensionFromMimeType(contentType);
   const objectKey = `${getBucketDir(bucket)}/${userId}/${uploadId}.${ext}`;
@@ -51,21 +77,17 @@ router.post('/upload-url', asyncHandler(async (req: AuthenticatedRequest, res) =
     userId: userId!,
     bucket,
     contentType,
-    expiresAt: Date.now() + 15 * 60 * 1000, // 15 minutes
+    expiresAt: Date.now() + 15 * 60 * 1000,
     provider: 'local',
     objectKey,
     size,
     createdAt: Date.now(),
   });
 
-  // For local storage, we return the upload endpoint directly
-  // Client will POST the file to /media/upload/:uploadId
-  const uploadUrl = `${config.app.url}/api/v1/media/upload/${uploadId}`;
-
   res.json({
     success: true,
     data: {
-      uploadUrl,
+      uploadUrl: `${apiBase(req)}/media/upload/${uploadId}`,
       uploadId,
       objectKey,
       expiresAt: Date.now() + 15 * 60 * 1000,
@@ -73,219 +95,162 @@ router.post('/upload-url', asyncHandler(async (req: AuthenticatedRequest, res) =
   });
 }));
 
-// POST /media/upload/:uploadId - Direct file upload
-router.post('/upload/:uploadId', asyncHandler(async (req: AuthenticatedRequest, res) => {
-  const db = req.db!;
-  const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
-  const userId = currentUser[0]?.id;
+// PUT /media/upload/:uploadId - Raw body upload (the client sends the file bytes).
+router.put(
+  '/upload/:uploadId',
+  raw({ type: () => true, limit: config.storage.maxFileSize }),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const db = req.db!;
+    const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
+    const userId = currentUser[0]?.id;
+    const uploadId = req.params.uploadId;
 
-  const uploadId = req.params.uploadId;
+    const [upload] = await db.select().from(schema.mediaUploads).where(and(eq(schema.mediaUploads.id, uploadId), eq(schema.mediaUploads.userId, userId!))).limit(1);
+    if (!upload) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Upload session not found' } });
+    }
+    if (upload.expiresAt < Date.now()) {
+      return res.status(410).json({ success: false, error: { code: 'EXPIRED', message: 'Upload session expired' } });
+    }
 
-  // Get upload record
-  const [upload] = await db.select().from(schema.mediaUploads).where(and(eq(schema.mediaUploads.id, uploadId), eq(schema.mediaUploads.userId, userId!))).limit(1);
-  if (!upload) {
-    return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Upload session not found' } });
-  }
+    const body = req.body as Buffer | undefined;
+    if (!body || !Buffer.isBuffer(body) || body.length === 0) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'No file uploaded' } });
+    }
 
-  if (upload.expiresAt < Date.now()) {
-    return res.status(410).json({ success: false, error: { code: 'EXPIRED', message: 'Upload session expired' } });
-  }
-
-  // Parse multipart
-  const busboy = (await import('busboy')).default;
-  const bb = busboy({ headers: req.headers, limits: { fileSize: upload.size } });
-
-  return new Promise((resolve, reject) => {
-    let fileBuffer: Buffer | null = null;
-
-    bb.on('file', (_name, file, info) => {
-      const chunks: Buffer[] = [];
-      file.on('data', (chunk) => chunks.push(chunk));
-      file.on('end', () => {
-        fileBuffer = Buffer.concat(chunks);
+    try {
+      const stored = await storeUpload(body, {
+        bucket: upload.bucket as MediaBucket,
+        userId: userId!,
+        mimeType: upload.contentType,
       });
-    });
 
-    bb.on('finish', async () => {
-      if (!fileBuffer) {
-        res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'No file uploaded' } });
-        resolve();
-        return;
+      const [previous] = await db.select({ objectKey: schema.mediaUploads.objectKey }).from(schema.mediaUploads).where(eq(schema.mediaUploads.id, uploadId)).limit(1);
+      if (previous?.objectKey && previous.objectKey !== stored.objectKey) {
+        await deleteFile(previous.objectKey).catch(() => undefined);
       }
 
-      if (fileBuffer.length !== upload.size) {
-        res.status(400).json({ success: false, error: { code: 'SIZE_MISMATCH', message: 'File size mismatch' } });
-        resolve();
-        return;
-      }
+      await db.update(schema.mediaUploads).set({
+        confirmedAt: Date.now(),
+        objectKey: stored.objectKey,
+        size: stored.size,
+      }).where(eq(schema.mediaUploads.id, uploadId));
 
-      try {
-        // Store file
-        const stored = await storeUpload(fileBuffer, {
-          bucket: upload.bucket,
-          userId: userId!,
-          mimeType: upload.contentType,
-        });
-
-        // Update upload record
-        await db.update(schema.mediaUploads).set({
-          confirmedAt: Date.now(),
+      res.json({
+        success: true,
+        data: {
           objectKey: stored.objectKey,
+          contentType: stored.mimeType,
           size: stored.size,
-        }).where(eq(schema.mediaUploads.id, uploadId));
+        },
+      });
+    } catch (error) {
+      console.error('Upload failed:', error);
+      res.status(500).json({ success: false, error: { code: 'UPLOAD_FAILED', message: 'Failed to store file' } });
+    }
+  }),
+);
 
-        res.json({
-          success: true,
-          data: {
-            objectKey: stored.objectKey,
-            contentType: stored.mimeType,
-            size: stored.size,
-          },
-        });
-      } catch (error) {
-        console.error('Upload failed:', error);
-        res.status(500).json({ success: false, error: { code: 'UPLOAD_FAILED', message: 'Failed to store file' } });
-      }
-      resolve();
-    });
-
-    bb.on('error', reject);
-    req.pipe(bb);
-  });
-}));
-
-// POST /media/confirm - Confirm upload (for compatibility with B2 flow)
+// POST /media/confirm - Confirm an upload and read back its object key.
 router.post('/confirm', asyncHandler(async (req: AuthenticatedRequest, res) => {
   const db = req.db!;
   const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
   const userId = currentUser[0]?.id;
-
   const { uploadId } = req.body;
 
   const [upload] = await db.select().from(schema.mediaUploads).where(and(eq(schema.mediaUploads.id, uploadId), eq(schema.mediaUploads.userId, userId!))).limit(1);
   if (!upload) {
     return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Upload not found' } });
   }
-
   if (!upload.confirmedAt) {
     return res.status(400).json({ success: false, error: { code: 'NOT_CONFIRMED', message: 'Upload not yet confirmed' } });
   }
 
   res.json({
     success: true,
-    data: {
-      objectKey: upload.objectKey,
-      contentType: upload.contentType,
-      size: upload.size,
-    },
+    data: { objectKey: upload.objectKey, contentType: upload.contentType, size: upload.size },
   });
 }));
 
-// GET /media/:storageId - Get signed URL for private media
-router.get('/:storageId', asyncHandler(async (req: AuthenticatedRequest, res) => {
-  const db = req.db!;
-  const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
-  const userId = currentUser[0]?.id;
-
-  const storageId = req.params.storageId;
-
-  // Check if user has access to this media
-  const [upload] = await db.select().from(schema.mediaUploads).where(eq(schema.mediaUploads.objectKey, storageId)).limit(1);
-  if (!upload) {
-    return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Media not found' } });
-  }
-
-  // For avatars, allow public access
-  const isAvatar = storageId.startsWith('avatars/');
-  if (!isAvatar && upload.userId !== userId) {
-    // Check if referenced in a post the user can see
-    const [post] = await db.select().from(schema.posts).where(eq(schema.posts.mediaStorageId, storageId)).limit(1);
-    if (post) {
-      if (post.visibility === 'private' && post.authorId !== userId) {
-        return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Private post' } });
-      }
-      if (post.visibility === 'followers' && post.authorId !== userId) {
-        if (userId) {
-          const [follow] = await db.select().from(schema.follows).where(and(eq(schema.follows.followerId, userId), eq(schema.follows.followedId, post.authorId), eq(schema.follows.status, 'accepted'))).limit(1);
-          if (!follow) {
-            return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Followers only' } });
-          }
-        } else {
-          return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Followers only' } });
-        }
-      }
-    } else {
-      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Not authorized' } });
+// POST /media/urls - Resolve a list of object keys to displayable URLs.
+router.post('/urls', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const ids = Array.isArray(req.body?.storageIds) ? (req.body.storageIds as string[]) : [];
+  const map: Record<string, string | null> = {};
+  for (const id of ids) {
+    if (!id) {
+      map[id] = null;
+      continue;
     }
+    map[id] = isExternalUrl(id) ? id : signedFileUrl(req, id);
   }
-
-  // Generate signed URL (valid for 1 minute)
-  const signedUrl = `${config.app.url}/api/v1/media/serve/${storageId}?t=${Date.now() + 60000}&s=${generateSignature(storageId, Date.now() + 60000)}`;
-
-  res.json({ success: true, data: { url: signedUrl, expiresAt: Date.now() + 60000 } });
+  res.json({ success: true, data: map });
 }));
 
-// GET /media/serve/:storageId - Serve file with signature verification
-router.get('/serve/:storageId', asyncHandler(async (req, res) => {
-  const storageId = req.params.storageId;
-  const t = req.query.t;
-  const s = req.query.s;
+// GET /media/file?key=... - Serve the bytes of a signed object key.
+router.get('/file', asyncHandler(async (req, res) => {
+  const key = typeof req.query.key === 'string' ? req.query.key : '';
+  const expiry = Number(req.query.t);
+  const signature = typeof req.query.s === 'string' ? req.query.s : '';
 
-  if (!t || !s) {
+  if (!key || !expiry || !signature) {
     return res.status(401).json({ success: false, error: { code: 'UNAUTHORIZED', message: 'Missing signature' } });
   }
-
-  const expiry = Number(t);
   if (Date.now() > expiry) {
     return res.status(410).json({ success: false, error: { code: 'EXPIRED', message: 'URL expired' } });
   }
-
-  const expectedSignature = generateSignature(storageId, expiry);
-  if (s !== expectedSignature) {
+  if (signature !== sign(key, expiry)) {
     return res.status(403).json({ success: false, error: { code: 'INVALID_SIGNATURE', message: 'Invalid signature' } });
   }
 
-  // Serve file
-  const filePath = `${config.storage.uploadDir}/${storageId}`;
-  if (!fs.existsSync(filePath)) {
+  const filePath = path.resolve(config.storage.uploadDir, key);
+  const root = path.resolve(config.storage.uploadDir);
+  if (!filePath.startsWith(root) || !fs.existsSync(filePath)) {
     return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'File not found' } });
   }
 
-  // Get mime type from upload record or infer from extension
-  const db = req.db!;
-  const [upload] = await db.select().from(schema.mediaUploads).where(eq(schema.mediaUploads.objectKey, storageId)).limit(1);
-  const mimeType = upload?.contentType || getMimeTypeFromExtension(storageId);
+  const db = req.db as AuthenticatedRequest['db'];
+  let mimeType = getMimeTypeFromExtension(key);
+  if (db) {
+    const [upload] = await db.select({ contentType: schema.mediaUploads.contentType }).from(schema.mediaUploads).where(eq(schema.mediaUploads.objectKey, key)).limit(1);
+    if (upload?.contentType) mimeType = upload.contentType;
+  }
 
   res.setHeader('Content-Type', mimeType);
   res.setHeader('Cache-Control', 'public, max-age=3600');
-
-  const stream = fs.createReadStream(filePath);
-  stream.pipe(res);
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  fs.createReadStream(filePath).pipe(res);
 }));
 
-// DELETE /media/:storageId - Delete uploaded file
-router.delete('/:storageId', asyncHandler(async (req: AuthenticatedRequest, res) => {
+// GET /media/:storageId - Legacy single-key lookup. Accepts a key with slashes.
+router.get('/*', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const storageId = decodeURIComponent(req.path.replace(/^\//, ''));
+  if (!storageId) {
+    return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Missing storage id' } });
+  }
+  res.json({ success: true, data: { url: isExternalUrl(storageId) ? storageId : signedFileUrl(req, storageId) } });
+}));
+
+// DELETE /media/:storageId - Delete an unused uploaded file.
+router.delete('/*', asyncHandler(async (req: AuthenticatedRequest, res) => {
   const db = req.db!;
   const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
   const userId = currentUser[0]?.id;
-
-  const storageId = req.params.storageId;
+  const storageId = decodeURIComponent(req.path.replace(/^\//, ''));
 
   const [upload] = await db.select().from(schema.mediaUploads).where(and(eq(schema.mediaUploads.objectKey, storageId), eq(schema.mediaUploads.userId, userId!))).limit(1);
   if (!upload) {
     return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Media not found' } });
   }
 
-  // Check if in use
-  const [postRef] = await db.select().from(schema.posts).where(eq(schema.posts.mediaStorageId, storageId)).limit(1);
-  const [avatarRef] = await db.select().from(schema.users).where(eq(schema.users.avatarStorageId, storageId)).limit(1);
-
+  const [postRef] = await db.select({ id: schema.posts.id }).from(schema.posts).where(eq(schema.posts.mediaStorageId, storageId)).limit(1);
+  const [avatarRef] = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.avatarStorageId, storageId)).limit(1);
   if (postRef || avatarRef) {
     return res.status(409).json({ success: false, error: { code: 'IN_USE', message: 'Media is still in use' } });
   }
 
   await deleteFile(storageId);
-  await db.delete(schema.mediaUploads).where(eq(schema.mediaUploads.id, upload.id));
+  await db.delete(schema.mediaUploads).where(inArray(schema.mediaUploads.id, [upload.id]));
 
   res.json({ success: true, data: { deleted: true } });
 }));
@@ -315,8 +280,8 @@ function getExtensionFromMimeType(mimeType: string): string {
   return map[mimeType] || 'bin';
 }
 
-function getMimeTypeFromExtension(path: string): string {
-  const ext = path.split('.').pop()?.toLowerCase();
+function getMimeTypeFromExtension(file: string): string {
+  const ext = file.split('.').pop()?.toLowerCase();
   const map: Record<string, string> = {
     jpg: 'image/jpeg',
     jpeg: 'image/jpeg',
@@ -331,13 +296,6 @@ function getMimeTypeFromExtension(path: string): string {
     txt: 'text/plain',
   };
   return map[ext || ''] || 'application/octet-stream';
-}
-
-function generateSignature(storageId: string, expiry: number): string {
-  // Simple HMAC-like signature for demo - use proper crypto in production
-  const crypto = require('crypto');
-  const secret = config.storage.uploadDir; // Use a proper secret in production
-  return crypto.createHmac('sha256', secret).update(`${storageId}:${expiry}`).digest('hex');
 }
 
 export { router as mediaRoutes };

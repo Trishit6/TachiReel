@@ -67,7 +67,7 @@ export function FollowListScreen({ mode }: { mode: Mode }) {
       setError(null);
       return;
     }
-    if (!backend) throw new Error('Connect your Convex project to view this list.');
+    if (!backend) throw new Error('Connect the TachiReel backend to view this list.');
     if (!userId) throw new Error('Log in to view this list.');
     if (!profileId) throw new Error('Missing profile.');
     const next = mode === 'followers'

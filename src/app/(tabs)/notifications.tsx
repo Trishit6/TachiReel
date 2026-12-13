@@ -123,7 +123,7 @@ export default function NotificationsScreen() {
       return;
     }
     const client = backend;
-    if (!client) throw new Error('Connect your Convex project to see notifications.');
+    if (!client) throw new Error('Connect the TachiReel backend to see notifications.');
     if (!userId) throw new Error('Log in to see notifications.');
 
     // Pending follow requests decide whether Accept/Decline are shown on a

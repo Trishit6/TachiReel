@@ -122,7 +122,7 @@ export default function SupportTicketDetailScreen() {
       <View style={{ flex: 1, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
         <SemanticHeading visuallyHidden>Support ticket</SemanticHeading>
         <ClayCard style={{ width: '100%', maxWidth: 520, padding: 12 }}>
-          <EmptyState icon="file-text" title="Tickets need a connected backend." description="Connect Convex and apply the support schema to open and read private tickets." />
+          <EmptyState icon="file-text" title="Tickets need a connected backend." description="Start the backend and apply the support schema to open and read private tickets." />
         </ClayCard>
         <View style={{ marginTop: 14 }}>
           <ClayButton label="Back to Help & Support" icon="arrow-left" onPress={() => router.push('/(tabs)/support')} />

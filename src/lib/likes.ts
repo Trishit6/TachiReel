@@ -4,7 +4,7 @@ import { asPostId } from './posts';
 export type LikeState = { liked: boolean; likeCount: number };
 
 /**
- * Idempotent like/unlike. Convex enforces one `post_likes` row per (post,user)
+ * Idempotent like/unlike. The backend enforces one `post_likes` row per (post,user)
  * pair and returns the authoritative liked state and count after the write.
  */
 export async function setPostLike(

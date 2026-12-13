@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { useRouter } from 'expo-router';
 import { useToast } from '../components/ui';
 import { backend, clearSession, hydrateSession, useAuthState } from './backend';
+import { getActiveLocalAccount, localProfile } from './local-accounts';
 import { signOutAccount } from './auth';
 import { clearLikeStates } from './like-store';
 import { clearSignedUrlCache } from './media';
@@ -28,6 +29,8 @@ type SessionValue = {
   userId: string | null;
   email: string | null;
   profile: Profile | null;
+  /** Set when the account could not be loaded, so screens never spin forever. */
+  profileError: string | null;
   isDemo: boolean;
   refresh: () => Promise<void>;
   signOut: () => Promise<void>;
@@ -43,18 +46,20 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const router = useRouter();
   const toast = useToast();
   const { token, userId, ready } = useAuthState();
-  const [loaded, setLoaded] = useState<{ token: string | null; profile: Profile | null }>({
+  const [loaded, setLoaded] = useState<{ token: string | null; profile: Profile | null; error: string | null }>({
     token: null,
     profile: null,
+    error: null,
   });
   const [signingOut, setSigningOut] = useState(false);
 
   // A profile belongs to the token it was fetched with. Reading a stale value
   // for a new token would leak the previous account's data into the UI.
   const profile = loaded.token === token ? loaded.profile : null;
+  const profileError = loaded.token === token ? loaded.error : null;
   const profileLoading = Boolean(token) && loaded.token !== token;
   const setProfile = useCallback(
-    (next: Profile | null) => setLoaded({ token, profile: next }),
+    (next: Profile | null, error: string | null = null) => setLoaded({ token, profile: next, error }),
     [token],
   );
 
@@ -63,15 +68,28 @@ export function SessionProvider({ children }: PropsWithChildren) {
   }, []);
 
   const loadProfile = useCallback(async () => {
-    if (!token || !backend) return;
+    if (!token) return;
+    if (!backend) {
+      // A device account has no backend to ask, so read it from storage.
+      return getActiveLocalAccount().then((account) => {
+        setProfile(account ? (localProfile(account) as unknown as Profile) : null);
+      });
+    }
     const client = backend;
     return client
       .query({ __name: 'users.me' }, {})
       .then((me) => {
-        setProfile((me ?? null) as Profile | null);
+        if (!me) {
+          setProfile(null, 'This account could not be found on the server.');
+          return;
+        }
+        setProfile(me as Profile);
       })
-      .catch(() => {
-        setProfile(null);
+      .catch((error: unknown) => {
+        const message = error instanceof Error && error.message
+          ? error.message
+          : 'Could not load your account from the server.';
+        setProfile(null, message);
       });
   }, [token, setProfile]);
 
@@ -95,7 +113,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     clearSignedUrlCache();
     await clearSession();
     await signOutAccount().catch(() => undefined);
-    setLoaded({ token: null, profile: null });
+    setLoaded({ token: null, profile: null, error: null });
     setSigningOut(false);
     toast.show('You have been signed out.', 'success');
     router.replace('/');
@@ -107,11 +125,12 @@ export function SessionProvider({ children }: PropsWithChildren) {
       userId: profile?.id ?? userId ?? null,
       email: profile?.email ?? null,
       profile,
+      profileError,
       isDemo: false,
       refresh: loadProfile,
       signOut,
     }),
-    [signingOut, ready, token, profile, userId, profileLoading, loadProfile, signOut],
+    [signingOut, ready, token, profile, profileError, userId, profileLoading, loadProfile, signOut],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

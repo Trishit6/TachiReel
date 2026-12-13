@@ -102,7 +102,7 @@ export default function SupportChatScreen() {
     const text = composer.trim();
     if (!text || sending) return;
     if (!canUseBackend || !backend) {
-      setSetupNotice('Support chat needs a connected Convex project and a deployed AI function. The FAQ below still works.');
+      setSetupNotice('Support chat needs the backend and a deployed AI function. The FAQ below still works.');
       return;
     }
 
@@ -190,7 +190,7 @@ export default function SupportChatScreen() {
       {!canUseBackend || setupNotice || error ? (
         <View style={{ paddingHorizontal: 20, gap: 8 }}>
           {!canUseBackend ? (
-            <Notice tone="info" text="Preview mode: live AI replies need Convex and the tachireel-support-chat Edge Function with a server-side key. The FAQ below is available now." />
+            <Notice tone="info" text="Preview mode: live AI replies need the backend and the tachireel-support-chat Edge Function with a server-side key. The FAQ below is available now." />
           ) : null}
           {setupNotice ? <Notice tone="error" text={setupNotice} /> : null}
           {error ? <Notice tone="error" text={error} /> : null}

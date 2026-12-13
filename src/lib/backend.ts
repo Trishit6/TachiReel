@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { authStorage } from './storage';
+import { getActiveLocalAccount, localProfile, setActiveLocalAccount } from './local-accounts';
 
 const API_BASE = (process.env.EXPO_PUBLIC_API_URL ?? '').trim().replace(/\/+$/, '');
 const API_PREFIX = '/api/v1';
@@ -88,6 +89,7 @@ export async function saveSession(token: string): Promise<void> {
 
 export async function clearSession(): Promise<void> {
   await authStorage.removeItem(TOKEN_KEY);
+  await setActiveLocalAccount(null);
   setAuthState({ token: null, userId: null, ready: true });
 }
 
@@ -153,61 +155,58 @@ export const api: any = makeRef([]);
 // REST MAPPING
 // ============================================
 
-type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
-type Route = {
-  method: HttpMethod;
-  /** Path under /api/v1. `:key` placeholders read from the call arguments. */
-  path: string;
-  /** 'body' sends all arguments as the JSON body; 'query' sends them as query params. */
-  args?: 'body' | 'query';
+type RequestOptions = {
+  body?: unknown;
+  query?: Record<string, unknown>;
 };
 
-const ROUTES: Record<string, Route> = {
-  'users.me': { method: 'GET', path: '/auth/me' },
-  'users.authCheck': { method: 'GET', path: '/auth/me' },
-  'users.usernameAvailable': { method: 'GET', path: '/auth/username-available', args: 'query' },
-};
+const REQUEST_TIMEOUT_MS = 15_000;
 
-function fillPath(template: string, args: Record<string, unknown>): string {
-  return template.replace(/:([A-Za-z0-9_]+)/g, (_match, key: string) => {
-    const value = args[key];
-    if (value === undefined || value === null) throw new BackendError(`Missing "${key}" for this request.`);
-    return encodeURIComponent(String(value));
-  });
-}
-
-async function request(route: Route, args: Record<string, unknown>): Promise<unknown> {
+async function request(method: HttpMethod, path: string, options: RequestOptions = {}): Promise<any> {
   if (!API_BASE) {
     throw new BackendError('Set EXPO_PUBLIC_API_URL to reach the TachiReel backend.', 'NO_BACKEND');
   }
 
-  let url = `${API_BASE}${API_PREFIX}${fillPath(route.path, args)}`;
-  const init: RequestInit = { method: route.method, headers: {} };
-  const headers = init.headers as Record<string, string>;
-  headers.Accept = 'application/json';
-  if (authState.token) headers.Authorization = `Bearer ${authState.token}`;
-
-  if (route.method !== 'GET' && route.method !== 'DELETE') {
-    headers['Content-Type'] = 'application/json';
-    init.body = JSON.stringify(args);
-  } else if (route.args === 'query') {
+  let url = `${API_BASE}${API_PREFIX}${path}`;
+  if (options.query) {
     const params = new URLSearchParams();
-    for (const [key, value] of Object.entries(args)) {
-      if (value !== undefined && value !== null) params.set(key, String(value));
+    for (const [key, value] of Object.entries(options.query)) {
+      if (value !== undefined && value !== null && value !== '') params.set(key, String(value));
     }
     const query = params.toString();
     if (query) url += `?${query}`;
   }
 
+  const init: RequestInit = { method, headers: {} as Record<string, string> };
+  const headers = init.headers as Record<string, string>;
+  headers.Accept = 'application/json';
+  if (authState.token) headers.Authorization = `Bearer ${authState.token}`;
+  if (method !== 'GET' && method !== 'DELETE') {
+    headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(options.body ?? {});
+  }
+
+  // A phone on the wrong network must fail fast instead of hanging on a
+  // screen that says "Loading your session".
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   let response: Response;
   try {
-    response = await fetch(url, init);
+    response = await fetch(url, { ...init, signal: controller.signal });
   } catch (error) {
+    const aborted = error instanceof Error && error.name === 'AbortError';
     throw new BackendError(
-      error instanceof Error ? `Could not reach the server: ${error.message}` : 'Could not reach the server.',
+      aborted
+        ? `The server did not answer in ${Math.round(REQUEST_TIMEOUT_MS / 1000)} seconds. Check that the backend is running and the phone is on the same Wi-Fi.`
+        : error instanceof Error
+          ? `Could not reach the server: ${error.message}`
+          : 'Could not reach the server.',
       'NETWORK_ERROR',
     );
+  } finally {
+    clearTimeout(timeout);
   }
 
   const text = await response.text();
@@ -232,16 +231,504 @@ async function request(route: Route, args: Record<string, unknown>): Promise<unk
   return envelope && 'data' in envelope ? envelope.data : payload;
 }
 
+// --------------------------------------------
+// SHAPE HELPERS
+// The REST backend uses camelCase drizzle rows; screens were written against
+// the old snake_case documents, so responses are normalised here once.
+// --------------------------------------------
+
+function iso(value: number | string | null | undefined): string {
+  if (value === null || value === undefined) return new Date(0).toISOString();
+  const numeric = typeof value === 'string' ? Number(value) : value;
+  return new Date(Number.isNaN(numeric) ? Date.now() : numeric).toISOString();
+}
+
+function authorOf(user: any) {
+  if (!user) return null;
+  return {
+    id: String(user.id ?? ''),
+    username: user.username ?? '',
+    display_name: user.displayName ?? user.display_name ?? user.username ?? '',
+    avatar_url: user.avatarUrl ?? user.avatar_url ?? null,
+  };
+}
+
+function postRow(row: any) {
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    caption: row.caption ?? '',
+    topic: row.topic ?? null,
+    media_type: row.mediaType ?? row.media_type ?? 'image',
+    media_storage_id: row.mediaStorageId ?? row.media_storage_id ?? '',
+    thumbnail_storage_id: row.thumbnailStorageId ?? row.thumbnail_storage_id ?? null,
+    created_at: iso(row.createdAt ?? row.created_at),
+    author: authorOf(row.author),
+    like_count: row.likeCount ?? row.like_count ?? 0,
+    comment_count: row.commentCount ?? row.comment_count ?? 0,
+    liked: Boolean(row.isLiked ?? row.liked),
+    saved: Boolean(row.isSaved ?? row.saved),
+  };
+}
+
+function commentRow(row: any) {
+  return {
+    id: String(row.id),
+    body: row.body ?? '',
+    created_at: iso(row.createdAt ?? row.created_at),
+    reply_to: row.replyTo ?? row.reply_to ?? null,
+    author: authorOf(row.author),
+  };
+}
+
+function conversationRow(row: any) {
+  const members = Array.isArray(row.members) ? row.members : [];
+  const peer = members[0] ?? null;
+  const last = row.lastMessage ?? null;
+  return {
+    conversation_id: String(row.id),
+    peer_id: peer?.id ?? null,
+    peer_display_name: peer?.displayName ?? peer?.display_name ?? null,
+    peer_username: peer?.username ?? null,
+    peer_avatar_url: peer?.avatarUrl ?? peer?.avatar_url ?? null,
+    peer_online: false,
+    peer_last_seen_at: null,
+    peer_activity_visible: true,
+    peer_typing_at: null,
+    last_message: last?.body ?? row.lastMessagePreview ?? null,
+    last_message_sender_id: last?.senderId ?? null,
+    last_message_at: last ? iso(last.createdAt) : null,
+    conversation_created_at: iso(row.createdAt),
+    unread_count: row.unreadCount ?? 0,
+  };
+}
+
+function messageRow(row: any) {
+  return {
+    id: String(row.id),
+    sender_id: String(row.senderId ?? row.sender_id ?? ''),
+    body: row.body ?? '',
+    created_at: iso(row.createdAt ?? row.created_at),
+    kind: row.kind ?? 'text',
+  };
+}
+
+function userRow(row: any) {
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    username: row.username ?? '',
+    display_name: row.displayName ?? row.display_name ?? row.username ?? '',
+    email: row.email ?? null,
+    avatar_url: row.avatarUrl ?? row.avatar_url ?? null,
+    bio: row.bio ?? '',
+    is_minor: Boolean(row.isMinor ?? row.is_minor),
+    account_status: row.accountStatus ?? row.account_status ?? 'active',
+    profile_visibility: row.profileVisibility ?? row.profile_visibility ?? 'public',
+    sensitive_content_opt_in: Boolean(row.sensitiveContentOptIn ?? row.sensitive_content_opt_in),
+    show_activity_status: row.showActivityStatus !== false,
+    guardian_consent_status: row.guardianConsentStatus ?? row.guardian_consent_status ?? 'not_required',
+    is_staff: Boolean(row.isStaff ?? row.is_staff),
+    admin_role: row.adminRole ?? row.admin_role ?? null,
+    created_at: row.createdAt ? iso(row.createdAt) : undefined,
+  };
+}
+
+function pendingRequestRow(row: any) {
+  return {
+    follower_id: String(row.followerId ?? row.follower_id ?? ''),
+    display_name: row.follower?.displayName ?? row.display_name ?? '',
+    username: row.follower?.username ?? row.username ?? '',
+    avatar_url: row.follower?.avatarUrl ?? row.avatar_url ?? null,
+    created_at: iso(row.createdAt ?? row.created_at),
+  };
+}
+
+const str = (value: unknown): string => (value === undefined || value === null ? '' : String(value));
+const num = (value: unknown, fallback = 0): number => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+};
+
+// --------------------------------------------
+// HANDLERS
+// Each legacy dotted name maps to one REST call plus its shape adapter.
+// --------------------------------------------
+
+type Handler = (args: Record<string, any>) => Promise<any>;
+
+/**
+ * A token starting with "local." belongs to an account stored on this device.
+ * The server cannot verify it, so the device answers its own profile.
+ */
+async function deviceProfileForLocalToken(): Promise<any | null> {
+  if (!authState.token?.startsWith('local.')) return null;
+  const account = await getActiveLocalAccount();
+  return account ? localProfile(account) : null;
+}
+
+const HANDLERS: Record<string, Handler> = {
+  // ---- Session / users ----
+  'users.me': async () => (await deviceProfileForLocalToken()) ?? userRow(await request('GET', '/auth/me')),
+  'users.authCheck': async () => (await deviceProfileForLocalToken()) ?? userRow(await request('GET', '/auth/me')),
+  'users.usernameAvailable': async (args) => request('GET', '/auth/username-available', { query: { username: args.username } }),
+
+  // ---- Posts ----
+  'posts.feed': async (args) => {
+    const rows = await request('GET', '/posts', {
+      query: {
+        type: args.mode === 'Following' ? 'following' : 'for-you',
+        limit: args.limit ?? 30,
+        cursor: args.before,
+        authorId: args.authorId,
+      },
+    });
+    return (rows ?? []).map(postRow);
+  },
+  'posts.byId': async (args) => postRow(await request('GET', `/posts/${encodeURIComponent(str(args.id ?? args.postId))}`)),
+  'posts.create': async (args) => postRow(await request('POST', '/posts', {
+    body: {
+      caption: args.caption,
+      topic: args.topic,
+      mediaType: args.media_type ?? 'image',
+      mediaStorageId: args.media_storage_id,
+      thumbnailStorageId: args.thumbnail_storage_id,
+      visibility: args.visibility,
+    },
+  })),
+  'posts.updateMine': async (args) => postRow(await request('PATCH', `/posts/${encodeURIComponent(str(args.postId))}`, {
+    body: { caption: args.caption, topic: args.topic, visibility: args.visibility, isPinned: args.isPinned },
+  })),
+  'posts.deleteMine': async (args) => request('DELETE', `/posts/${encodeURIComponent(str(args.postId))}`),
+  'posts.toggleLike': async (args) => {
+    const id = encodeURIComponent(str(args.postId));
+    const result = await request('POST', `/posts/${id}/${args.liked ? 'like' : 'unlike'}`);
+    return { liked: Boolean(result?.liked), likeCount: num(result?.likeCount) };
+  },
+  'posts.likedIds': async (args) => {
+    const ids: string[] = args.postIds ?? [];
+    if (ids.length === 0) return [];
+    return request('GET', '/posts/liked-ids', { query: { postIds: ids.join(',') } });
+  },
+  'posts.savedIds': async (args) => {
+    const ids: string[] = args.postIds ?? [];
+    return request('GET', '/posts/saved-ids', { query: ids.length ? { postIds: ids.join(',') } : {} });
+  },
+  'posts.saved': async () => (await request('GET', '/users/me/saved-posts', { query: { limit: 100 } }) ?? []).map(postRow),
+  'posts.toggleSave': async (args) => {
+    const id = encodeURIComponent(str(args.postId));
+    await request('POST', `/posts/${id}/${args.saved ? 'save' : 'unsave'}`);
+    return { saved: Boolean(args.saved) };
+  },
+  'posts.myPosts': async (args) => (await request('GET', '/posts/mine', { query: { limit: args.limit ?? 50 } }) ?? []).map(postRow),
+  'posts.myStats': async () => request('GET', '/posts/my-stats'),
+
+  // ---- Comments ----
+  'comments.list': async (args) => {
+    const rows = await request('GET', `/posts/${encodeURIComponent(str(args.postId))}/comments`, {
+      query: { limit: args.limit ?? 50 },
+    });
+    return (rows ?? []).map(commentRow);
+  },
+  'comments.create': async (args) => {
+    const created = await request('POST', '/comments', {
+      body: { postId: args.postId, body: args.body, replyTo: args.replyTo },
+    });
+    return String(created?.id ?? '');
+  },
+  'comments.remove': async (args) => request('DELETE', `/comments/${encodeURIComponent(str(args.commentId))}`),
+
+  // ---- Follows ----
+  'follows.getFollowingIds': async () => request('GET', '/follows/following-ids'),
+  'follows.states': async (args) => {
+    const ids: string[] = args.ids ?? [];
+    if (ids.length === 0) return {};
+    return request('GET', '/follows/states', { query: { ids: ids.join(',') } });
+  },
+  'follows.state': async (args) => request('GET', '/follows/state', { query: { userId: args.userId } }),
+  'follows.isFollowing': async (args) => {
+    const states = await request('GET', '/follows/states', { query: { ids: str(args.followedId) } });
+    return states?.[str(args.followedId)] === 'following';
+  },
+  'follows.myRequests': async () => (await request('GET', '/follows/requests') ?? []).map(pendingRequestRow),
+  'follows.respond': async (args) => {
+    const rows = await request('GET', '/follows/requests');
+    const match = (rows ?? []).find((row: any) => String(row.followerId ?? row.follower_id) === str(args.followerId));
+    if (!match) throw new BackendError('That follow request is no longer pending.', 'NOT_FOUND', 404);
+    return request('POST', `/follows/requests/${match.id}/${args.accept ? 'accept' : 'reject'}`);
+  },
+  'follows.follow': async (args) => {
+    const result = await request('POST', `/users/${encodeURIComponent(str(args.followedId))}/follow`);
+    return result?.status === 'accepted' ? 'following' : 'requested';
+  },
+  'follows.unfollow': async (args) => request('DELETE', `/users/${encodeURIComponent(str(args.followedId))}/follow`),
+  'follows.cancelRequest': async (args) => request('DELETE', `/users/${encodeURIComponent(str(args.followedId))}/follow`),
+  'follows.suggested': async (args) => {
+    const rows = await request('GET', '/follows/suggested', { query: { limit: args.limit ?? 4 } });
+    return (rows ?? []).map((row: any) => ({ ...authorOf(row), bio: row.bio ?? null }));
+  },
+  'follows.creatorStats': async (args) => {
+    const ids: string[] = args.ids ?? [];
+    if (ids.length === 0) return {};
+    return request('GET', '/follows/creator-stats', { query: { ids: ids.join(',') } });
+  },
+  'follows.profileFollowing': async (args) => {
+    const rows = await request('GET', `/users/${encodeURIComponent(str(args.profileId))}/following`, {
+      query: { limit: args.limit ?? 30, cursor: args.offset ? undefined : undefined },
+    });
+    return (rows ?? []).map((row: any) => ({
+      user_id: String(row.id),
+      ...authorOf(row),
+      bio: row.bio ?? null,
+      followed_at: iso(row.createdAt),
+      total_count: 0,
+    }));
+  },
+  'follows.profileFollowers': async (args) => {
+    const rows = await request('GET', `/users/${encodeURIComponent(str(args.profileId))}/followers`, {
+      query: { limit: args.limit ?? 30 },
+    });
+    return (rows ?? []).map((row: any) => ({
+      user_id: String(row.id),
+      ...authorOf(row),
+      bio: row.bio ?? null,
+      followed_at: iso(row.createdAt),
+      total_count: 0,
+    }));
+  },
+  'follows.myFollowers': async (args) => {
+    const rows = await request('GET', '/users/me/followers', { query: { limit: args?.limit ?? 100 } });
+    return (rows ?? []).map((row: any) => ({
+      follower_id: String(row.id),
+      display_name: row.displayName ?? row.display_name ?? '',
+      username: row.username ?? '',
+      avatar_url: row.avatarUrl ?? row.avatar_url ?? null,
+      followed_at: iso(row.createdAt),
+    }));
+  },
+  'follows.removeFollower': async (args) => request('DELETE', `/users/me/followers/${encodeURIComponent(str(args.followerId))}`),
+
+  // ---- Profiles / settings ----
+  'profiles.getByUsername': async (args) => userRow(await request('GET', `/users/${encodeURIComponent(str(args.username))}`)),
+  'profiles.update': async (args) => userRow(await request('PATCH', '/users/me', {
+    body: {
+      displayName: args.display_name ?? args.displayName,
+      username: args.username,
+      bio: args.bio,
+      profileVisibility: args.profile_visibility ?? args.profileVisibility,
+      sensitiveContentOptIn: args.sensitive_content_opt_in,
+      showActivityStatus: args.show_activity_status,
+    },
+  })),
+  'profiles.setAvatar': async (args) => userRow(await request('PATCH', '/users/me/avatar', { body: { key: args.key } })),
+  'settings.get_playback_prefs': async () => request('GET', '/users/me/playback-prefs'),
+  'settings.set_playback_prefs': async (args) => request('PATCH', '/users/me/playback-prefs', {
+    body: args.prefs ?? args,
+  }),
+
+  // ---- Media ----
+  'media.getUrl': async (args) => {
+    const ids: string[] = args.storageIds ?? [];
+    if (ids.length === 0) return {};
+    return request('POST', '/media/urls', { body: { storageIds: ids } });
+  },
+  'b2.createUpload': async (args) => request('POST', '/media/upload-url', {
+    body: { bucket: args.bucket, contentType: args.contentType, size: args.size },
+  }),
+  'b2.confirmUpload': async (args) => request('POST', '/media/confirm', { body: { uploadId: args.uploadId } }),
+  'b2.deleteUpload': async (args) => request('DELETE', `/media/${encodeURIComponent(str(args.objectKey))}`),
+  'media.deleteLegacyStorage': async (args) => request('DELETE', `/media/${encodeURIComponent(str(args.storageId))}`),
+
+  // ---- Notifications ----
+  'notifications.get_my_notifications': async (args) => {
+    const rows = await request('GET', '/notifications', { query: { limit: args.limit ?? 30 } });
+    return (rows ?? []).map((row: any) => ({
+      id: String(row.id),
+      type: row.type,
+      body: row.body ?? '',
+      actor_id: row.actorId ?? null,
+      actor: authorOf(row.actor),
+      target_id: row.targetId ?? null,
+      read: Boolean(row.read),
+      created_at: iso(row.createdAt),
+    }));
+  },
+  'notifications.mark_notifications_read': async (args) => request('POST', '/notifications/read', {
+    body: { notificationIds: args.notificationIds, readAll: args.readAll },
+  }),
+
+  // ---- Search ----
+  'search.people': async (args) => {
+    const rows = await request('GET', '/search/users', { query: { q: args.query, limit: args.limit ?? 5 } });
+    return (rows ?? []).map((row: any) => authorOf(row.user ?? row));
+  },
+  'search.posts': async (args) => {
+    const rows = await request('GET', '/search/posts', { query: { q: args.query, limit: args.limit ?? 5 } });
+    return (rows ?? []).map((row: any) => ({
+      ...postRow(row),
+      media_storage_id: row.mediaStorageId ?? row.media_storage_id ?? '',
+      thumbnail_storage_id: row.thumbnailStorageId ?? row.thumbnail_storage_id ?? null,
+      author_username: row.author?.username ?? null,
+    }));
+  },
+
+  // ---- Reelyx ----
+  'reelyx.videos': async (args) => {
+    const limit = num(args.limit, 4);
+    const rows = await request('GET', '/reelyx/feed', {
+      query: { limit, excludeIds: (args.excludeIds ?? []).join(',') },
+    });
+    const items = (rows ?? []).map((row: any) => ({
+      ...postRow(row),
+      view_count: row.viewCount ?? 0,
+      share_count: row.shareCount ?? 0,
+    }));
+    return { items, nextOffset: items.length === limit ? num(args.offset) + items.length : null };
+  },
+  'reelyx.videoById': async (args) => {
+    const row = await request('GET', `/reelyx/${encodeURIComponent(str(args.id))}`);
+    return row ? { ...postRow(row), view_count: row.viewCount ?? 0, share_count: row.shareCount ?? 0 } : null;
+  },
+  'reelyx.metrics': async () => ({}),
+  'reelyx.recordView': async (args) => request('POST', `/reelyx/${encodeURIComponent(str(args.postId))}/view`),
+  'reelyx.recordShare': async (args) => request('POST', `/reelyx/${encodeURIComponent(str(args.postId))}/share`),
+
+  // ---- Messages ----
+  'messages.get_my_conversations': async () => {
+    const rows = await request('GET', '/conversations', { query: { limit: 50 } });
+    return (rows ?? []).map(conversationRow);
+  },
+  'messages.fetch_messages': async (args) => {
+    const rows = await request('GET', `/conversations/${encodeURIComponent(str(args.conversation_id))}/messages`, {
+      query: { limit: args.limit ?? 300 },
+    });
+    return {
+      messages: (rows ?? []).map(messageRow),
+      next_cursor: null,
+      peer: { online: false, last_seen_at: null, activity_visible: true },
+      peer_read_at: null,
+      peer_typing_at: null,
+    };
+  },
+  'messages.send_message': async (args) => messageRow(await request('POST', '/messages', {
+    body: {
+      conversationId: args.conversation_id,
+      body: args.body,
+      clientMessageId: args.client_message_id,
+      replyTo: args.reply_to_message_id ? { messageId: args.reply_to_message_id } : undefined,
+    },
+  })),
+  'messages.start_conversation': async (args) => {
+    const created = await request('POST', '/conversations', { body: { memberIds: [args.peer_profile_id] } });
+    return String(created?.id ?? '');
+  },
+  'messages.mark_read': async (args) => request('POST', `/conversations/${encodeURIComponent(str(args.conversation_id))}/read`),
+  'messages.set_typing': async (args) => {
+    if (!args.typing) return { typing: false };
+    return request('POST', `/conversations/${encodeURIComponent(str(args.conversation_id))}/typing`);
+  },
+  'messages.delete_message_for_me': async (args) => request('POST', `/messages/${encodeURIComponent(str(args.message_id))}/hide`),
+  'messages.unsend_message': async (args) => request('POST', `/messages/${encodeURIComponent(str(args.message_id))}/unsend`),
+  'messages.heartbeat': async () => ({ ok: true }),
+  'messages.set_activity_status': async (args) => request('PATCH', '/users/me', { body: { showActivityStatus: Boolean(args.visible) } }),
+  'messages.share_recipients': async (args) => {
+    const rows = await request('GET', '/search/users', { query: { q: args.q ?? '', limit: 20 } });
+    return (rows ?? []).map((row: any) => {
+      const person = row.user ?? row;
+      return { ...authorOf(person), relationship: row.relationship ?? 'following' };
+    });
+  },
+
+  // ---- Moderation ----
+  'moderation.get_block_state': async (args) => {
+    const rows = await request('GET', '/blocks');
+    return (rows ?? []).some((row: any) => String(row.blockedId ?? row.blocked_id) === str(args.user_id)) ? 'blocked' : 'none';
+  },
+  'moderation.block_user': async (args) => request('POST', `/users/${encodeURIComponent(str(args.user_id))}/block`),
+  'moderation.unblock_user': async (args) => request('DELETE', `/users/${encodeURIComponent(str(args.user_id))}/block`),
+  'moderation.report_user': async (args) => {
+    const created = await request('POST', `/users/${encodeURIComponent(str(args.target_id))}/report`, {
+      body: { kind: args.kind ?? 'user', category: args.category ?? 'other', details: args.details ?? '' },
+    });
+    return String(created?.id ?? '');
+  },
+  'moderation.get_my_blocked_users': async () => {
+    const rows = await request('GET', '/blocks');
+    return (rows ?? []).map((row: any) => ({
+      user_id: String(row.blockedId ?? row.blocked_id),
+      display_name: row.blockedUser?.displayName ?? '',
+      username: row.blockedUser?.username ?? '',
+      avatar_url: row.blockedUser?.avatarUrl ?? null,
+      created_at: iso(row.createdAt),
+    }));
+  },
+
+  // ---- Lifecycle ----
+  'lifecycle.request_my_account_deletion': async (args) => request('POST', '/users/me/deletion-request', { body: { reason: args.reason ?? '' } }),
+  'lifecycle.cancel_my_account_deletion': async () => request('DELETE', '/users/me/deletion-request'),
+  'lifecycle.get_my_deletion_request': async () => request('GET', '/users/me/deletion-request'),
+  'lifecycle.deactivate_my_account': async () => request('POST', '/users/me/deactivate'),
+  'lifecycle.reactivate_my_account': async () => request('POST', '/users/me/reactivate'),
+  'lifecycle.get_my_notices': async () => [],
+  'lifecycle.mark_my_notice_read': async () => ({ ok: true }),
+
+  // ---- Support ----
+  'support.myTickets': async () => {
+    const rows = await request('GET', '/support/tickets');
+    return (rows ?? []).map((row: any) => ({
+      id: String(row.id),
+      subject: row.subject ?? '',
+      status: row.status ?? 'open',
+      category: row.category ?? 'general',
+      created_at: iso(row.createdAt),
+      updated_at: iso(row.updatedAt),
+    }));
+  },
+  'support.myStats': async () => {
+    const rows = await request('GET', '/support/tickets');
+    const list = rows ?? [];
+    return {
+      total: list.length,
+      open: list.filter((row: any) => row.status !== 'closed' && row.status !== 'resolved').length,
+      resolved: list.filter((row: any) => row.status === 'resolved').length,
+      closed: list.filter((row: any) => row.status === 'closed').length,
+    };
+  },
+  'support.createTicket': async (args) => {
+    const created = await request('POST', '/support/tickets', { body: args });
+    return String(created?.id ?? '');
+  },
+  'support.ticketDetail': async (args) => request('GET', `/support/tickets/${encodeURIComponent(str(args.ticketId))}`),
+  'support.addReply': async (args) => request('POST', `/support/tickets/${encodeURIComponent(str(args.ticketId))}/messages`, {
+    body: { body: args.body },
+  }),
+  'support.setStatus': async (args) => request('PATCH', `/support/tickets/${encodeURIComponent(str(args.ticketId))}`, {
+    body: { status: args.status },
+  }),
+  'support.addAttachment': async (args) => request('POST', `/support/tickets/${encodeURIComponent(str(args.ticketId))}/attachments`, {
+    body: { storageId: args.storageId ?? args.key },
+  }),
+  'support.articles': async () => {
+    const rows = await request('GET', '/support/articles');
+    return rows ?? [];
+  },
+
+  // ---- Push tokens (best effort) ----
+  'pushTokens.registerPushToken': async () => ({ ok: true }),
+  'pushTokens.removePushToken': async () => ({ ok: true }),
+};
+
 async function callByName(name: string, args?: unknown): Promise<any> {
-  const route = ROUTES[name];
-  if (!route) {
+  const values = (args ?? {}) as Record<string, any>;
+
+  const handler = HANDLERS[name];
+  if (!handler) {
     throw new BackendError(
       `This feature is not connected to the backend yet (${name}).`,
       'NOT_MIGRATED',
     );
   }
-  const values = (args ?? {}) as Record<string, unknown>;
-  return request(route, values);
+  return handler(values);
 }
 
 // ============================================

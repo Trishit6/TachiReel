@@ -128,7 +128,7 @@ export default function SettingsScreen() {
     setSaving(key);
     setNotice(null);
     if (isDemoMode) {
-      setNotice({ tone: 'info', text: 'Preview mode: privacy changes are validated but need a connected Convex project to save.' });
+      setNotice({ tone: 'info', text: 'Preview mode: privacy changes are validated but need a running backend to save.' });
       setSaving(null);
       return;
     }
@@ -157,7 +157,7 @@ export default function SettingsScreen() {
     setNotice(null);
     if (isDemoMode) {
       setVisibility(isPrivate ? 'private' : 'public');
-      setNotice({ tone: 'info', text: 'Preview mode: privacy changes are validated but need a connected Convex project to save.' });
+      setNotice({ tone: 'info', text: 'Preview mode: privacy changes are validated but need a running backend to save.' });
       setSaving(null);
       return;
     }
@@ -196,7 +196,7 @@ export default function SettingsScreen() {
     setSaving('activity');
     setNotice(null);
     if (isDemoMode) {
-      setNotice({ tone: 'info', text: 'Preview mode: activity privacy needs a connected Convex project to save.' });
+      setNotice({ tone: 'info', text: 'Preview mode: activity privacy needs a running backend to save.' });
       setSaving(null);
       return;
     }
@@ -231,7 +231,7 @@ export default function SettingsScreen() {
     setPasswordErrors(errors);
     if (Object.keys(errors).length > 0) return;
     if (isDemoMode) {
-      setNotice({ tone: 'info', text: 'Preview mode: password changes need a connected Convex project.' });
+      setNotice({ tone: 'info', text: 'Preview mode: password changes need a running backend.' });
       return;
     }
     if (!backend) return;
@@ -296,7 +296,7 @@ export default function SettingsScreen() {
     }
     if (isDemoMode) {
       setDeleteOpen(false);
-      setNotice({ tone: 'info', text: 'Preview mode: account deletion needs a connected Convex project.' });
+      setNotice({ tone: 'info', text: 'Preview mode: account deletion needs a running backend.' });
       return;
     }
     if (!backend) return;
@@ -334,7 +334,7 @@ export default function SettingsScreen() {
   const deactivateAccount = async () => {
     if (isDemoMode) {
       setDeactivateOpen(false);
-      setNotice({ tone: 'info', text: 'Preview mode: deactivation needs a connected Convex project.' });
+      setNotice({ tone: 'info', text: 'Preview mode: deactivation needs a running backend.' });
       return;
     }
     if (!backend) return;
@@ -474,7 +474,7 @@ export default function SettingsScreen() {
             <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 14 }} />
             <Text style={[type.tiny, { color: colors.muted, marginBottom: 8 }]}>Blocked accounts</Text>
             {isDemoMode ? (
-              <Text style={[type.small, { color: colors.muted, fontSize: 10 }]}>Preview mode: blocked accounts need a connected Convex project.</Text>
+              <Text style={[type.small, { color: colors.muted, fontSize: 10 }]}>Preview mode: blocked accounts need a running backend.</Text>
             ) : blockedLoading ? (
               <Text style={[type.small, { color: colors.muted, fontSize: 10 }]}>Loading blocked accounts…</Text>
             ) : blockedUsers.length === 0 ? (
@@ -721,14 +721,14 @@ export default function SettingsScreen() {
                 </View>
               </View>
               <Text style={[type.small, { color: colors.mutedLight, fontSize: 9 }]}>
-                Connecting Google or Apple needs an OAuth provider configured in Convex Auth. Until then, email and password is the supported sign-in method.
+                Connecting Google or Apple needs an OAuth provider configured on the backend. Until then, email and password is the supported sign-in method.
               </Text>
             </View>
           </SettingsCard>
 
           <SettingsCard icon="alert-triangle" title="Your data" subtitle="A clear view of what you control.">
             <Text style={[type.small, { color: colors.muted }]}>
-              Your posts, comments, likes, follows, and messages are stored in your Convex project. You can edit or delete your own posts and comments at any time. Deleting your account removes your profile, posts, media records, messages, follows, and reports after a short grace period.
+              Your posts, comments, likes, follows, and messages are stored on the TachiReel backend. You can edit or delete your own posts and comments at any time. Deleting your account removes your profile, posts, media records, messages, follows, and reports after a short grace period.
             </Text>
 
             {profile?.account_status === 'deactivated' ? (
@@ -780,7 +780,7 @@ export default function SettingsScreen() {
       </View>
 
       <Text style={[type.small, { color: colors.mutedLight, fontSize: 9, textAlign: 'center' }]}>
-        TachiReel · {Platform.OS === 'web' ? 'Web' : Platform.OS} · {isDemo ? 'Preview mode' : 'Connected to Convex'}
+        TachiReel · {Platform.OS === 'web' ? 'Web' : Platform.OS} · {isDemo ? 'Preview mode' : 'Connected to the backend'}
       </Text>
 
       <Dialog

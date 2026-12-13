@@ -14,7 +14,7 @@ const router = Router();
 const searchSchema = z.object({
   q: z.string().min(1).max(100),
   type: z.enum(['users', 'posts', 'reelyx', 'all']).optional(),
-  limit: z.number().min(1).max(50).optional(),
+  limit: z.coerce.number().min(1).max(50).optional(),
   cursor: z.string().optional(),
 });
 

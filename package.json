@@ -65,8 +65,8 @@
     "build:android": "node scripts/build-android-apk.mjs",
     "build:android:preview": "node scripts/build-android-apk.mjs --preview",
     "check:env": "node scripts/check-public-env.mjs",
-    "b2:cors": "node scripts/ensure-b2-cors.mjs",
-    "b2:cors:check": "node scripts/ensure-b2-cors.mjs --check"
+    "backend:dev": "npm --prefix apps/backend run dev",
+    "seed:demo": "npm --prefix apps/backend run seed:demo"
   },
   "private": true,
   "allowScripts": {

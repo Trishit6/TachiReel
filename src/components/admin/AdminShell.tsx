@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Modal, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { Href, usePathname, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
 import { Avatar, ConfirmDialog, Dropdown, IconButton, PressableScale, useToast, type IconName } from '../ui';
 import { SemanticHeading } from '../SemanticHeading';
@@ -71,6 +72,7 @@ function isActive(pathname: string, href: Href): boolean {
 export function AdminShell({ children }: { children: ReactNode }) {
   const { colors, radii, type, shadows, resolved, toggleTheme } = useTheme();
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const pathname = usePathname();
   const router = useRouter();
   const toast = useToast();
@@ -173,7 +175,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
             borderRightWidth: 1,
             borderRightColor: colors.line,
             backgroundColor: colors.nav,
-            paddingTop: 18,
+            paddingTop: insets.top + 18,
           }}
         >
           <View style={{ paddingHorizontal: 18, paddingBottom: 20 }}>
@@ -187,7 +189,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
       <View style={{ flex: 1, minWidth: 0 }}>
         <View
           style={{
-            height: 70,
+            minHeight: 70 + insets.top,
+            paddingTop: insets.top,
             flexDirection: 'row',
             alignItems: 'center',
             gap: 12,
@@ -242,7 +245,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
         <Modal visible={drawer} transparent animationType="fade" onRequestClose={() => setDrawer(false)}>
           <View style={{ flex: 1, backgroundColor: colors.overlay }}>
             <Pressable style={{ position: 'absolute', inset: 0 }} onPress={() => setDrawer(false)} accessibilityLabel="Close navigation" />
-            <View style={{ width: Math.min(300, width - 56), height: '100%', backgroundColor: colors.nav, paddingTop: 20, ...shadows.lg }}>
+            <View style={{ width: Math.min(300, width - 56), height: '100%', backgroundColor: colors.nav, paddingTop: insets.top + 20, paddingBottom: insets.bottom, ...shadows.lg }}>
               <View style={{ paddingHorizontal: 18, paddingBottom: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                 <TachiReelLogo size={36} variant="compact" />
                 <IconButton icon="x" label="Close navigation" variant="ghost" onPress={() => setDrawer(false)} />

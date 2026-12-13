@@ -48,7 +48,7 @@ export default function ProfileScreen() {
       return;
     }
     const client = backend;
-    if (!client) throw new Error('Connect your Convex project to load your profile.');
+    if (!client) throw new Error('Connect the TachiReel backend to load your profile.');
     if (!userId) throw new Error('Log in to see your profile.');
 
     const [ownPosts, savedPosts, ownStats] = await Promise.all([

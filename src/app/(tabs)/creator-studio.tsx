@@ -105,7 +105,7 @@ export default function CreatorStudioScreen() {
         actions={<ClayButton label="Create" icon="plus" onPress={() => router.push('/(tabs)/create')} />}
       />
 
-      {isDemo || !backend ? <Notice tone="info" text="Creator Studio needs a connected Convex account. Preview mode does not fabricate creator analytics." /> : null}
+      {isDemo || !backend ? <Notice tone="info" text="Creator Studio needs a signed-in account. Preview mode does not fabricate creator analytics." /> : null}
       {error ? <ErrorState message={error} onRetry={() => void load()} /> : null}
       {loading ? <LoadingState label="Loading your creator data…" /> : null}
 

@@ -634,7 +634,7 @@ function arg<T = unknown>(args: Record<string, unknown>, key: string): T | undef
 }
 
 function requireAdminClient() {
-  if (!backend) throw new Error('Administrator tools need a connected Convex deployment.');
+  if (!backend) throw new Error('Administrator tools need the TachiReel backend.');
   return backend;
 }
 

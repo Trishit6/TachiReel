@@ -146,7 +146,7 @@ export default function DiscoverScreen() {
       return;
     }
     const client = backend;
-    if (!client) throw new Error('Connect your Convex project to explore the community.');
+    if (!client) throw new Error('Connect the TachiReel backend to explore the community.');
     if (!userId) throw new Error('Log in to explore the community.');
 
     const [feed, suggestions, followingIds] = await Promise.all([

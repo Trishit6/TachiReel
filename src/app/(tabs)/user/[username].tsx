@@ -84,7 +84,7 @@ export default function UserProfileScreen() {
     }
 
     const client = backend;
-    if (!client) throw new Error('Connect your Convex project to view profiles.');
+    if (!client) throw new Error('Connect the TachiReel backend to view profiles.');
     if (!userId) throw new Error('Log in to view profiles.');
 
     const row = (await client.query(api.profiles.getByUsername, { username: handle })) as
@@ -171,7 +171,7 @@ export default function UserProfileScreen() {
     if (!profile) return;
     if (isDemoMode) {
       setBlockOpen(false);
-      setNotice('Preview mode: blocking needs a connected Convex project.');
+      setNotice('Preview mode: blocking needs a running backend.');
       return;
     }
     if (!backend) return;
@@ -206,7 +206,7 @@ export default function UserProfileScreen() {
     if (!profile) return;
     if (isDemoMode) {
       setReportOpen(false);
-      setNotice('Preview mode: reports need a connected Convex project.');
+      setNotice('Preview mode: reports need a running backend.');
       return;
     }
     if (!backend) return;

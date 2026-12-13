@@ -55,3 +55,6 @@ yarn-error.*
 .tmp-shots/
 
 .tmp-shots/
+
+# Local backend media uploads
+apps/backend/uploads/

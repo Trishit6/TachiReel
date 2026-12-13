@@ -253,7 +253,7 @@ export function PostCard({
         <View style={{ gap: 8 }}>
           <ClayButton label="Copy link" variant="secondary" icon="link" onPress={() => { setMenuOpen(false); void doShare(); }} />
           <ClayButton label="Report post" variant="danger" icon="flag" onPress={() => { setMenuOpen(false); setReportOpen(true); }} />
-          {isDemo ? <Notice text="Preview mode: reports are only sent to a connected Convex project." /> : null}
+          {isDemo ? <Notice text="Preview mode: reports are only sent to a running backend." /> : null}
         </View>
       </Dialog>
 

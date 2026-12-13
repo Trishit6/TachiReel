@@ -234,7 +234,7 @@ export default function ReelyxScreen() {
       setCreatorStats({});
       try {
         const client = isDemoMode ? null : backend;
-        if (!isDemoMode && !client) throw new Error('Connect your Convex project to watch Reelyx.');
+        if (!isDemoMode && !client) throw new Error('Connect the TachiReel backend to watch Reelyx.');
         if (!isDemoMode && !userId) throw new Error('Log in to watch Reelyx.');
 
         const page = await fetchReelyxPage({ client, offset: 0, excludeIds: [] });

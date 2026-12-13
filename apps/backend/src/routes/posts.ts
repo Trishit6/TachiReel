@@ -41,10 +41,13 @@ router.get('/', asyncHandler(async (req: AuthenticatedRequest, res) => {
   const limit = Math.min(Number(req.query.limit) || 20, 50);
   const type = req.query.type as string || 'following';
   const topic = req.query.topic as string;
+  const authorFilter = req.query.authorId as string | undefined;
 
   let where: any = eq(schema.posts.sensitiveReviewStatus, 'safe');
 
-  if (type === 'following' && userId) {
+  if (authorFilter) {
+    where = and(where, eq(schema.posts.authorId, authorFilter));
+  } else if (type === 'following' && userId) {
     // Get followed user IDs
     const followed = await db
       .select({ followedId: schema.follows.followedId })
@@ -161,6 +164,99 @@ router.post('/', asyncHandler(async (req: AuthenticatedRequest, res) => {
   io.emit('post:created', { post: { ...post, author: { id: authorId } } });
 
   res.status(201).json({ success: true, data: post });
+}));
+
+// GET /posts/liked-ids?postIds=a,b - ids the caller liked
+router.get('/liked-ids', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const db = req.db!;
+  const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
+  const userId = currentUser[0]?.id;
+  const ids = String(req.query.postIds ?? '').split(',').filter(Boolean);
+  if (!userId || ids.length === 0) return res.json({ success: true, data: [] });
+
+  const rows = await db.select({ postId: schema.postLikes.postId }).from(schema.postLikes)
+    .where(and(eq(schema.postLikes.userId, userId), inArray(schema.postLikes.postId, ids)));
+  res.json({ success: true, data: rows.map((row) => row.postId) });
+}));
+
+// GET /posts/saved-ids - ids the caller saved (all, or the requested subset)
+router.get('/saved-ids', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const db = req.db!;
+  const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
+  const userId = currentUser[0]?.id;
+  const ids = String(req.query.postIds ?? '').split(',').filter(Boolean);
+  if (!userId) return res.json({ success: true, data: [] });
+
+  const rows = await db.select({ postId: schema.savedPosts.postId }).from(schema.savedPosts)
+    .where(ids.length > 0
+      ? and(eq(schema.savedPosts.userId, userId), inArray(schema.savedPosts.postId, ids))
+      : eq(schema.savedPosts.userId, userId));
+  res.json({ success: true, data: rows.map((row) => row.postId) });
+}));
+
+// GET /posts/mine - the caller's own posts
+router.get('/mine', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const db = req.db!;
+  const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
+  const userId = currentUser[0]?.id;
+  if (!userId) return res.json({ success: true, data: [] });
+  const limit = Math.min(Number(req.query.limit) || 50, 100);
+
+  const rows = await db.select({ post: schema.posts, author: schema.users })
+    .from(schema.posts)
+    .innerJoin(schema.users, eq(schema.posts.authorId, schema.users.id))
+    .where(eq(schema.posts.authorId, userId))
+    .orderBy(desc(schema.posts.createdAt))
+    .limit(limit);
+
+  const postIds = rows.map((row) => row.post.id);
+  const likes = postIds.length ? await db.select().from(schema.postLikes).where(and(eq(schema.postLikes.userId, userId), inArray(schema.postLikes.postId, postIds))) : [];
+  const likeCounts = postIds.length ? await db.select({ postId: schema.postLikes.postId, count: count() }).from(schema.postLikes).where(inArray(schema.postLikes.postId, postIds)).groupBy(schema.postLikes.postId) : [];
+  const commentCounts = postIds.length ? await db.select({ postId: schema.comments.postId, count: count() }).from(schema.comments).where(inArray(schema.comments.postId, postIds)).groupBy(schema.comments.postId) : [];
+  const likeSet = new Set(likes.map((like) => like.postId));
+  const likeMap = Object.fromEntries(likeCounts.map((row) => [row.postId, row.count]));
+  const commentMap = Object.fromEntries(commentCounts.map((row) => [row.postId, row.count]));
+
+  res.json({
+    success: true,
+    data: rows.map(({ post, author }) => ({
+      ...post,
+      author,
+      isLiked: likeSet.has(post.id),
+      likeCount: likeMap[post.id] ?? 0,
+      commentCount: commentMap[post.id] ?? 0,
+    })),
+  });
+}));
+
+// GET /posts/my-stats - creator counters for the signed-in account
+router.get('/my-stats', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const db = req.db!;
+  const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
+  const userId = currentUser[0]?.id;
+  if (!userId) return res.json({ success: true, data: { posts: 0, followers: 0, following: 0, reelyx: 0, likes: 0, comments: 0, views: 0 } });
+
+  const [postCount] = await db.select({ count: count() }).from(schema.posts).where(eq(schema.posts.authorId, userId));
+  const [reelyxCount] = await db.select({ count: count() }).from(schema.posts).where(and(eq(schema.posts.authorId, userId), eq(schema.posts.mediaType, 'video')));
+  const [followerCount] = await db.select({ count: count() }).from(schema.follows).where(and(eq(schema.follows.followedId, userId), eq(schema.follows.status, 'accepted')));
+  const [followingCount] = await db.select({ count: count() }).from(schema.follows).where(and(eq(schema.follows.followerId, userId), eq(schema.follows.status, 'accepted')));
+  const myPosts = await db.select({ id: schema.posts.id, shareCount: schema.posts.shareCount }).from(schema.posts).where(eq(schema.posts.authorId, userId));
+  const postIds = myPosts.map((row) => row.id);
+  const [likesCount] = postIds.length ? await db.select({ count: count() }).from(schema.postLikes).where(inArray(schema.postLikes.postId, postIds)) : [{ count: 0 }];
+  const [commentsCount] = postIds.length ? await db.select({ count: count() }).from(schema.comments).where(inArray(schema.comments.postId, postIds)) : [{ count: 0 }];
+
+  res.json({
+    success: true,
+    data: {
+      posts: postCount.count,
+      followers: followerCount.count,
+      following: followingCount.count,
+      reelyx: reelyxCount.count,
+      likes: likesCount.count,
+      comments: commentsCount.count,
+      views: myPosts.reduce((total, row) => total + (row.shareCount ?? 0), 0),
+    },
+  });
 }));
 
 // GET /posts/:postId

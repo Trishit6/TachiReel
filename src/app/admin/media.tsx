@@ -24,7 +24,7 @@ export default function AdminMediaScreen() {
               Profile pictures, post photos, Reelyx videos and support attachments use authenticated Convex upload URLs and storage IDs.
             </Text>
             <Text style={[type.small, { color: colors.muted }]}>
-              Convex does not provide a storage-listing API, so this page does not invent bucket totals or offer unsafe orphan deletion. Unreferenced uploads are removed by their owning upload flow when a save fails.
+              The backend does not provide a storage-listing API, so this page does not invent bucket totals or offer unsafe orphan deletion. Unreferenced uploads are removed by their owning upload flow when a save fails.
             </Text>
           </View>
         </View>

@@ -47,10 +47,12 @@ app.use(helmet({
   contentSecurityPolicy: false, // We'll handle CSP via nginx
 }));
 
-// CORS
+// CORS. `CORS_ORIGIN=*` (the default for local development) accepts any
+// origin, so a phone or browser on the same Wi-Fi can call the API.
+const allowAllOrigins = config.cors.origin.includes('*');
 app.use(cors({
-  origin: config.cors.origin,
-  credentials: config.cors.credentials,
+  origin: allowAllOrigins ? true : config.cors.origin,
+  credentials: allowAllOrigins ? false : config.cors.credentials,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
 }));
@@ -112,7 +114,8 @@ app.use(config.apiPrefix, (req: AuthenticatedRequest, _res, next) => {
 });
 
 // Sign-up, sign-in and the username check are open to anonymous callers.
-const PUBLIC_ROUTES = new Set(['/auth/register', '/auth/login', '/auth/username-available']);
+// Signed media links carry their own HMAC, so no bearer token is needed.
+const PUBLIC_ROUTES = new Set(['/auth/register', '/auth/login', '/auth/username-available', '/media/file']);
 
 app.use(config.apiPrefix, (req, res, next) => {
   if (PUBLIC_ROUTES.has(req.path)) {
@@ -200,12 +203,14 @@ process.on('SIGINT', () => shutdown('SIGINT'));
 // START SERVER
 // ============================================
 
-httpServer.listen(config.port, () => {
+// Listen on every interface so devices on the LAN can reach the API.
+httpServer.listen(config.port, config.host, () => {
   console.log(`
 ╔══════════════════════════════════════════════════════════════╗
 ║  TachiReel Backend v1.0.0                                     ║
 ║  Environment: ${config.nodeEnv.padEnd(47)}║
-║  Port: ${String(config.port).padEnd(51)}║
+║  Host: ${config.host.padEnd(53)}║
+║  Port: ${String(config.port).padEnd(52)}║
 ║  API Prefix: ${config.apiPrefix.padEnd(46)}║
 ║  Database: ${config.db.host}:${config.db.port}/${config.db.name.padEnd(46)}║
 ╚══════════════════════════════════════════════════════════════╝

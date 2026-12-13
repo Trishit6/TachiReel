@@ -2,6 +2,7 @@ import { privatePageMetadata } from '../lib/seo';
 import { useEffect } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { TachiReelMark, TachiReelWordmark } from '../components/Brand';
 import { SemanticHeading } from '../components/SemanticHeading';
 import { ClayButton, ClayCard, IconButton } from '../components/ui';
@@ -17,7 +18,7 @@ export default function ResetPasswordScreen() {
   }, []);
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
+    <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: colors.background }}>
       <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 20 }} keyboardShouldPersistTaps="handled">
         <View style={{ width: '100%', maxWidth: 460, alignSelf: 'center', gap: 18 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -42,7 +43,7 @@ export default function ResetPasswordScreen() {
           </ClayCard>
         </View>
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Preflight check for the public EXPO_PUBLIC_* values of the Convex build.
+ * Preflight check for the public EXPO_PUBLIC_* values of the Express backend build.
  *
- * A release APK built without a Convex URL silently falls back to Preview mode,
+ * A release APK built without an API URL silently falls back to Preview mode,
  * which looks fine on a desk but has no real backend. Run this before every
  * Android build so that a misconfigured .env cannot produce a
  * "connected-looking" APK:
@@ -22,14 +22,12 @@ const root = resolve(import.meta.dirname, '..');
 
 /** Required for a connected build. */
 const REQUIRED = [
-  'EXPO_PUBLIC_CONVEX_URL',
-  'EXPO_PUBLIC_CONVEX_SITE_URL',
+  'EXPO_PUBLIC_API_URL',
   'EXPO_PUBLIC_APP_URL',
 ];
 const OPTIONAL = [];
 
 const PLACEHOLDER = /example|placeholder|changeme|localhost|127\.0\.0\.1|0\.0\.0\.0|your-|\.invalid/i;
-const CONVEX_HOST = /(^|\.)(convex\.cloud|convex\.site)$/i;
 
 function log(message = '') {
   process.stdout.write(`${message}\n`);
@@ -80,12 +78,6 @@ function validateUrl(name, value) {
     if (url.pathname !== '/' || url.search || url.hash) {
       fail(`${name} must be a bare origin (no path/query/hash): ${value}`);
     }
-    if (CONVEX_HOST.test(url.hostname)) {
-      fail(
-        `${name} points at a Convex deployment (${url.hostname}). ` +
-          'It must be the public web origin people open in a browser, never the Convex API host.',
-      );
-    }
   }
   return url;
 }
@@ -117,7 +109,7 @@ async function main() {
     values[name] = validateUrl(name, value);
   }
 
-  log('Public client configuration (Convex)');
+  log('Public client configuration (Express backend)');
   log('');
   for (const name of REQUIRED) {
     log(`  ${name.padEnd(34)} ${values[name] ? values[name].href : '— missing —'}`);
@@ -131,7 +123,7 @@ async function main() {
     for (const problem of problems) log(`  ✗ ${problem}`);
     fail(
       `${problems.length} required public variable(s) are missing.\n` +
-        'Set EXPO_PUBLIC_CONVEX_URL and EXPO_PUBLIC_CONVEX_SITE_URL from the Convex deployment, ' +
+        'Set EXPO_PUBLIC_API_URL to the Express backend origin, ' +
         'and EXPO_PUBLIC_APP_URL to the deployed web origin, then retry. ' +
         'Without them the APK boots in Preview mode.',
     );
@@ -146,12 +138,9 @@ async function main() {
 
   log('\nReachability');
   const checks = [
-    ['Convex deployment', new URL(`${values.EXPO_PUBLIC_CONVEX_URL.href.replace(/\/+$/, '')}/version`), { method: 'GET' }],
+    ['Backend API', new URL(`${values.EXPO_PUBLIC_API_URL.href.replace(/\/+$/, '')}/health`), { method: 'GET' }],
     ['App origin', values.EXPO_PUBLIC_APP_URL, { method: 'GET' }],
   ];
-  if (values.EXPO_PUBLIC_CONVEX_SITE_URL) {
-    checks.push(['Convex HTTP actions', values.EXPO_PUBLIC_CONVEX_SITE_URL, { method: 'GET' }]);
-  }
 
   let failed = 0;
   for (const [label, url, init] of checks) {

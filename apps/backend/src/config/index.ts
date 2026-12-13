@@ -29,6 +29,8 @@ const optionalEnvBoolean = (key: string, defaultValue: boolean): boolean => {
 export const config = {
   // Server
   port: optionalEnvNumber('PORT', 3000),
+  // 0.0.0.0 accepts connections from the phone on the same Wi-Fi.
+  host: optionalEnv('HOST', '0.0.0.0'),
   nodeEnv: optionalEnv('NODE_ENV', 'development'),
   apiPrefix: '/api/v1',
 
@@ -63,7 +65,7 @@ export const config = {
 
   // CORS
   cors: {
-    origin: optionalEnv('CORS_ORIGIN', 'http://localhost:8081,https://tachireel.vercel.app')
+    origin: optionalEnv('CORS_ORIGIN', '*')
       .split(',')
       .map((s) => s.trim()),
     credentials: true,
@@ -77,7 +79,7 @@ export const config = {
 
   // Socket.io
   socket: {
-    corsOrigin: optionalEnv('SOCKET_CORS_ORIGIN', 'http://localhost:8081,https://tachireel.vercel.app')
+    corsOrigin: optionalEnv('SOCKET_CORS_ORIGIN', '*')
       .split(',')
       .map((s) => s.trim()),
     pingInterval: optionalEnvNumber('SOCKET_PING_INTERVAL', 25000),

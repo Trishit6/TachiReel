@@ -1,5 +1,6 @@
 import { Link } from 'expo-router';
 import { View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { TachiReelMark, TachiReelWordmark } from '../components/Brand';
 import { SemanticHeading } from '../components/SemanticHeading';
 import { ClayButton, ClayCard } from '../components/ui';
@@ -18,7 +19,7 @@ export default function NotFound() {
   const { colors, type } = useTheme();
 
   return (
-    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background, padding: 20 }}>
+    <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background, padding: 20 }}>
       <ClayCard style={{ width: '100%', maxWidth: 560, padding: 24, alignItems: 'center' }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 16 }}>
           <TachiReelMark size={30} />
@@ -37,6 +38,6 @@ export default function NotFound() {
           </Link>
         </View>
       </ClayCard>
-    </View>
+    </SafeAreaView>
   );
 }

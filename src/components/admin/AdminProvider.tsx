@@ -22,7 +22,7 @@ export function AdminProvider({ children }: PropsWithChildren) {
   const refresh = useCallback(async () => {
     if (!backend) {
       setAccess(null);
-      setError('Administrator access needs a connected Convex project. Preview mode never grants staff privileges.');
+      setError('Administrator access needs a running backend. Preview mode never grants staff privileges.');
       setLoading(false);
       return;
     }

@@ -2,6 +2,7 @@ import { adminPageMetadata } from '../../lib/seo';
 import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { Href, router } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
 import { SemanticHeading } from '../../components/SemanticHeading';
 import { TachiReelMark, TachiReelWordmark } from '../../components/Brand';
@@ -123,6 +124,7 @@ export default function AdminLoginScreen() {
       style={{ flex: 1, backgroundColor: colors.background }}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
+      <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
         <View style={{ position: 'absolute', top: 18, right: 20, zIndex: 2 }}>
           <IconButton
@@ -255,6 +257,7 @@ export default function AdminLoginScreen() {
           </ClayCard>
         </View>
       </ScrollView>
+      </SafeAreaView>
     </KeyboardAvoidingView>
   );
 }

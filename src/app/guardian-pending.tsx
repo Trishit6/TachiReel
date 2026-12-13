@@ -2,6 +2,7 @@ import { privatePageMetadata } from '../lib/seo';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, Share, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Linking from 'expo-linking';
 import Feather from '@expo/vector-icons/Feather';
 import { TachiReelMark, TachiReelWordmark } from '../components/Brand';
@@ -47,7 +48,7 @@ export default function GuardianPendingScreen() {
 
   const fetchConsentState = useCallback(async (): Promise<ConsentState | null> => {
     const client = backend;
-    if (!client) throw new Error('The Convex deployment is not configured.');
+    if (!client) throw new Error('The TachiReel backend is not configured.');
     const [profile, latest] = await Promise.all([
       client.query(api.users.me, {}),
       client.query(api.guardian.my_request, {}),
@@ -168,7 +169,7 @@ export default function GuardianPendingScreen() {
   const link = request ? consentLinkFor(request.token) : '';
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
+    <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: colors.background }}>
       <ScrollView contentContainerStyle={{ flexGrow: 1, padding: 20 }} showsVerticalScrollIndicator={false}>
         <View style={{ width: '100%', maxWidth: 560, alignSelf: 'center', flex: 1, gap: 16 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -283,7 +284,7 @@ export default function GuardianPendingScreen() {
           )}
         </View>
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 

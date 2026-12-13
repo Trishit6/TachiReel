@@ -78,7 +78,7 @@ export default function CommentsScreen() {
       return;
     }
     const client = backend;
-    if (!client) throw new Error('Connect your Convex project to read comments.');
+    if (!client) throw new Error('Connect the TachiReel backend to read comments.');
     if (!userId) throw new Error('Log in to read comments.');
 
     const postRow = (await client.query(api.posts.byId, {

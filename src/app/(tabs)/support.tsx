@@ -101,7 +101,7 @@ export default function SupportScreen() {
       />
 
       {isDemoMode ? (
-        <Notice tone="info" text="Preview mode: articles and FAQs work offline. Tickets, replies and AI chat need a connected Convex project and a deployed support function." />
+        <Notice tone="info" text="Preview mode: articles and FAQs work offline. Tickets, replies and AI chat need the backend and a deployed support function." />
       ) : null}
       {error ? <Notice tone="error" text={error} /> : null}
 
@@ -171,7 +171,7 @@ export default function SupportScreen() {
 
           <SupportSection title="Your tickets" subtitle={canUseBackend ? 'Only you can see these conversations.' : 'Connect a backend to create and track tickets.'}>
             {!canUseBackend ? (
-              <EmptyState icon="inbox" title="No tickets in Preview mode." description="Open a ticket after connecting Convex to keep a private conversation with support." />
+              <EmptyState icon="inbox" title="No tickets in Preview mode." description="Open a ticket after the backend is running to keep a private conversation with support." />
             ) : loading ? (
               <View style={{ gap: 8 }}><Skeleton height={64} /><Skeleton height={64} /></View>
             ) : tickets.length === 0 ? (

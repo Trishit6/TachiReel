@@ -12,6 +12,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { router, useLocalSearchParams, type Href } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
 import { LinearGradient } from 'expo-linear-gradient';
 import { ClayHeart } from '../components/ClayIllustration';
@@ -19,7 +20,7 @@ import { TachiReelMark, TachiReelWordmark } from '../components/Brand';
 import { SemanticHeading } from '../components/SemanticHeading';
 import { Checkbox, ClayButton, ClayCard, ClayInput, Dialog, IconButton, Notice, PasswordInput, useToast } from '../components/ui';
 import DateOfBirthField from '../components/DateOfBirthField';
-import { useAuthState, isBackendConfigured, isTeen as checkIsTeen } from '../lib/backend';
+import { clearSession, useAuthState, isTeen as checkIsTeen } from '../lib/backend';
 import { checkUsername, createAccount, signInWithPassword } from '../lib/auth';
 import { useSession } from '../lib/session';
 import { generateUsernameSuggestions, isReservedUsername, isValidUsername, normalizeUsername, usernameProblem } from '../lib/username';
@@ -77,7 +78,7 @@ export default function AuthScreen() {
   const busyRef = useRef(false);
   const toast = useToast();
   const { ready, token } = useAuthState();
-  const { profile: sessionProfile, refresh: refreshSession } = useSession();
+  const { profile: sessionProfile, profileError, refresh: refreshSession } = useSession();
   const isAuthenticated = Boolean(token);
   const authLoading = !ready;
 
@@ -198,9 +199,18 @@ export default function AuthScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authLoading, isAuthenticated, sessionProfile?.account_status]);
 
+  // A saved token the server cannot resolve must not hold this screen forever.
+  useEffect(() => {
+    if (authLoading || !isAuthenticated || sessionProfile || !profileError) return;
+    const message = `${profileError} Sign in again, or check that the backend is running.`;
+    void clearSession()
+      .catch(() => undefined)
+      .finally(() => setError(message));
+  }, [authLoading, isAuthenticated, sessionProfile, profileError]);
+
   // While the stored session loads, or while a signed-in visitor is being sent
   // to their dashboard, show a calm loading state instead of the form.
-  if (authLoading || isAuthenticated) {
+  if (authLoading || (isAuthenticated && !profileError)) {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, backgroundColor: colors.background }}>
         <TachiReelMark size={52} />
@@ -229,11 +239,6 @@ export default function AuthScreen() {
     }
     setFieldErrors(next);
     if (Object.keys(next).length > 0) return;
-
-    if (!isBackendConfigured) {
-      setError('The app backend is not configured. Set EXPO_PUBLIC_API_URL in .env.');
-      return;
-    }
 
     // Never trust the client-side check alone, but avoid creating an account
     // with a username the user can already see is taken.
@@ -760,7 +765,7 @@ export default function AuthScreen() {
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
+    <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: colors.background }}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={{ flex: 1, flexDirection: wide ? 'row' : 'column', width: '100%', maxWidth: 1440, alignSelf: 'center' }}>
@@ -788,7 +793,7 @@ export default function AuthScreen() {
                 </ClayCard>
 
                 <Text style={[type.caption, { color: colors.muted, textAlign: 'center', marginTop: 12 }]}>
-                  Protected by Clerk · Your data stays yours.
+                  Protected by TachiReel · Your data stays yours.
                 </Text>
 
                 {!wide ? brandNote : null}
@@ -811,7 +816,7 @@ export default function AuthScreen() {
         onConfirm={() => setLegal(null)}
         onCancel={() => setLegal(null)}
       />
-    </View>
+    </SafeAreaView>
   );
 }
 

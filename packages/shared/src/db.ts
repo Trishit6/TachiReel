@@ -23,9 +23,7 @@ import {
 // CORE TABLES
 // ============================================
 
-export const users = mysqlTable(
-  'users',
-  {
+const usersColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     // Legacy identity column. Manual accounts store their own users.id here.
     clerkUserId: varchar('clerk_user_id', { length: 255 }).unique(),
@@ -49,20 +47,18 @@ export const users = mysqlTable(
     showActivityStatus: boolean('show_activity_status').default(true),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`).$onUpdateFn(() => Date.now()),
-  },
-  (table) => ({
-    byClerkUserId: index('users_by_clerk_user_id').on(table.clerkUserId),
-    byEmail: index('users_by_email').on(table.email),
-    byUsername: index('users_by_username').on(table.username),
-    byAccountStatus: index('users_by_account_status').on(table.accountStatus),
-    byDisplayName: index('users_by_display_name').on(table.displayName),
-    byAvatarStorageId: index('users_by_avatar_storage_id').on(table.avatarStorageId),
-  })
-);
+};
 
-export const posts = mysqlTable(
-  'posts',
-  {
+export const users = mysqlTable('users', usersColumns, () => ({
+    byClerkUserId: index('users_by_clerk_user_id').on((usersColumns as any).clerkUserId),
+    byEmail: index('users_by_email').on((usersColumns as any).email),
+    byUsername: index('users_by_username').on((usersColumns as any).username),
+    byAccountStatus: index('users_by_account_status').on((usersColumns as any).accountStatus),
+    byDisplayName: index('users_by_display_name').on((usersColumns as any).displayName),
+    byAvatarStorageId: index('users_by_avatar_storage_id').on((usersColumns as any).avatarStorageId),
+} as any));
+
+const postsColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     authorId: varchar('author_id', { length: 36 }).notNull(),
     caption: text('caption').notNull(),
@@ -82,20 +78,18 @@ export const posts = mysqlTable(
     pinnedAt: bigint('pinned_at', { mode: 'number' }),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`).$onUpdateFn(() => Date.now()),
-  },
-  (table) => ({
-    byAuthor: index('posts_by_author').on(table.authorId),
-    bySensitiveReviewStatus: index('posts_by_sensitive_review_status').on(table.sensitiveReviewStatus),
-    byMediaType: index('posts_by_media_type').on(table.mediaType, table.sensitiveReviewStatus),
-    byMediaStorageId: index('posts_by_media_storage_id').on(table.mediaStorageId),
-    byThumbnailStorageId: index('posts_by_thumbnail_storage_id').on(table.thumbnailStorageId),
-    byCreatedAt: index('posts_by_created_at').on(table.createdAt),
-  })
-);
+};
 
-export const comments = mysqlTable(
-  'comments',
-  {
+export const posts = mysqlTable('posts', postsColumns, () => ({
+    byAuthor: index('posts_by_author').on((postsColumns as any).authorId),
+    bySensitiveReviewStatus: index('posts_by_sensitive_review_status').on((postsColumns as any).sensitiveReviewStatus),
+    byMediaType: index('posts_by_media_type').on((postsColumns as any).mediaType, (postsColumns as any).sensitiveReviewStatus),
+    byMediaStorageId: index('posts_by_media_storage_id').on((postsColumns as any).mediaStorageId),
+    byThumbnailStorageId: index('posts_by_thumbnail_storage_id').on((postsColumns as any).thumbnailStorageId),
+    byCreatedAt: index('posts_by_created_at').on((postsColumns as any).createdAt),
+} as any));
+
+const commentsColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     postId: varchar('post_id', { length: 36 }).notNull(),
     authorId: varchar('author_id', { length: 36 }).notNull(),
@@ -103,59 +97,51 @@ export const comments = mysqlTable(
     replyTo: varchar('reply_to', { length: 36 }),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`).$onUpdateFn(() => Date.now()),
-  },
-  (table) => ({
-    byPost: index('comments_by_post').on(table.postId),
-    byAuthor: index('comments_by_author').on(table.authorId),
-    byReplyTo: index('comments_by_reply_to').on(table.replyTo),
-  })
-);
+};
 
-export const follows = mysqlTable(
-  'follows',
-  {
+export const comments = mysqlTable('comments', commentsColumns, () => ({
+    byPost: index('comments_by_post').on((commentsColumns as any).postId),
+    byAuthor: index('comments_by_author').on((commentsColumns as any).authorId),
+    byReplyTo: index('comments_by_reply_to').on((commentsColumns as any).replyTo),
+} as any));
+
+const followsColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     followerId: varchar('follower_id', { length: 36 }).notNull(),
     followedId: varchar('followed_id', { length: 36 }).notNull(),
     status: varchar('status', { length: 20 }).default('pending'),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
-  },
-  (table) => ({
-    byFollower: uniqueIndex('follows_by_follower').on(table.followerId, table.followedId),
-    byFollowed: index('follows_by_followed').on(table.followedId, table.status),
-  })
-);
+};
 
-export const blocks = mysqlTable(
-  'blocks',
-  {
+export const follows = mysqlTable('follows', followsColumns, () => ({
+    byFollower: uniqueIndex('follows_by_follower').on((followsColumns as any).followerId, (followsColumns as any).followedId),
+    byFollowed: index('follows_by_followed').on((followsColumns as any).followedId, (followsColumns as any).status),
+} as any));
+
+const blocksColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     blockerId: varchar('blocker_id', { length: 36 }).notNull(),
     blockedId: varchar('blocked_id', { length: 36 }).notNull(),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
-  },
-  (table) => ({
-    byBlocker: uniqueIndex('blocks_by_blocker').on(table.blockerId, table.blockedId),
-  })
-);
+};
 
-export const conversations = mysqlTable(
-  'conversations',
-  {
+export const blocks = mysqlTable('blocks', blocksColumns, () => ({
+    byBlocker: uniqueIndex('blocks_by_blocker').on((blocksColumns as any).blockerId, (blocksColumns as any).blockedId),
+} as any));
+
+const conversationsColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     memberIds: json('member_ids').$type<string[]>().notNull(),
     lastMessagePreview: text('last_message_preview'),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
-  },
-  (table) => ({
-    byMembers: index('conversations_by_members').on(table.memberIds),
-  })
-);
+};
 
-export const messages = mysqlTable(
-  'messages',
-  {
+export const conversations = mysqlTable('conversations', conversationsColumns, () => ({
+    byMembers: index('conversations_by_members').on((conversationsColumns as any).memberIds),
+} as any));
+
+const messagesColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     conversationId: varchar('conversation_id', { length: 36 }).notNull(),
     senderId: varchar('sender_id', { length: 36 }).notNull(),
@@ -172,59 +158,51 @@ export const messages = mysqlTable(
     }>(),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`).$onUpdateFn(() => Date.now()),
-  },
-  (table) => ({
-    byConversation: index('messages_by_conversation').on(table.conversationId),
-    bySenderClientId: uniqueIndex('messages_by_sender_client_id').on(table.conversationId, table.senderId, table.clientMessageId),
-    byCreatedAt: index('messages_by_created_at').on(table.createdAt),
-  })
-);
+};
 
-export const messageHidden = mysqlTable(
-  'message_hidden',
-  {
+export const messages = mysqlTable('messages', messagesColumns, () => ({
+    byConversation: index('messages_by_conversation').on((messagesColumns as any).conversationId),
+    bySenderClientId: uniqueIndex('messages_by_sender_client_id').on((messagesColumns as any).conversationId, (messagesColumns as any).senderId, (messagesColumns as any).clientMessageId),
+    byCreatedAt: index('messages_by_created_at').on((messagesColumns as any).createdAt),
+} as any));
+
+const messageHiddenColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     messageId: varchar('message_id', { length: 36 }).notNull(),
     userId: varchar('user_id', { length: 36 }).notNull(),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
-  },
-  (table) => ({
-    byUserMessage: uniqueIndex('message_hidden_by_user_message').on(table.userId, table.messageId),
-    byMessage: index('message_hidden_by_message').on(table.messageId),
-  })
-);
+};
 
-export const conversationReads = mysqlTable(
-  'conversation_reads',
-  {
+export const messageHidden = mysqlTable('message_hidden', messageHiddenColumns, () => ({
+    byUserMessage: uniqueIndex('message_hidden_by_user_message').on((messageHiddenColumns as any).userId, (messageHiddenColumns as any).messageId),
+    byMessage: index('message_hidden_by_message').on((messageHiddenColumns as any).messageId),
+} as any));
+
+const conversationReadsColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     conversationId: varchar('conversation_id', { length: 36 }).notNull(),
     userId: varchar('user_id', { length: 36 }).notNull(),
     readAt: bigint('read_at', { mode: 'number' }).notNull(),
     unreadCount: int('unread_count').default(0),
-  },
-  (table) => ({
-    byConversationUser: uniqueIndex('conversation_reads_by_conversation_user').on(table.conversationId, table.userId),
-  })
-);
+};
 
-export const typingState = mysqlTable(
-  'typing_state',
-  {
+export const conversationReads = mysqlTable('conversation_reads', conversationReadsColumns, () => ({
+    byConversationUser: uniqueIndex('conversation_reads_by_conversation_user').on((conversationReadsColumns as any).conversationId, (conversationReadsColumns as any).userId),
+} as any));
+
+const typingStateColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     conversationId: varchar('conversation_id', { length: 36 }).notNull(),
     userId: varchar('user_id', { length: 36 }).notNull(),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
-  },
-  (table) => ({
-    byConversationUser: uniqueIndex('typing_state_by_conversation_user').on(table.conversationId, table.userId),
-    byConversation: index('typing_state_by_conversation').on(table.conversationId),
-  })
-);
+};
 
-export const notifications = mysqlTable(
-  'notifications',
-  {
+export const typingState = mysqlTable('typing_state', typingStateColumns, () => ({
+    byConversationUser: uniqueIndex('typing_state_by_conversation_user').on((typingStateColumns as any).conversationId, (typingStateColumns as any).userId),
+    byConversation: index('typing_state_by_conversation').on((typingStateColumns as any).conversationId),
+} as any));
+
+const notificationsColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     userId: varchar('user_id', { length: 36 }).notNull(),
     type: varchar('type', { length: 50 }).notNull(),
@@ -234,34 +212,30 @@ export const notifications = mysqlTable(
     read: boolean('read').default(false),
     dedupeKey: varchar('dedupe_key', { length: 255 }),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
-  },
-  (table) => ({
-    byUser: index('notifications_by_user').on(table.userId),
-    byUserDedupeKey: index('notifications_by_user_dedupe_key').on(table.userId, table.dedupeKey),
-    byUserTypeActor: index('notifications_by_user_type_actor').on(table.userId, table.type, table.actorId),
-    byCreatedAt: index('notifications_by_created_at').on(table.createdAt),
-  })
-);
+};
 
-export const pushTokens = mysqlTable(
-  'push_tokens',
-  {
+export const notifications = mysqlTable('notifications', notificationsColumns, () => ({
+    byUser: index('notifications_by_user').on((notificationsColumns as any).userId),
+    byUserDedupeKey: index('notifications_by_user_dedupe_key').on((notificationsColumns as any).userId, (notificationsColumns as any).dedupeKey),
+    byUserTypeActor: index('notifications_by_user_type_actor').on((notificationsColumns as any).userId, (notificationsColumns as any).type, (notificationsColumns as any).actorId),
+    byCreatedAt: index('notifications_by_created_at').on((notificationsColumns as any).createdAt),
+} as any));
+
+const pushTokensColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     userId: varchar('user_id', { length: 36 }).notNull(),
     token: varchar('token', { length: 500 }).notNull(),
     platform: varchar('platform', { length: 10 }).notNull(), // 'ios' | 'android'
     deviceId: varchar('device_id', { length: 255 }),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
-  },
-  (table) => ({
-    byUser: index('push_tokens_by_user').on(table.userId),
-    byToken: uniqueIndex('push_tokens_by_token').on(table.token),
-  })
-);
+};
 
-export const reports = mysqlTable(
-  'reports',
-  {
+export const pushTokens = mysqlTable('push_tokens', pushTokensColumns, () => ({
+    byUser: index('push_tokens_by_user').on((pushTokensColumns as any).userId),
+    byToken: uniqueIndex('push_tokens_by_token').on((pushTokensColumns as any).token),
+} as any));
+
+const reportsColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     reporterId: varchar('reporter_id', { length: 36 }).notNull(),
     kind: varchar('kind', { length: 20 }).notNull(), // 'user' | 'post' | 'comment'
@@ -273,17 +247,15 @@ export const reports = mysqlTable(
     assignedTo: varchar('assigned_to', { length: 36 }),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`).$onUpdateFn(() => Date.now()),
-  },
-  (table) => ({
-    byStatus: index('reports_by_status').on(table.status),
-    byReporter: index('reports_by_reporter').on(table.reporterId),
-    byTarget: index('reports_by_target').on(table.targetId),
-  })
-);
+};
 
-export const guardianConsentRequests = mysqlTable(
-  'guardian_consent_requests',
-  {
+export const reports = mysqlTable('reports', reportsColumns, () => ({
+    byStatus: index('reports_by_status').on((reportsColumns as any).status),
+    byReporter: index('reports_by_reporter').on((reportsColumns as any).reporterId),
+    byTarget: index('reports_by_target').on((reportsColumns as any).targetId),
+} as any));
+
+const guardianConsentRequestsColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     minorId: varchar('minor_id', { length: 36 }).notNull(),
     token: varchar('token', { length: 255 }).notNull(),
@@ -291,28 +263,24 @@ export const guardianConsentRequests = mysqlTable(
     guardianEmail: varchar('guardian_email', { length: 255 }),
     expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
-  },
-  (table) => ({
-    byMinor: index('guardian_consent_by_minor').on(table.minorId),
-    byToken: uniqueIndex('guardian_consent_by_token').on(table.token),
-  })
-);
+};
 
-export const userSettings = mysqlTable(
-  'user_settings',
-  {
+export const guardianConsentRequests = mysqlTable('guardian_consent_requests', guardianConsentRequestsColumns, () => ({
+    byMinor: index('guardian_consent_by_minor').on((guardianConsentRequestsColumns as any).minorId),
+    byToken: uniqueIndex('guardian_consent_by_token').on((guardianConsentRequestsColumns as any).token),
+} as any));
+
+const userSettingsColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     userId: varchar('user_id', { length: 36 }).notNull().unique(),
     playbackPrefs: text('playback_prefs'),
-  },
-  (table) => ({
-    byUser: index('user_settings_by_user').on(table.userId),
-  })
-);
+};
 
-export const supportTickets = mysqlTable(
-  'support_tickets',
-  {
+export const userSettings = mysqlTable('user_settings', userSettingsColumns, () => ({
+    byUser: index('user_settings_by_user').on((userSettingsColumns as any).userId),
+} as any));
+
+const supportTicketsColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     userId: varchar('user_id', { length: 36 }).notNull(),
     subject: varchar('subject', { length: 255 }).notNull(),
@@ -323,16 +291,14 @@ export const supportTickets = mysqlTable(
     priority: varchar('priority', { length: 20 }),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`).$onUpdateFn(() => Date.now()),
-  },
-  (table) => ({
-    byUser: index('support_tickets_by_user').on(table.userId),
-    byStatus: index('support_tickets_by_status').on(table.status),
-  })
-);
+};
 
-export const supportTicketMessages = mysqlTable(
-  'support_ticket_messages',
-  {
+export const supportTickets = mysqlTable('support_tickets', supportTicketsColumns, () => ({
+    byUser: index('support_tickets_by_user').on((supportTicketsColumns as any).userId),
+    byStatus: index('support_tickets_by_status').on((supportTicketsColumns as any).status),
+} as any));
+
+const supportTicketMessagesColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     ticketId: varchar('ticket_id', { length: 36 }).notNull(),
     authorId: varchar('author_id', { length: 36 }).notNull(),
@@ -340,15 +306,13 @@ export const supportTicketMessages = mysqlTable(
     body: text('body').notNull(),
     isInternal: boolean('is_internal').default(false),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
-  },
-  (table) => ({
-    byTicket: index('support_ticket_messages_by_ticket').on(table.ticketId),
-  })
-);
+};
 
-export const supportTicketAttachments = mysqlTable(
-  'support_ticket_attachments',
-  {
+export const supportTicketMessages = mysqlTable('support_ticket_messages', supportTicketMessagesColumns, () => ({
+    byTicket: index('support_ticket_messages_by_ticket').on((supportTicketMessagesColumns as any).ticketId),
+} as any));
+
+const supportTicketAttachmentsColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     ticketId: varchar('ticket_id', { length: 36 }).notNull(),
     messageId: varchar('message_id', { length: 36 }),
@@ -357,16 +321,14 @@ export const supportTicketAttachments = mysqlTable(
     contentType: varchar('content_type', { length: 100 }),
     size: int('size'),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
-  },
-  (table) => ({
-    byTicket: index('support_ticket_attachments_by_ticket').on(table.ticketId),
-    byStorageId: index('support_ticket_attachments_by_storage_id').on(table.storageId),
-  })
-);
+};
 
-export const helpArticles = mysqlTable(
-  'help_articles',
-  {
+export const supportTicketAttachments = mysqlTable('support_ticket_attachments', supportTicketAttachmentsColumns, () => ({
+    byTicket: index('support_ticket_attachments_by_ticket').on((supportTicketAttachmentsColumns as any).ticketId),
+    byStorageId: index('support_ticket_attachments_by_storage_id').on((supportTicketAttachmentsColumns as any).storageId),
+} as any));
+
+const helpArticlesColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     slug: varchar('slug', { length: 100 }).notNull().unique(),
     title: varchar('title', { length: 255 }).notNull(),
@@ -375,87 +337,75 @@ export const helpArticles = mysqlTable(
     published: boolean('published').default(false),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`).$onUpdateFn(() => Date.now()),
-  },
-  (table) => ({
-    bySlug: index('help_articles_by_slug').on(table.slug),
-  })
-);
+};
 
-export const accountNotices = mysqlTable(
-  'account_notices',
-  {
+export const helpArticles = mysqlTable('help_articles', helpArticlesColumns, () => ({
+    bySlug: index('help_articles_by_slug').on((helpArticlesColumns as any).slug),
+} as any));
+
+const accountNoticesColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     userId: varchar('user_id', { length: 36 }).notNull(),
     title: varchar('title', { length: 255 }).notNull(),
     body: text('body').notNull(),
     read: boolean('read').default(false),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
-  },
-  (table) => ({
-    byUser: index('account_notices_by_user').on(table.userId),
-  })
-);
+};
 
-export const deletionRequests = mysqlTable(
-  'deletion_requests',
-  {
+export const accountNotices = mysqlTable('account_notices', accountNoticesColumns, () => ({
+    byUser: index('account_notices_by_user').on((accountNoticesColumns as any).userId),
+} as any));
+
+const deletionRequestsColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     userId: varchar('user_id', { length: 36 }).notNull(),
     reason: text('reason'),
     dueAt: bigint('due_at', { mode: 'number' }).notNull(),
     cancelled: boolean('cancelled').default(false),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
-  },
-  (table) => ({
-    byUser: index('deletion_requests_by_user').on(table.userId),
-  })
-);
+};
 
-export const auditLog = mysqlTable(
-  'audit_log',
-  {
+export const deletionRequests = mysqlTable('deletion_requests', deletionRequestsColumns, () => ({
+    byUser: index('deletion_requests_by_user').on((deletionRequestsColumns as any).userId),
+} as any));
+
+const auditLogColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     actorId: varchar('actor_id', { length: 36 }),
     event: varchar('event', { length: 100 }).notNull(),
     data: text('data'),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
-  },
-  (table) => ({
-    byActor: index('audit_log_by_actor').on(table.actorId),
-    byEvent: index('audit_log_by_event').on(table.event),
-  })
-);
+};
 
-export const adminNotes = mysqlTable(
-  'admin_notes',
-  {
+export const auditLog = mysqlTable('audit_log', auditLogColumns, () => ({
+    byActor: index('audit_log_by_actor').on((auditLogColumns as any).actorId),
+    byEvent: index('audit_log_by_event').on((auditLogColumns as any).event),
+} as any));
+
+const adminNotesColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     userId: varchar('user_id', { length: 36 }).notNull(),
     authorId: varchar('author_id', { length: 36 }).notNull(),
     body: text('body').notNull(),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
-  },
-  (table) => ({
-    byUser: index('admin_notes_by_user').on(table.userId),
-  })
-);
+};
 
-export const emailThrottle = mysqlTable(
-  'email_throttle',
-  {
+export const adminNotes = mysqlTable('admin_notes', adminNotesColumns, () => ({
+    byUser: index('admin_notes_by_user').on((adminNotesColumns as any).userId),
+} as any));
+
+const emailThrottleColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     key: varchar('key', { length: 255 }).notNull(),
     windowStart: bigint('window_start', { mode: 'number' }).notNull(),
     count: int('count').default(0),
-  },
-  (table) => ({
-    byKey: uniqueIndex('email_throttle_by_key').on(table.key),
-  })
-);
+};
 
-export const mediaUploads = mysqlTable(
-  'media_uploads',
-  {
+export const emailThrottle = mysqlTable('email_throttle', emailThrottleColumns, () => ({
+    byKey: uniqueIndex('email_throttle_by_key').on((emailThrottleColumns as any).key),
+} as any));
+
+const mediaUploadsColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     userId: varchar('user_id', { length: 36 }).notNull(),
     bucket: varchar('bucket', { length: 20 }).notNull(), // 'avatars' | 'post-media' | 'support-attachments'
@@ -467,76 +417,66 @@ export const mediaUploads = mysqlTable(
     size: int('size'),
     confirmedAt: bigint('confirmed_at', { mode: 'number' }),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
-  },
-  (table) => ({
-    byStorageId: index('media_uploads_by_storage_id').on(table.storageId),
-    byObjectKey: index('media_uploads_by_object_key').on(table.objectKey),
-    byUser: index('media_uploads_by_user').on(table.userId),
-    byExpiresAt: index('media_uploads_by_expires_at').on(table.expiresAt),
-  })
-);
+};
 
-export const savedPosts = mysqlTable(
-  'saved_posts',
-  {
+export const mediaUploads = mysqlTable('media_uploads', mediaUploadsColumns, () => ({
+    byStorageId: index('media_uploads_by_storage_id').on((mediaUploadsColumns as any).storageId),
+    byObjectKey: index('media_uploads_by_object_key').on((mediaUploadsColumns as any).objectKey),
+    byUser: index('media_uploads_by_user').on((mediaUploadsColumns as any).userId),
+    byExpiresAt: index('media_uploads_by_expires_at').on((mediaUploadsColumns as any).expiresAt),
+} as any));
+
+const savedPostsColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     postId: varchar('post_id', { length: 36 }).notNull(),
     userId: varchar('user_id', { length: 36 }).notNull(),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
-  },
-  (table) => ({
-    byUser: index('saved_posts_by_user').on(table.userId),
-    byPost: index('saved_posts_by_post').on(table.postId),
-    uniqueUserPost: uniqueIndex('saved_posts_unique_user_post').on(table.userId, table.postId),
-  })
-);
+};
 
-export const postViews = mysqlTable(
-  'post_views',
-  {
+export const savedPosts = mysqlTable('saved_posts', savedPostsColumns, () => ({
+    byUser: index('saved_posts_by_user').on((savedPostsColumns as any).userId),
+    byPost: index('saved_posts_by_post').on((savedPostsColumns as any).postId),
+    uniqueUserPost: uniqueIndex('saved_posts_unique_user_post').on((savedPostsColumns as any).userId, (savedPostsColumns as any).postId),
+} as any));
+
+const postViewsColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     postId: varchar('post_id', { length: 36 }).notNull(),
     userId: varchar('user_id', { length: 36 }).notNull(),
     day: varchar('day', { length: 10 }).notNull(),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
-  },
-  (table) => ({
-    byPostUserDay: uniqueIndex('post_views_by_post_user_day').on(table.postId, table.userId, table.day),
-    byUser: index('post_views_by_user').on(table.userId),
-  })
-);
+};
 
-export const postLikes = mysqlTable(
-  'post_likes',
-  {
+export const postViews = mysqlTable('post_views', postViewsColumns, () => ({
+    byPostUserDay: uniqueIndex('post_views_by_post_user_day').on((postViewsColumns as any).postId, (postViewsColumns as any).userId, (postViewsColumns as any).day),
+    byUser: index('post_views_by_user').on((postViewsColumns as any).userId),
+} as any));
+
+const postLikesColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     postId: varchar('post_id', { length: 36 }).notNull(),
     userId: varchar('user_id', { length: 36 }).notNull(),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
-  },
-  (table) => ({
-    byPost: index('post_likes_by_post').on(table.postId),
-    byUser: uniqueIndex('post_likes_by_user_post').on(table.userId, table.postId),
-  })
-);
+};
 
-export const commentLikes = mysqlTable(
-  'comment_likes',
-  {
+export const postLikes = mysqlTable('post_likes', postLikesColumns, () => ({
+    byPost: index('post_likes_by_post').on((postLikesColumns as any).postId),
+    byUser: uniqueIndex('post_likes_by_user_post').on((postLikesColumns as any).userId, (postLikesColumns as any).postId),
+} as any));
+
+const commentLikesColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     commentId: varchar('comment_id', { length: 36 }).notNull(),
     userId: varchar('user_id', { length: 36 }).notNull(),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
-  },
-  (table) => ({
-    byComment: index('comment_likes_by_comment').on(table.commentId),
-    byUser: uniqueIndex('comment_likes_by_user_comment').on(table.userId, table.commentId),
-  })
-);
+};
 
-export const calls = mysqlTable(
-  'calls',
-  {
+export const commentLikes = mysqlTable('comment_likes', commentLikesColumns, () => ({
+    byComment: index('comment_likes_by_comment').on((commentLikesColumns as any).commentId),
+    byUser: uniqueIndex('comment_likes_by_user_comment').on((commentLikesColumns as any).userId, (commentLikesColumns as any).commentId),
+} as any));
+
+const callsColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     callerId: varchar('caller_id', { length: 36 }).notNull(),
     calleeId: varchar('callee_id', { length: 36 }).notNull(),
@@ -546,28 +486,26 @@ export const calls = mysqlTable(
     endedAt: bigint('ended_at', { mode: 'number' }),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`).$onUpdateFn(() => Date.now()),
-  },
-  (table) => ({
-    byCaller: index('calls_by_caller').on(table.callerId),
-    byCallee: index('calls_by_callee').on(table.calleeId),
-    byStatus: index('calls_by_status').on(table.status),
-  })
-);
+};
 
-export const callSignals = mysqlTable(
-  'call_signals',
-  {
+export const calls = mysqlTable('calls', callsColumns, () => ({
+    byCaller: index('calls_by_caller').on((callsColumns as any).callerId),
+    byCallee: index('calls_by_callee').on((callsColumns as any).calleeId),
+    byStatus: index('calls_by_status').on((callsColumns as any).status),
+} as any));
+
+const callSignalsColumns = {
     id: varchar('id', { length: 36 }).primaryKey(),
     callId: varchar('call_id', { length: 36 }).notNull(),
     senderId: varchar('sender_id', { length: 36 }).notNull(),
     type: varchar('type', { length: 20 }).notNull(), // 'offer' | 'answer' | 'ice-candidate' | 'hangup' | 'reject' | 'busy'
     payload: text('payload').notNull(),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
-  },
-  (table) => ({
-    byCall: index('call_signals_by_call').on(table.callId),
-  })
-);
+};
+
+export const callSignals = mysqlTable('call_signals', callSignalsColumns, () => ({
+    byCall: index('call_signals_by_call').on((callSignalsColumns as any).callId),
+} as any));
 
 // ============================================
 // TYPE EXPORTS

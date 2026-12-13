@@ -35,8 +35,9 @@ router.get('/', asyncHandler(async (req: AuthenticatedRequest, res) => {
   );
 
   const notifications = await db
-    .select()
+    .select({ notification: schema.notifications, actor: schema.users })
     .from(schema.notifications)
+    .leftJoin(schema.users, eq(schema.notifications.actorId, schema.users.id))
     .where(where)
     .orderBy(desc(schema.notifications.createdAt))
     .limit(limit + 1);
@@ -44,11 +45,16 @@ router.get('/', asyncHandler(async (req: AuthenticatedRequest, res) => {
   const hasMore = notifications.length > limit;
   if (hasMore) notifications.pop();
 
-  const nextCursor = notifications.length > 0 ? notifications[notifications.length - 1].createdAt : null;
+  const nextCursor = notifications.length > 0 ? notifications[notifications.length - 1].notification.createdAt : null;
 
   res.json({
     success: true,
-    data: notifications,
+    data: notifications.map(({ notification, actor }) => ({
+      ...notification,
+      actor: actor
+        ? { id: actor.id, username: actor.username, displayName: actor.displayName, avatarUrl: actor.avatarUrl }
+        : null,
+    })),
     meta: { pagination: { cursor: nextCursor?.toString(), limit, hasMore, hasPrev: !!cursor } },
   });
 }));
