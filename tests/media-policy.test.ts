@@ -12,7 +12,7 @@ import {
   isSupportedB2BucketName,
   maxBytesForBucket,
   POST_CONTENT_TYPES,
-} from '../convex/lib/mediaPolicy.ts';
+} from '../src/lib/mediaPolicy.ts';
 
 test('B2 object keys accept every media bucket', () => {
   assert.equal(isB2ObjectKey('post-media/abc123/7f3c-91aa.jpg'), true);

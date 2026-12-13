@@ -1,4 +1,4 @@
-import { api, backend } from './convex';
+import { api, backend } from './backend';
 
 /**
  * The Expo push token registered by the current install. Kept outside React so

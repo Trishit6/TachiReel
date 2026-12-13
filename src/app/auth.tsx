@@ -19,11 +19,9 @@ import { TachiReelMark, TachiReelWordmark } from '../components/Brand';
 import { SemanticHeading } from '../components/SemanticHeading';
 import { Checkbox, ClayButton, ClayCard, ClayInput, Dialog, IconButton, Notice, PasswordInput, useToast } from '../components/ui';
 import DateOfBirthField from '../components/DateOfBirthField';
-import { useSignIn, useSignUp } from '@clerk/expo/legacy';
-import { useAuth } from '@clerk/expo';
-import { useConvexAuth, useQuery } from 'convex/react';
-import { api, backend , isTeen as checkIsTeen } from '../lib/convex';
-import { waitForConvexAuth } from '../lib/convex-auth';
+import { useAuthState, isBackendConfigured, isTeen as checkIsTeen } from '../lib/backend';
+import { checkUsername, createAccount, signInWithPassword } from '../lib/auth';
+import { useSession } from '../lib/session';
 import { generateUsernameSuggestions, isReservedUsername, isValidUsername, normalizeUsername, usernameProblem } from '../lib/username';
 import { getPasswordStrength, isValidDateOfBirth } from '../lib/signup-validation';
 
@@ -34,6 +32,8 @@ import { useTheme } from '../theme/theme';
 type Mode = 'signIn' | 'signUp';
 type Step = 'form' | 'forgot' | 'code';
 type Field = 'fullName' | 'email' | 'username' | 'password' | 'confirmPassword' | 'birthDate' | 'code';
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const VALUES = [
   { icon: 'lock' as const, label: 'Private by default' },
@@ -76,15 +76,14 @@ export default function AuthScreen() {
   const [debouncedUsername, setDebouncedUsername] = useState('');
   const busyRef = useRef(false);
   const toast = useToast();
-  const { isLoaded: signInLoaded, signIn, setActive: setSignInActive } = useSignIn();
-  const { isLoaded: signUpLoaded, signUp, setActive: setSignUpActive } = useSignUp();
-  const { isAuthenticated, isLoading: authLoading } = useConvexAuth();
-  const { getToken } = useAuth();
-  const me = useQuery(api.users.me, isAuthenticated ? {} : 'skip');
+  const { ready, token } = useAuthState();
+  const { profile: sessionProfile, refresh: refreshSession } = useSession();
+  const isAuthenticated = Boolean(token);
+  const authLoading = !ready;
 
-  // A signed-in Clerk account without a Convex profile is a half-finished
-  // registration. Derive that state instead of setting it from an effect.
-  const needsProfile = pendingProfile || (isAuthenticated && me === null && !busy);
+  // Manual accounts are created complete, so there is no half-registered state
+  // to recover from; the flag stays for the UI copy below.
+  const needsProfile = pendingProfile;
   const signUpView = mode === 'signUp' || needsProfile;
 
   const teenAccount = birthDate.length === 10 && checkIsTeen(birthDate);
@@ -99,12 +98,25 @@ export default function AuthScreen() {
     return () => clearTimeout(timer);
   }, [normalizedUsername]);
 
-  const availability = useQuery(
-    api.users.usernameAvailable,
-    signUpView && isValidUsername(debouncedUsername)
-      ? { username: debouncedUsername }
-      : 'skip',
-  );
+  const [availabilityResult, setAvailabilityResult] = useState<{
+    username: string;
+    result: { available: boolean; reason?: string };
+  } | null>(null);
+  const availability =
+    availabilityResult?.username === debouncedUsername ? availabilityResult.result : undefined;
+
+  useEffect(() => {
+    if (!signUpView || !isValidUsername(debouncedUsername)) return;
+    let active = true;
+    void checkUsername(debouncedUsername)
+      .then((result) => {
+        if (active) setAvailabilityResult({ username: debouncedUsername, result });
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [signUpView, debouncedUsername]);
 
   const availabilityMessage = (() => {
     if (normalizedUsername && isReservedUsername(normalizedUsername)) return 'That username is reserved.';
@@ -119,21 +131,13 @@ export default function AuthScreen() {
     return null;
   })();
 
-  const verifyConvexAuth = async () => {
-    if (!backend) throw new Error('The Convex deployment is not configured.');
-    await backend.query(api.users.authCheck, {});
-  };
-  const ensureConvexAuth = () => waitForConvexAuth(getToken, verifyConvexAuth);
+  const errorMessage = (error: unknown): string =>
+    error instanceof Error && error.message ? error.message : 'Something went wrong. Please try again.';
 
-  const clerkMessage = (error: unknown): string => {
-    const e = error as { errors?: { longMessage?: string; message?: string }[] } | undefined;
-    const message =
-      e?.errors?.[0]?.longMessage || e?.errors?.[0]?.message || (error instanceof Error ? error.message : 'Something went wrong.');
-    // Raw Convex server errors are unreadable; name the cause instead.
-    if (/UNAUTHENTICATED/i.test(message)) {
-      return "Your sign-in had not finished reaching the server. Please try again — if it repeats, restart the app.";
-    }
-    return message;
+  const goToAccount = (status: string | undefined) => {
+    if (status === 'pending_guardian') router.replace('/guardian-pending');
+    else if (status === 'deactivated' || status === 'banned' || status === 'suspended') router.replace('/(tabs)/settings');
+    else router.replace(nextPath ?? '/(tabs)/home');
   };
 
   const validateField = (field: Field): string | null => {
@@ -182,66 +186,21 @@ export default function AuthScreen() {
     setFieldErrors({});
   };
 
-  /** The Convex profile can lag the Clerk session by a tick; poll briefly. */
-  const waitForProfile = async () => {
-    if (!backend) throw new Error('The Convex deployment is not configured.');
-    await ensureConvexAuth();
-    let lastError: unknown = null;
-    for (let attempt = 0; attempt < 12; attempt += 1) {
-      try {
-        const profile = await backend.query(api.users.me, {});
-        if (profile) return profile as { account_status?: string };
-        lastError = null;
-      } catch (error) {
-        lastError = error;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
-    if (lastError) {
-      throw new Error('Could not load your account profile. Check your connection and try again.', {
-        cause: lastError,
-      });
-    }
-    return null;
-  };
-
-  const finishSignIn = async (profileArg?: { account_status?: string }) => {
-    const profile = profileArg ?? (await waitForProfile());
-    if (!profile) {
-      // Clerk is authenticated but the TachiReel profile is missing (a
-      // half-finished registration). Keep the session and finish setup here.
-      setPendingProfile(true);
-      setMode('signUp');
-      setStep('form');
-      setSuccess('One more step: choose your username and date of birth to finish setting up your account.');
-      return;
-    }
-    if (profile.account_status === 'pending_guardian') router.replace('/guardian-pending');
-    else if (profile.account_status === 'active') router.replace(nextPath ?? '/(tabs)/home');
-    else if (
-      profile.account_status === 'deactivated' ||
-      profile.account_status === 'banned' ||
-      profile.account_status === 'suspended'
-    ) {
-      router.replace('/(tabs)/settings');
-    } else throw new Error('Your account is not active. Contact support for help.');
+  const finishSignIn = async (status?: string) => {
+    await refreshSession();
+    goToAccount(status ?? sessionProfile?.account_status);
   };
 
   // A signed-in visitor never sees or uses the sign-up/sign-in form again.
   useEffect(() => {
-    if (authLoading || !isAuthenticated || me === undefined || !me) return;
-    const status = (me as { account_status?: string }).account_status;
-    if (status === 'pending_guardian') router.replace('/guardian-pending');
-    else if (status === 'active') router.replace(nextPath ?? '/(tabs)/home');
-    else if (status === 'deactivated' || status === 'banned' || status === 'suspended') {
-      router.replace('/(tabs)/settings');
-    }
-  }, [authLoading, isAuthenticated, me, nextPath]);
+    if (authLoading || !isAuthenticated || !sessionProfile) return;
+    goToAccount(sessionProfile.account_status);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authLoading, isAuthenticated, sessionProfile?.account_status]);
 
-  // While Clerk/Convex resolve (or while a signed-in visitor is being sent to
-  // their dashboard) show a calm loading state instead of a form they must not
-  // submit. `me === null` is the rare incomplete-profile recovery case below.
-  if (authLoading || (isAuthenticated && me !== null)) {
+  // While the stored session loads, or while a signed-in visitor is being sent
+  // to their dashboard, show a calm loading state instead of the form.
+  if (authLoading || isAuthenticated) {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, backgroundColor: colors.background }}>
         <TachiReelMark size={52} />
@@ -252,33 +211,6 @@ export default function AuthScreen() {
       </View>
     );
   }
-
-  /** Save the selected username and safety fields to the Convex profile. */
-  const saveProfile = async () => {
-    if (!backend) throw new Error('The Convex deployment is not configured.');
-    const payload = {
-      username: normalizeUsername(username),
-      display_name: fullName.trim(),
-      date_of_birth: birthDate,
-    };
-    await ensureConvexAuth();
-    try {
-      return (await backend.mutation(api.users.completeProfile, payload)) as {
-        account_status?: string;
-      };
-    } catch (error) {
-      // Last-resort safety net: Convex can still reject a token Clerk just
-      // minted (e.g. a rotating signing key). The handler throws before it
-      // writes anything, so one more wait-and-retry is safe.
-      const raw = `${(error as { message?: string })?.message ?? ''} ${(error as { data?: unknown })?.data ?? ''}`;
-      if (!/UNAUTHENTICATED/i.test(raw)) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 750));
-      await ensureConvexAuth();
-      return (await backend.mutation(api.users.completeProfile, payload)) as {
-        account_status?: string;
-      };
-    }
-  };
 
   const authenticate = async () => {
     if (busyRef.current) return;
@@ -298,8 +230,8 @@ export default function AuthScreen() {
     setFieldErrors(next);
     if (Object.keys(next).length > 0) return;
 
-    if (!backend) {
-      setError('The Convex deployment is not configured. Set EXPO_PUBLIC_CONVEX_URL in .env.');
+    if (!isBackendConfigured) {
+      setError('The app backend is not configured. Set EXPO_PUBLIC_API_URL in .env.');
       return;
     }
 
@@ -310,87 +242,31 @@ export default function AuthScreen() {
       return;
     }
 
-    if (!needsProfile) {
-      if (!signInLoaded || !signUpLoaded) {
-        setError('Authentication is still loading. Try again in a moment.');
-        return;
-      }
-      if (!signIn || !signUp || !setSignInActive || !setSignUpActive) return;
-    }
-
     busyRef.current = true;
     setBusy(true);
     try {
       await writePreference('tachireel.remember', remember ? '1' : '0');
 
       if (signUpView) {
-        // Retry path: Clerk already has the session but the profile failed to
-        // save (for example a username conflict). Do not create a second
-        // Clerk sign-up; just finish the profile.
-        if (needsProfile) {
-          const profile = await saveProfile();
-          setPendingProfile(false);
-          toast.show('Welcome to TachiReel!', 'success');
-          await finishSignIn(profile);
-          return;
-        }
-
-        if (!signUp) throw new Error('Authentication is still loading. Try again in a moment.');
-
-        // Only send parameters this Clerk instance accepts. The username is
-        // deliberately NOT sent to Clerk (it is not enabled there); it lives
-        // in the Convex profile. Optional name attributes are only sent when
-        // Clerk reports them as required.
-        await signUp.create({ emailAddress: email.trim(), password });
-        const missing = signUp.missingFields ?? [];
-        const nameUpdate: { firstName?: string; lastName?: string } = {};
-        if (missing.includes('first_name')) nameUpdate.firstName = fullName.trim().split(/\s+/)[0];
-        if (missing.includes('last_name')) nameUpdate.lastName = fullName.trim().split(/\s+/).slice(1).join(' ') || '';
-        if (Object.keys(nameUpdate).length > 0) await signUp.update(nameUpdate);
-
-        if (signUp.status === 'complete' && signUp.createdSessionId) {
-          await setSignUpActive!({ session: signUp.createdSessionId });
-          let profile: { account_status?: string };
-          try {
-            profile = await saveProfile();
-          } catch (profileError) {
-            // Clerk is signed in; switch to the profile-retry path so the next
-            // submit does not create a second Clerk account.
-            setPendingProfile(true);
-            throw profileError;
-          }
-          setPendingProfile(false);
-          toast.show('Welcome to TachiReel!', 'success');
-          await finishSignIn(profile);
-          return;
-        }
-
-        const stillMissing = signUp.missingFields ?? [];
-        if (stillMissing.length > 0) {
-          throw new Error(
-            `Clerk still needs ${stillMissing.join(', ')}. Enable those fields in the Clerk sign-up settings or contact support.`,
-          );
-        }
-
-        await signUp.prepareEmailAddressVerification({ strategy: 'email_code' });
-        setCode('');
-        setCodePurpose('signup');
-        setStep('code');
-        setSuccess('We sent a verification code to your email. Enter it below.');
+        const user = await createAccount({
+          email: email.trim(),
+          password,
+          username: normalizedUsername,
+          displayName: fullName.trim(),
+          dateOfBirth: birthDate,
+        });
+        setPendingProfile(false);
+        toast.show('Welcome to TachiReel!', 'success');
+        await finishSignIn(user.account_status);
         return;
       }
 
-      if (!signIn) throw new Error('Authentication is still loading. Try again in a moment.');
-      await signIn.create({ strategy: 'password', identifier: email.trim(), password });
-      if (signIn.status === 'complete' && signIn.createdSessionId) {
-        await setSignInActive!({ session: signIn.createdSessionId });
-        toast.show("You're signed in!", 'success');
-        await finishSignIn();
-        return;
-      }
-      throw new Error('That email and password did not match.');
+      await signInWithPassword(email.trim(), password);
+      toast.show("You're signed in!", 'success');
+      await finishSignIn();
+      return;
     } catch (authError) {
-      setError(clerkMessage(authError));
+      setError(errorMessage(authError));
     } finally {
       setBusy(false);
       busyRef.current = false;
@@ -398,95 +274,20 @@ export default function AuthScreen() {
   };
 
   const sendReset = async () => {
-    if (busyRef.current) return;
     setError(null);
     setSuccess(null);
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    if (!EMAIL_PATTERN.test(email.trim())) {
       setError('Enter your email address first.');
       return;
     }
-    if (!signInLoaded) {
-      setError('Authentication is still loading. Try again in a moment.');
-      return;
-    }
-    if (!signIn || !setSignInActive) return;
-    busyRef.current = true;
-    setBusy(true);
-    try {
-      await signIn.create({ strategy: 'reset_password_email_code', identifier: email.trim() });
-      setCode('');
-      setCodePurpose('reset');
-      setStep('code');
-      setSuccess('We sent a reset code to your email. Enter it with your new password.');
-    } catch (authError) {
-      setError(clerkMessage(authError));
-    } finally {
-      setBusy(false);
-      busyRef.current = false;
-    }
+    setSuccess(
+      'Password resets by email are not available yet. Log in with your current password, or ask support for help.',
+    );
   };
 
   const verifyCode = async () => {
-    if (busyRef.current) return;
-    setError(null);
-    setSuccess(null);
-    if (!signIn || !signUp || !setSignInActive || !setSignUpActive) return;
-    if (!code.trim()) {
-      setError('Enter the code we sent you.');
-      return;
-    }
-    busyRef.current = true;
-    setBusy(true);
-    try {
-      if (codePurpose === 'signup') {
-        const result = await signUp.attemptEmailAddressVerification({ code: code.trim() });
-        if (result.status === 'complete' && result.createdSessionId) {
-          await setSignUpActive({ session: result.createdSessionId });
-          try {
-            const profile = await saveProfile();
-            setPendingProfile(false);
-            toast.show('Welcome to TachiReel!', 'success');
-            await finishSignIn(profile);
-          } catch (profileError) {
-            // Keep the Clerk session and let the user retry the profile step
-            // instead of leaving a half-registered account with no profile.
-            setPendingProfile(true);
-            setMode('signUp');
-            setStep('form');
-            setCode('');
-            setError(
-              `${clerkMessage(profileError)} Choose a different username and press Create account to finish setting up.`,
-            );
-          }
-          return;
-        }
-        throw new Error('Verification did not complete. Try again.');
-      }
-      const passwordError = validateField('password');
-      if (passwordError) {
-        setFieldErrors((current) => ({ ...current, password: passwordError }));
-        setError(passwordError);
-        return;
-      }
-      const result = await signIn.attemptFirstFactor({
-        strategy: 'reset_password_email_code',
-        code: code.trim(),
-        password,
-      });
-      if (result.status === 'complete' && result.createdSessionId) {
-        await setSignInActive({ session: result.createdSessionId });
-        await finishSignIn();
-        return;
-      }
-      throw new Error('Reset did not complete. Try again.');
-    } catch (authError) {
-      setError(clerkMessage(authError));
-    } finally {
-      setBusy(false);
-      busyRef.current = false;
-    }
+    setError('No code is needed. Log in with your email and password.');
   };
-
 
   const modeTab = (item: Mode, label: string) => {
     const active = mode === item;

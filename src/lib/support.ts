@@ -1,6 +1,6 @@
 import type { ImagePickerAsset } from 'expo-image-picker';
-import type { Id } from '../../convex/_generated/dataModel';
-import { api, type BackendClient } from './convex';
+import type { Id } from './backend';
+import { api, type BackendClient } from './backend';
 import { fileExtension, readAssetBody } from './upload';
 import { privateMediaUrl } from './media';
 

@@ -6,7 +6,7 @@ import Feather from '@expo/vector-icons/Feather';
 import { TachiReelMark, TachiReelWordmark } from '../components/Brand';
 import { SemanticHeading } from '../components/SemanticHeading';
 import { Avatar, ClayButton, ClayCard, ClayInput, Notice } from '../components/ui';
-import { api, backend } from '../lib/convex';
+import { api, backend } from '../lib/backend';
 import { useTheme } from '../theme/theme';
 
 type ConsentStatus = 'pending' | 'approved' | 'declined' | 'expired';
@@ -168,7 +168,7 @@ export default function GuardianConsentScreen() {
                 </View>
                 <SemanticHeading style={[type.h2, { color: colors.ink, textAlign: 'center' }]}>Consent review is offline.</SemanticHeading>
                 <Text style={[type.small, { color: colors.muted, textAlign: 'center' }]}>
-                  Set EXPO_PUBLIC_CONVEX_URL in the .env file to review guardian consent requests.
+                  Set EXPO_PUBLIC_API_URL in the .env file to review guardian consent requests.
                 </Text>
                 <ClayButton label="Back to sign in" variant="secondary" onPress={() => router.replace('/auth')} />
               </ClayCard>

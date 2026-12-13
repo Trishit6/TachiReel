@@ -9,7 +9,7 @@ import { DEMO_CONVERSATIONS, isDemoMode } from '../../../lib/demo-data';
 import { fetchConversation, markConversationRead, type Conversation } from '../../../lib/messages';
 import { useSession } from '../../../lib/session';
 import { readPreference, writePreference } from '../../../lib/storage';
-import { backend } from '../../../lib/convex';
+import { backend } from '../../../lib/backend';
 import { useTheme } from '../../../theme/theme';
 
 export default function ChatScreen() {

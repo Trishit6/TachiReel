@@ -14,7 +14,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import type { BackendClient } from '../../lib/convex';
+import type { BackendClient } from '../../lib/backend';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MediaImage } from '../../components/MediaImage';
@@ -60,7 +60,7 @@ import {
 import { ShareSheet } from '../../components/ShareSheet';
 import { normalizeReelyxId, publicReelyxId, reelyxHref, ROUTES } from '../../lib/routes';
 import { useSession } from '../../lib/session';
-import { backend } from '../../lib/convex';
+import { backend } from '../../lib/backend';
 import { useLikeAction } from '../../lib/use-like-action';
 import { DEFAULT_PLAYBACK_PREFS, loadPlaybackPrefs, normalizePlaybackPrefs, savePlaybackPrefs, shouldAutoplayVideo, type PlaybackPrefs } from '../../lib/playback';
 import { clampVolume } from '../../lib/playback-prefs';

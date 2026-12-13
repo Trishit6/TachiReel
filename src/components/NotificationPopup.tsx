@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Animated, AppState, Platform, Pressable, Text, View } from 'react-native';
-import { useQuery } from 'convex/react';
+import { useQuery } from '../lib/backend';
 import { usePathname, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
-import { api, backend } from '../lib/convex';
+import { api, backend } from '../lib/backend';
 import { isDemoMode } from '../lib/demo-data';
 import { useSession } from '../lib/session';
 import { ROUTES } from '../lib/routes';

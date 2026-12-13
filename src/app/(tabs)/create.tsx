@@ -17,7 +17,7 @@ import { MediaImage } from '../../components/MediaImage';
 import { ClayButton, ClayCard, ClayInput, Chip, Dialog, Notice, PageHeader, PressableScale } from '../../components/ui';
 import { useSession } from '../../lib/session';
 import { readPreference, writePreference } from '../../lib/storage';
-import { api, backend } from '../../lib/convex';
+import { api, backend } from '../../lib/backend';
 import { deleteMedia } from '../../lib/media';
 import { isUploadCancelled, uploadAsset, validateAsset } from '../../lib/upload';
 import { friendlyMediaError } from '../../lib/media-errors';

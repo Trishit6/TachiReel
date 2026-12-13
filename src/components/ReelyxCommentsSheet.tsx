@@ -7,7 +7,7 @@ import { useTheme } from '../theme/theme';
 import { formatRelativeTime } from '../lib/format';
 import { addReelyxComment, fetchReelyxComments, type ReelyxComment, type ReelyxVideo } from '../lib/reelyx';
 import { useSession } from '../lib/session';
-import { backend } from '../lib/convex';
+import { backend } from '../lib/backend';
 
 type Props = {
   visible: boolean;

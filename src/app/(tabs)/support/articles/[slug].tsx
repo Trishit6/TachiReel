@@ -6,7 +6,7 @@ import { SemanticHeading } from '../../../../components/SemanticHeading';
 import { ClayButton, ClayCard, EmptyState, LoadingState, PageHeader } from '../../../../components/ui';
 import { privatePageMetadata, publicPageMetadata } from '../../../../lib/seo';
 import { allSupportArticles, getSupportArticle, loadPublishedHelpContent, SUPPORT_ARTICLES } from '../../../../lib/support-content';
-import { backend } from '../../../../lib/convex';
+import { backend } from '../../../../lib/backend';
 import { useTheme } from '../../../../theme/theme';
 
 export function generateStaticParams() {

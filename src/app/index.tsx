@@ -7,8 +7,8 @@ import Feather from '@expo/vector-icons/Feather';
 import { TachiReelMark, TachiReelWordmark } from '../components/Brand';
 import { HeroSection } from '../components/hero/HeroSection';
 import { ClayButton, ClayCard } from '../components/ui';
-import { useConvexAuth, useQuery } from 'convex/react';
-import { api } from '../lib/convex';
+import { useConvexAuth, useQuery } from '../lib/backend';
+import { api } from '../lib/backend';
 import { useSession } from '../lib/session';
 import { useTheme } from '../theme/theme';
 import { useHydrated } from '../hooks/useHydrated';
@@ -66,21 +66,6 @@ export default function IndexScreen() {
     { key: 'community', label: 'Community' },
     { key: 'safety', label: 'Safety' },
   ];
-
-  const navElements = navItems.map((item) => (
-    <Pressable
-      key={item.key}
-      onPress={() => jump(item.key)}
-      style={({ pressed }) => ({
-        paddingHorizontal: 13,
-        paddingVertical: 8,
-        borderRadius: 10,
-        backgroundColor: pressed ? colors.backgroundAlt : 'transparent',
-      })}
-    >
-      <Text style={[type.smallMedium, { color: colors.inkSoft }]}>{item.label}</Text>
-    </Pressable>
-  ));
 
   const featureElements = FEATURES.map((feature) => (
     <ClayCard key={feature.title} style={{ flexGrow: 1, flexBasis: wide ? 280 : '100%', padding: 24, minHeight: 220 }} radius={28}>
@@ -153,7 +138,20 @@ export default function IndexScreen() {
 
             {wide ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                {navElements}
+                {navItems.map((item) => (
+                  <Pressable
+                    key={item.key}
+                    onPress={() => scrollRef.current?.scrollTo({ y: sectionY.current[item.key] ?? 0, animated: true })}
+                    style={({ pressed }) => ({
+                      paddingHorizontal: 13,
+                      paddingVertical: 8,
+                      borderRadius: 10,
+                      backgroundColor: pressed ? colors.backgroundAlt : 'transparent',
+                    })}
+                  >
+                    <Text style={[type.smallMedium, { color: colors.inkSoft }]}>{item.label}</Text>
+                  </Pressable>
+                ))}
               </View>
             ) : null}
 

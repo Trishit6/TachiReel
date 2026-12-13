@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import { api, type BackendClient } from './convex';
+import { api, type BackendClient } from './backend';
 import { readPreference, readPreferenceSync, writePreference } from './storage';
 import { DEFAULT_PLAYBACK_PREFS, normalizePlaybackPrefs, type PlaybackPrefs } from './playback-prefs';
 

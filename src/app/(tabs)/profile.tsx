@@ -10,7 +10,7 @@ import { DEMO_POSTS, DEMO_PROFILE, isDemoMode } from '../../lib/demo-data';
 import { fetchFeed, fetchMyStats, fetchSavedPosts, type FeedPost } from '../../lib/posts';
 import { profileLink, shareLink } from '../../lib/share';
 import { useSession } from '../../lib/session';
-import { backend } from '../../lib/convex';
+import { backend } from '../../lib/backend';
 import { useShellBottomInset } from '../../components/AppShell';
 import { useTheme } from '../../theme/theme';
 

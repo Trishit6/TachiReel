@@ -19,7 +19,7 @@ import { isDemoMode } from '../../lib/demo-data';
 import { useSession } from '../../lib/session';
 import { fetchSupportStats, fetchSupportTickets, type SupportStats, type SupportStatus, type SupportTicket } from '../../lib/support';
 import { allSupportArticles, allSupportFaqs, loadPublishedHelpContent, searchSupportArticles } from '../../lib/support-content';
-import { backend } from '../../lib/convex';
+import { backend } from '../../lib/backend';
 import { useTheme } from '../../theme/theme';
 
 const STATUSES: Record<SupportStatus, { label: string; tone: 'sage' | 'butter' | 'mint' | 'muted' }> = {

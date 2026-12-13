@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
-import type { Id } from "../../../convex/_generated/dataModel";
+import type { Id } from '../../lib/backend';
 import { CallStatus, useCallContext } from "../../components/Call";
 import { ClayButton, ClayCard } from "../../components/ui";
 import { SemanticHeading } from "../../components/SemanticHeading";

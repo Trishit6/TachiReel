@@ -2,8 +2,7 @@
 import '../lib/web-crypto-polyfill';
 import { useMemo, type PropsWithChildren } from 'react';
 import { Stack } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
-import { ActivityIndicator, Platform, View, useColorScheme , Text } from 'react-native';
+import { ActivityIndicator, Platform, View, useColorScheme, Text, StatusBar } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
 import { BricolageGrotesque_800ExtraBold } from '@expo-google-fonts/bricolage-grotesque/800ExtraBold';
@@ -13,11 +12,8 @@ import { PlusJakartaSans_600SemiBold } from '@expo-google-fonts/plus-jakarta-san
 import { PlusJakartaSans_700Bold } from '@expo-google-fonts/plus-jakarta-sans/700Bold';
 import { PlusJakartaSans_800ExtraBold } from '@expo-google-fonts/plus-jakarta-sans/800ExtraBold';
 import { FontDisplay, loadAsync, useFonts } from 'expo-font';
-import { ClerkProvider, useAuth, useUser } from '@clerk/expo';
-import { tokenCache } from '@clerk/expo/token-cache';
-import { ConvexProviderWithClerk } from 'convex/react-clerk';
 import { PostHogProvider } from 'posthog-react-native';
-import { backend } from '../lib/convex';
+import { isBackendConfigured } from '../lib/backend';
 import { posthog } from '../lib/posthog';
 import { SessionProvider } from '../lib/session';
 import { AuthRouter } from '../components/AuthRouter';
@@ -26,7 +22,6 @@ import { TachiReelMark } from '../components/Brand';
 import { ToastProvider } from '../components/ui';
 import { ThemeProvider, useTheme } from '../theme/theme';
 import { dark, light } from '../theme/colors';
-import { clerkIdentityKey } from '../lib/auth-routing';
 import { CallProvider } from '../components/Call';
 import { MessageBanner } from '../components/MessageBanner';
 import { NotificationPopup } from '../components/NotificationPopup';
@@ -79,8 +74,6 @@ function NativeFontGate() {
   return <AppProviders />;
 }
 
-const CLERK_KEY = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY?.trim() || '';
-
 function AppProviders() {
   const tree = <AppTree />;
   return posthog ? <PostHogProvider client={posthog}>{tree}</PostHogProvider> : tree;
@@ -90,28 +83,21 @@ function AppTree() {
   return (
     <SafeAreaProvider>
       <ThemeProvider>
-        {!backend || !CLERK_KEY ? (
+        {!isBackendConfigured ? (
           <MissingBackend />
         ) : (
-          <ClerkProvider
-            publishableKey={CLERK_KEY}
-            tokenCache={Platform.OS === 'web' ? undefined : tokenCache}
-          >
-            <ClerkConvexProvider client={backend}>
-              <ToastProvider>
-                <SessionProvider>
-                  <PushNotificationsBridge />
-                  <CallProvider>
-                    <AuthRouter>
-                      <RootStack />
-                    </AuthRouter>
-                    <MessageBanner />
-                    <NotificationPopup />
-                  </CallProvider>
-                </SessionProvider>
-              </ToastProvider>
-            </ClerkConvexProvider>
-          </ClerkProvider>
+          <ToastProvider>
+            <SessionProvider>
+              <PushNotificationsBridge />
+              <CallProvider>
+                <AuthRouter>
+                  <RootStack />
+                </AuthRouter>
+                <MessageBanner />
+                <NotificationPopup />
+              </CallProvider>
+            </SessionProvider>
+          </ToastProvider>
         )}
       </ThemeProvider>
     </SafeAreaProvider>
@@ -123,21 +109,6 @@ function PushNotificationsBridge() {
   return null;
 }
 
-function ClerkConvexProvider({
-  children,
-  client,
-}: PropsWithChildren<{ client: NonNullable<typeof backend> }>) {
-  const { isLoaded } = useAuth();
-  const { user } = useUser();
-  const identityKey = clerkIdentityKey(isLoaded, user?.id ?? null);
-
-  return (
-    <ConvexProviderWithClerk key={identityKey} client={client} useAuth={useAuth}>
-      {children}
-    </ConvexProviderWithClerk>
-  );
-}
-
 function MissingBackend() {
   const { colors, type } = useTheme();
   return (
@@ -145,18 +116,17 @@ function MissingBackend() {
       <TachiReelMark size={56} />
       <Text style={[type.h2, { color: colors.ink, textAlign: 'center' }]}>TachiReel needs its backend</Text>
       <Text style={[type.body, { color: colors.muted, textAlign: 'center' }]}>
-        Set EXPO_PUBLIC_CONVEX_URL and EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY in .env, then restart the app.
+        Set EXPO_PUBLIC_API_URL in .env to the address of the TachiReel server, then restart the app.
       </Text>
     </View>
   );
 }
 
-/** Shown when EXPO_PUBLIC_CONVEX_URL is missing; there is no offline backend. */
 function RootStack() {
   const { resolved, colors, motion, reduceMotion } = useTheme();
   return (
     <>
-      <StatusBar style={resolved === 'dark' ? 'light' : 'dark'} />
+      <StatusBar barStyle={resolved === 'dark' ? 'light-content' : 'dark-content'} />
       <Stack
         screenOptions={{
           headerShown: false,

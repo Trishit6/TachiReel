@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
 import { useRouter, type Href } from 'expo-router';
-import { useMutation } from 'convex/react';
+import { useMutation } from '../lib/backend';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
-import { api } from '../lib/convex';
+import { api } from '../lib/backend';
 import { useSession } from '../lib/session';
 import { setCurrentPushToken } from '../lib/push-token';
 import { chatHref, ROUTES } from '../lib/routes';

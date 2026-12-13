@@ -7,8 +7,8 @@ import Feather from '@expo/vector-icons/Feather';
 import { TachiReelMark, TachiReelWordmark } from '../components/Brand';
 import { SemanticHeading } from '../components/SemanticHeading';
 import { ClayButton, ClayCard, ClayInput, Notice } from '../components/ui';
-import { getClerkInstance } from '@clerk/expo';
-import { api, backend } from '../lib/convex';
+import { signOutAccount } from '../lib/auth';
+import { api, backend } from '../lib/backend';
 import { useTheme } from '../theme/theme';
 
 type ConsentStatus = 'pending' | 'approved' | 'declined' | 'expired';
@@ -35,7 +35,7 @@ function withExpiry(request: ConsentRequest | null): ConsentRequest | null {
 }
 
 export default function GuardianPendingScreen() {
-  const signOutClerk = () => getClerkInstance().signOut();
+  const signOutClerk = () => signOutAccount();
   const { colors, type } = useTheme();
   const [guardianEmail, setGuardianEmail] = useState('');
   const [request, setRequest] = useState<ConsentRequest | null>(null);
@@ -189,7 +189,7 @@ export default function GuardianPendingScreen() {
               </View>
               <SemanticHeading style={[type.h2, { color: colors.ink, textAlign: 'center' }]}>Consent needs a backend.</SemanticHeading>
               <Text style={[type.small, { color: colors.muted, textAlign: 'center' }]}>
-                Set EXPO_PUBLIC_CONVEX_URL in the .env file to manage guardian consent requests.
+                Set EXPO_PUBLIC_API_URL in the .env file to manage guardian consent requests.
               </Text>
               <ClayButton label="Back to log in" variant="secondary" onPress={() => router.replace('/auth')} />
             </ClayCard>

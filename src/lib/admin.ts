@@ -1,5 +1,5 @@
 import { createSignedUrls, type MediaBucket } from './media';
-import { api, backend } from './convex';
+import { api, backend } from './backend';
 
 export type AdminRole =
   | 'super_admin'

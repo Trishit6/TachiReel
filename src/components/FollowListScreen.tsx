@@ -13,7 +13,7 @@ import {
   type FollowListPerson,
   type FollowState,
 } from '../lib/posts';
-import { backend } from '../lib/convex';
+import { backend } from '../lib/backend';
 import { profileHref } from '../lib/routes';
 import { useSession } from '../lib/session';
 import { useTheme } from '../theme/theme';

@@ -15,7 +15,7 @@ import {
   useToast,
 } from '../../components/ui';
 import { isDemoMode } from '../../lib/demo-data';
-import { backend } from '../../lib/convex';
+import { backend } from '../../lib/backend';
 import {
   fetchFollowers,
   fetchFollowRequests,

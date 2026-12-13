@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 import type { ImagePickerAsset } from 'expo-image-picker';
-import type { Id } from '../../convex/_generated/dataModel';
+import type { Id } from './backend';
 import {
   AVATAR_MAX_BYTES,
   POST_MAX_BYTES,
@@ -8,15 +8,15 @@ import {
   isB2ObjectKey,
   maxBytesForBucket,
   type MediaBucket,
-} from '../../convex/lib/mediaPolicy';
-import { api, backend, isConvexConfigured, type BackendClient } from './convex';
+} from './mediaPolicy';
+import { api, backend, isConvexConfigured, type BackendClient } from './backend';
 import {
   isPrivateMediaReference,
   resolvePrivateMediaReference,
 } from './media-url';
 import { classifyMediaUploadResponse, MediaUploadError } from './media-errors';
 
-export type { MediaBucket } from '../../convex/lib/mediaPolicy';
+export type { MediaBucket } from './mediaPolicy';
 export const MAX_AVATAR_BYTES = AVATAR_MAX_BYTES;
 
 /** Upload directly to Backblaze B2 through the Convex upload actions. */
@@ -159,13 +159,13 @@ export async function createSignedUrls(
  * the browser error `net::ERR_UNKNOWN_URL_SCHEME`.
  */
 export function resolveMediaReference(url: string | null | undefined): string | null {
-  return resolvePrivateMediaReference(url, process.env.EXPO_PUBLIC_CONVEX_SITE_URL);
+  return resolvePrivateMediaReference(url, process.env.EXPO_PUBLIC_API_URL);
 }
 
 export function privateMediaUrl(storageId: string): string {
-  const siteUrl = process.env.EXPO_PUBLIC_CONVEX_SITE_URL?.trim().replace(/\/+$/, '');
+  const siteUrl = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, '');
   if (!siteUrl) {
-    throw new Error('Set EXPO_PUBLIC_CONVEX_SITE_URL to serve protected media through Convex.');
+    throw new Error('Set EXPO_PUBLIC_API_URL to serve protected media through Convex.');
   }
   return `${siteUrl}/media?storageId=${encodeURIComponent(storageId)}`;
 }
@@ -174,7 +174,7 @@ export function isPrivateMediaUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   // Unresolved private media reference (should be normalized before rendering).
   if (isPrivateMediaReference(url)) return true;
-  const siteUrl = process.env.EXPO_PUBLIC_CONVEX_SITE_URL?.trim().replace(/\/+$/, '');
+  const siteUrl = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, '');
   if (!siteUrl) return false;
   const marker = `${siteUrl}/media?storageId=`;
   if (!url.startsWith(marker)) return false;

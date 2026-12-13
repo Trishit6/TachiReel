@@ -5,7 +5,7 @@ import { router } from 'expo-router';
 import { TachiReelMark, TachiReelWordmark } from '../components/Brand';
 import { SemanticHeading } from '../components/SemanticHeading';
 import { ClayButton, ClayCard, IconButton } from '../components/ui';
-import { backend } from '../lib/convex';
+import { backend } from '../lib/backend';
 import { useTheme } from '../theme/theme';
 
 export default function ResetPasswordScreen() {
@@ -34,7 +34,7 @@ export default function ResetPasswordScreen() {
               <Text style={[type.body, { color: colors.muted }]}>
                 Password reset uses a code sent to your email. Go to the sign-in screen, choose “Forgot password?”, and enter your email to receive it.
               </Text>
-              {backend ? null : <Text style={[type.small, { color: colors.muted }]}>Set EXPO_PUBLIC_CONVEX_URL in .env to enable account recovery.</Text>}
+              {backend ? null : <Text style={[type.small, { color: colors.muted }]}>Set EXPO_PUBLIC_API_URL in .env to enable account recovery.</Text>}
               <View style={{ marginTop: 8 }}>
                 <ClayButton label="Go to sign in" full iconRight="arrow-right" onPress={() => router.replace('/auth')} />
               </View>

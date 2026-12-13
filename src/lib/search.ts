@@ -6,7 +6,7 @@
  */
 import { DEMO_PEOPLE, DEMO_POSTS, isDemoMode, type DemoPerson } from './demo-data';
 import { signPaths } from './posts';
-import { api, backend } from './convex';
+import { api, backend } from './backend';
 
 export type SearchGroup = 'People' | 'Posts' | 'Hashtags' | 'Places';
 

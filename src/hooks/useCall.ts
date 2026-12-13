@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
-import { useMutation, useQuery } from "convex/react";
-import type { Id } from "../../convex/_generated/dataModel";
-import { api } from "../lib/convex";
+import { useMutation, useQuery } from '../lib/backend';
+import type { Id } from '../lib/backend';
+import { api } from '../lib/backend';
 import { useSession } from "../lib/session";
 import type { CallType, CallView } from "../types/call";
 
@@ -492,7 +492,7 @@ export function useCall() {
     if (!activeCall || !signals?.length || !peerConnectionReady || processingSignalsRef.current) return;
     const pc = peerConnectionRef.current;
     if (!pc) return;
-    const pending = signals.filter((signal) => !processedSignalIdsRef.current.has(String(signal._id)));
+    const pending = signals.filter((signal: any) => !processedSignalIdsRef.current.has(String(signal._id)));
     if (!pending.length) return;
     processingSignalsRef.current = true;
     void (async () => {
@@ -524,15 +524,15 @@ export function useCall() {
           processed.push(signal);
         }
         if (processed.length) {
-          processed.forEach((signal) => processedSignalIdsRef.current.add(String(signal._id)));
+          processed.forEach((signal: any) => processedSignalIdsRef.current.add(String(signal._id)));
           await acknowledgeSignalsMutation({
             callId: activeCall.id,
             sessionId: activeCall.sessionId,
-            signalIds: processed.map((signal) => signal._id),
+            signalIds: processed.map((signal: any) => signal._id),
           });
         }
       } catch (error) {
-        processed.forEach((signal) => processedSignalIdsRef.current.delete(String(signal._id)));
+        processed.forEach((signal: any) => processedSignalIdsRef.current.delete(String(signal._id)));
         setCallError(error instanceof Error ? error.message : "Could not process call signaling.");
       } finally {
         processingSignalsRef.current = false;

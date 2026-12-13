@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type PropsWithChildren } from 'react';
 import { adminApi, friendlyError, hasPermission, type AdminAccess, type AdminPermission } from '../../lib/admin';
 import { useSession } from '../../lib/session';
-import { backend } from '../../lib/convex';
+import { backend } from '../../lib/backend';
 
 type AdminContextValue = {
   loading: boolean;

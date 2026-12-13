@@ -8,10 +8,8 @@ import { TachiReelMark, TachiReelWordmark } from '../../components/Brand';
 import { ClayButton, ClayCard, ClayInput, IconButton, Notice } from '../../components/ui';
 import { adminApi, type AdminAccess, type AdminPermission } from '../../lib/admin';
 import { useSession } from '../../lib/session';
-import { useSignIn } from '@clerk/expo/legacy';
-import { getClerkInstance, useAuth } from '@clerk/expo';
-import { api, isConvexConfigured, backend } from '../../lib/convex';
-import { waitForConvexAuth } from '../../lib/convex-auth';
+import { isBackendConfigured } from '../../lib/backend';
+import { signInWithPassword, signOutAccount } from '../../lib/auth';
 import { brand } from '../../theme/brand';
 import { useTheme } from '../../theme/theme';
 
@@ -36,8 +34,6 @@ export default function AdminLoginScreen() {
   const { colors, type, resolved, toggleTheme } = useTheme();
   const { width } = useWindowDimensions();
   const { refresh, userId, loading: sessionLoading } = useSession();
-  const { isLoaded: signInLoaded, signIn, setActive } = useSignIn();
-  const { getToken } = useAuth();
   const compact = width < 720;
 
   const [email, setEmail] = useState('');
@@ -66,12 +62,8 @@ export default function AdminLoginScreen() {
     setError(null);
     setNotice(null);
 
-    if (!signInLoaded || !signIn || !setActive) {
-      setError('Authentication is still loading. Try again in a moment.');
-      return;
-    }
-    if (!isConvexConfigured || !backend) {
-      setError('Administrator sign in needs a connected Convex project. Preview mode never grants staff access.');
+    if (!isBackendConfigured) {
+      setError('Administrator sign in needs a connected backend. Preview mode never grants staff access.');
       return;
     }
     if (!EMAIL_PATTERN.test(email.trim())) {
@@ -85,20 +77,13 @@ export default function AdminLoginScreen() {
 
     setBusy(true);
     try {
-      if (!signInLoaded) throw new Error('Authentication is still loading.');
-      const result = await signIn.create({ identifier: email.trim(), password });
-      if (result.status !== 'complete' || !result.createdSessionId) throw new Error('invalid login credentials');
-      await setActive({ session: result.createdSessionId });
+      await signInWithPassword(email.trim(), password);
 
-      await waitForConvexAuth(getToken, async () => {
-        if (!backend) throw new Error('The Convex deployment is not configured.');
-        await backend.query(api.users.authCheck, {});
-      });
-      // Trust only the server-side Convex query: it reads the active role.
+      // Trust only the server-side query: it reads the active role.
       const [access] = await adminApi.access();
       if (!access?.role) {
         // Do not leave a valid member session behind on a failed admin login.
-        await getClerkInstance().signOut();
+        await signOutAccount();
         await refresh();
         setError('This account does not have an active administrator role. Ask a Super Admin to assign one.');
         return;

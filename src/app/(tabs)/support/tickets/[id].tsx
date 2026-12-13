@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
-import { useAuth } from '@clerk/expo';
+import { useAuth } from '../../../../lib/backend';
 import { SemanticHeading } from '../../../../components/SemanticHeading';
 import {
   Avatar,
@@ -27,7 +27,7 @@ import {
   type SupportStatus,
   type SupportTicketMessage,
 } from '../../../../lib/support';
-import { backend } from '../../../../lib/convex';
+import { backend } from '../../../../lib/backend';
 import { openPrivateMedia } from '../../../../lib/media';
 import { useTheme } from '../../../../theme/theme';
 

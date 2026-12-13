@@ -1,13 +1,9 @@
 export type PublicEnv = {
-  /** Convex deployment the React client connects to. */
-  convexUrl: string | null;
-  /** Convex HTTP Actions origin (webhooks, custom HTTP routes). */
-  convexSiteUrl: string | null;
+  /** Base URL of the TachiReel Express backend (apps/backend). */
+  apiUrl: string | null;
   /** Deployed web origin used for share links, deep links and SEO. */
   appUrl: string;
   muxPlaybackDomain: string | null;
-  /** Clerk publishable key for authentication. */
-  clerkPublishableKey: string | null;
 };
 
 function read(name: string): string | null {
@@ -25,17 +21,14 @@ function isHttpUrl(value: string): boolean {
 }
 
 export function getPublicEnv(): PublicEnv {
-  const convexUrl = read('EXPO_PUBLIC_CONVEX_URL');
-  const convexSiteUrl = read('EXPO_PUBLIC_CONVEX_SITE_URL');
+  const apiUrl = read('EXPO_PUBLIC_API_URL');
   const appUrl = read('EXPO_PUBLIC_APP_URL') ?? 'http://localhost:8081';
   const muxPlaybackDomain = read('EXPO_PUBLIC_MUX_PLAYBACK_DOMAIN');
-  const clerkPublishableKey = read('EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY');
 
   // Never throw for missing optional integrations; the app has explicit fallback modes.
   // But fail loudly for malformed values to avoid confusing runtime failures.
   for (const [name, value] of [
-    ['EXPO_PUBLIC_CONVEX_URL', convexUrl],
-    ['EXPO_PUBLIC_CONVEX_SITE_URL', convexSiteUrl],
+    ['EXPO_PUBLIC_API_URL', apiUrl],
     ['EXPO_PUBLIC_APP_URL', read('EXPO_PUBLIC_APP_URL')],
   ] as const) {
     if (value && !isHttpUrl(value)) {
@@ -43,14 +36,13 @@ export function getPublicEnv(): PublicEnv {
     }
   }
 
-  return { convexUrl, convexSiteUrl, appUrl: appUrl.replace(/\/+$/, ''), muxPlaybackDomain, clerkPublishableKey };
+  return { apiUrl, appUrl: appUrl.replace(/\/+$/, ''), muxPlaybackDomain };
 }
 
 export function getMissingProductionEnv(): string[] {
   const env = getPublicEnv();
   const missing: string[] = [];
-  if (!env.convexUrl) missing.push('EXPO_PUBLIC_CONVEX_URL');
-  if (!env.convexSiteUrl) missing.push('EXPO_PUBLIC_CONVEX_SITE_URL');
+  if (!env.apiUrl) missing.push('EXPO_PUBLIC_API_URL');
   if (!read('EXPO_PUBLIC_APP_URL')) missing.push('EXPO_PUBLIC_APP_URL');
   return missing;
 }

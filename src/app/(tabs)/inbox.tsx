@@ -18,11 +18,11 @@ import { fetchSuggestedPeople } from '../../lib/posts';
 import { formatRelativeTime } from '../../lib/format';
 import { useSession } from '../../lib/session';
 import { readPreference, writePreference } from '../../lib/storage';
-import { api, backend } from '../../lib/convex';
+import { api, backend } from '../../lib/backend';
 import { isPresenceOnline, isTypingRecent } from '../../lib/presence';
 import { useTheme } from '../../theme/theme';
 import { useCallContext } from '../../components/Call';
-import type { Id } from '../../../convex/_generated/dataModel';
+import type { Id } from '../../lib/backend';
 
 type Person = { id: string; username: string; display_name: string; avatar_url: string | null };
 type ReadMap = Record<string, string>;

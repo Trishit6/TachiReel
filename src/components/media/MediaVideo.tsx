@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
 import { Platform, View } from 'react-native';
-import { useAuth } from '@clerk/expo';
+import { useAuth } from '../../lib/backend';
 import { useEvent } from 'expo';
 import {
   useVideoPlayer,
@@ -137,6 +137,9 @@ export const MediaVideo = forwardRef<MediaVideoHandle, Props>(function MediaVide
     const webPlayer = (player as any)?._webPlayer;
     if (webPlayer) {
       try {
+        // The video element is owned by expo-video; muting it is the only way
+        // to sync volume on web, so this write is intentional.
+        // eslint-disable-next-line react-hooks/immutability
         webPlayer.muted = muted;
         webPlayer.volume = volume;
       } catch {

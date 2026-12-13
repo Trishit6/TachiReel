@@ -16,7 +16,7 @@ import {
   type TextInputProps,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { Id } from '../../convex/_generated/dataModel';
+import type { Id } from '../lib/backend';
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
@@ -45,7 +45,7 @@ import { createSignedUrls } from '../lib/media';
 import { postHref, reelyxHref } from '../lib/routes';
 import { isPresenceOnline, isTypingRecent, presenceLabel, readReceiptLabel } from '../lib/presence';
 import { useSession } from '../lib/session';
-import { api, backend } from '../lib/convex';
+import { api, backend } from '../lib/backend';
 import { readPreference, writePreference } from '../lib/storage';
 import { useCallContext } from './Call';
 import { surfaceTransition, useTheme } from '../theme/theme';

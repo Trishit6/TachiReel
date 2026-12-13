@@ -1,4 +1,4 @@
-import { isConvexConfigured } from './convex';
+import { isConvexConfigured } from './backend';
 
 // Preview-only content. It is never used when Convex is configured, and every
 // demo screen labels itself so sample data cannot be mistaken for production data.

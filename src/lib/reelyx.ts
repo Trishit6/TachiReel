@@ -1,5 +1,5 @@
-import type { BackendClient } from './convex';
-import { api } from './convex';
+import type { BackendClient } from './backend';
+import { api } from './backend';
 import { DEMO_POSTS, DEMO_REELYX, DEMO_REELYX_COMMENTS } from './demo-data';
 import { createSignedUrls } from './media';
 import {

@@ -27,7 +27,9 @@ export const users = mysqlTable(
   'users',
   {
     id: varchar('id', { length: 36 }).primaryKey(),
+    // Legacy identity column. Manual accounts store their own users.id here.
     clerkUserId: varchar('clerk_user_id', { length: 255 }).unique(),
+    passwordHash: text('password_hash'),
     email: varchar('email', { length: 255 }),
     username: varchar('username', { length: 50 }).unique(),
     displayName: varchar('display_name', { length: 100 }),
@@ -50,6 +52,7 @@ export const users = mysqlTable(
   },
   (table) => ({
     byClerkUserId: index('users_by_clerk_user_id').on(table.clerkUserId),
+    byEmail: index('users_by_email').on(table.email),
     byUsername: index('users_by_username').on(table.username),
     byAccountStatus: index('users_by_account_status').on(table.accountStatus),
     byDisplayName: index('users_by_display_name').on(table.displayName),

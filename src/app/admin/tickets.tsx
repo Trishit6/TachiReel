@@ -2,7 +2,7 @@ import { adminPageMetadata } from '../../lib/seo';
 import { useCallback, useEffect, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { Avatar, ClayButton, ClayInput, Dropdown, ModalCard, SearchField, Select, useToast, type DropdownItem } from '../../components/ui';
-import { useAuth } from '@clerk/expo';
+import { useAuth } from '../../lib/backend';
 import { useAdmin } from '../../components/admin/AdminProvider';
 import {
   AdminCard,

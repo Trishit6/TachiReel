@@ -1,10 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type PropsWithChildren } from 'react';
 import { useRouter } from 'expo-router';
-import { useConvexAuth, useQuery } from 'convex/react';
-import { useAuth, useClerk, useUser } from '@clerk/expo';
 import { useToast } from '../components/ui';
-import { api } from './convex';
-import { clerkIdentityKey } from './auth-routing';
+import { backend, clearSession, hydrateSession, useAuthState } from './backend';
+import { signOutAccount } from './auth';
 import { clearLikeStates } from './like-store';
 import { clearSignedUrlCache } from './media';
 import { unregisterCurrentPushToken } from './push-token';
@@ -30,7 +28,6 @@ type SessionValue = {
   userId: string | null;
   email: string | null;
   profile: Profile | null;
-  /** Kept for UI labels; the Convex build has no preview session. */
   isDemo: boolean;
   refresh: () => Promise<void>;
   signOut: () => Promise<void>;
@@ -39,70 +36,82 @@ type SessionValue = {
 const SessionContext = createContext<SessionValue | null>(null);
 
 /**
- * Session state is Clerk's session plus the TachiReel profile row it resolves
- * to. Both are reactive: signing in or out, or completing the profile updates
- * every consumer without a manual refresh.
+ * Session state is the JWT stored on the device plus the profile the backend
+ * returns for it. Signing in or out updates every consumer reactively.
  */
 export function SessionProvider({ children }: PropsWithChildren) {
   const router = useRouter();
-  const { isLoaded, isSignedIn } = useAuth();
-  const { isLoading: convexAuthLoading, isAuthenticated: convexAuthenticated } = useConvexAuth();
-  const { signOut: clerkSignOut } = useClerk();
-  const { user } = useUser();
   const toast = useToast();
+  const { token, userId, ready } = useAuthState();
+  const [loaded, setLoaded] = useState<{ token: string | null; profile: Profile | null }>({
+    token: null,
+    profile: null,
+  });
   const [signingOut, setSigningOut] = useState(false);
-  const identityKey = clerkIdentityKey(isLoaded, user?.id ?? null);
-  const me = useQuery(
-    api.users.me,
-    isSignedIn === true && convexAuthenticated && !signingOut ? {} : 'skip',
+
+  // A profile belongs to the token it was fetched with. Reading a stale value
+  // for a new token would leak the previous account's data into the UI.
+  const profile = loaded.token === token ? loaded.profile : null;
+  const profileLoading = Boolean(token) && loaded.token !== token;
+  const setProfile = useCallback(
+    (next: Profile | null) => setLoaded({ token, profile: next }),
+    [token],
   );
 
-  const profile =
-    isSignedIn === true && convexAuthenticated && !convexAuthLoading && !signingOut
-      ? ((me ?? null) as Profile | null)
-      : null;
-  const loading =
-    signingOut ||
-    !isLoaded ||
-    (isSignedIn === true &&
-      (convexAuthLoading || (convexAuthenticated && me === undefined)));
+  useEffect(() => {
+    void hydrateSession();
+  }, []);
+
+  const loadProfile = useCallback(async () => {
+    if (!token || !backend) return;
+    const client = backend;
+    return client
+      .query({ __name: 'users.me' }, {})
+      .then((me) => {
+        setProfile((me ?? null) as Profile | null);
+      })
+      .catch(() => {
+        setProfile(null);
+      });
+  }, [token, setProfile]);
+
+  useEffect(() => {
+    void loadProfile();
+    // `loadProfile` is rebuilt when the token changes, which is the trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
 
   useEffect(() => {
     clearLikeStates();
-  }, [identityKey, signingOut]);
+  }, [userId, signingOut]);
 
   const signOut = useCallback(async () => {
     setSigningOut(true);
     try {
-      // Remove this device before Clerk clears the session; afterwards the
-      // Convex mutation would no longer be authorized.
       await unregisterCurrentPushToken();
-      clearSignedUrlCache();
-      await clerkSignOut();
-    } catch (error) {
-      setSigningOut(false);
-      // Never report success for a failed sign-out. Convex queries are
-      // auth-scoped and stop returning data as soon as Clerk clears the token.
-      toast.show('Could not sign out. Please try again.', 'error');
-      throw error;
+    } catch {
+      // Removing the device token is best effort.
     }
+    clearSignedUrlCache();
+    await clearSession();
+    await signOutAccount().catch(() => undefined);
+    setLoaded({ token: null, profile: null });
+    setSigningOut(false);
     toast.show('You have been signed out.', 'success');
     router.replace('/');
-  }, [clerkSignOut, router, toast]);
-
-  const refresh = useCallback(async () => undefined, []);
+  }, [router, toast]);
 
   const value = useMemo<SessionValue>(
     () => ({
-      loading,
-      userId: profile?.id ?? null,
-      email: user?.primaryEmailAddress?.emailAddress ?? profile?.email ?? null,
+      loading: signingOut || !ready || (Boolean(token) && !profile && profileLoading),
+      userId: profile?.id ?? userId ?? null,
+      email: profile?.email ?? null,
       profile,
       isDemo: false,
-      refresh,
+      refresh: loadProfile,
       signOut,
     }),
-    [loading, profile, user, refresh, signOut],
+    [signingOut, ready, token, profile, userId, profileLoading, loadProfile, signOut],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

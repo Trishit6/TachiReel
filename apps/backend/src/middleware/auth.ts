@@ -1,68 +1,57 @@
 /**
- * Clerk JWT validation middleware.
- * Validates Clerk session tokens using JWKS.
+ * JWT auth middleware.
+ * Verifies the access token issued by POST /api/v1/auth/register and /login.
  */
 
 import { Request, Response, NextFunction } from 'express';
-import { createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';
+import { jwtVerify, type JWTPayload } from 'jose';
 import { config } from '../config';
 
-const JWKS = createRemoteJWKSet(new URL(config.clerk.jwksUrl));
+const secret = new TextEncoder().encode(config.jwt.secret);
 
 export interface AuthenticatedRequest extends Request {
   auth?: {
+    /** Local users.id; every route resolves the profile from it. */
     userId: string;
     sessionId: string;
-    orgId?: string;
     claims: JWTPayload;
   };
 }
 
-export async function clerkAuthMiddleware(
+function readBearer(req: Request): string | null {
+  const header = req.headers.authorization;
+  if (!header?.startsWith('Bearer ')) return null;
+  const token = header.slice(7).trim();
+  return token.length > 0 ? token : null;
+}
+
+export async function authMiddleware(
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction
 ): Promise<void> {
-  try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader?.startsWith('Bearer ')) {
-      res.status(401).json({
-        success: false,
-        error: { code: 'UNAUTHENTICATED', message: 'Missing or invalid Authorization header' },
-      });
-      return;
-    }
-
-    const token = authHeader.slice(7);
-
-    const { payload } = await jwtVerify(token, JWKS, {
-      issuer: config.clerk.issuerUrl,
-      audience: config.clerk.authorizedParties.length > 0 ? config.clerk.authorizedParties : undefined,
+  const token = readBearer(req);
+  if (!token) {
+    res.status(401).json({
+      success: false,
+      error: { code: 'UNAUTHENTICATED', message: 'Missing or invalid Authorization header' },
     });
+    return;
+  }
 
-    // Extract Clerk standard claims
-    const userId = payload.sub as string;
-    const sessionId = payload.sid as string;
-    const orgId = payload.org_id as string | undefined;
-
-    if (!userId || !sessionId) {
+  try {
+    const { payload } = await jwtVerify(token, secret);
+    const userId = payload.sub;
+    if (!userId) {
       res.status(401).json({
         success: false,
         error: { code: 'INVALID_TOKEN', message: 'Token missing required claims' },
       });
       return;
     }
-
-    req.auth = {
-      userId,
-      sessionId,
-      orgId,
-      claims: payload,
-    };
-
+    req.auth = { userId, sessionId: String(payload.jti ?? ''), claims: payload };
     next();
-  } catch (error) {
-    console.error('JWT verification failed:', error);
+  } catch {
     res.status(401).json({
       success: false,
       error: { code: 'INVALID_TOKEN', message: 'Invalid or expired token' },
@@ -70,48 +59,33 @@ export async function clerkAuthMiddleware(
   }
 }
 
-// Optional auth - doesn't fail if no token
-export async function optionalClerkAuthMiddleware(
+// Optional auth: a missing or invalid token does not fail the request.
+export async function optionalAuthMiddleware(
   req: AuthenticatedRequest,
-  res: Response,
+  _res: Response,
   next: NextFunction
 ): Promise<void> {
-  try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader?.startsWith('Bearer ')) {
-      next();
-      return;
-    }
-
-    const token = authHeader.slice(7);
-    const { payload } = await jwtVerify(token, JWKS, {
-      issuer: config.clerk.issuerUrl,
-    });
-
-    const userId = payload.sub as string;
-    const sessionId = payload.sid as string;
-
-    if (userId && sessionId) {
-      req.auth = {
-        userId,
-        sessionId,
-        orgId: payload.org_id as string | undefined,
-        claims: payload,
-      };
-    }
+  const token = readBearer(req);
+  if (!token) {
     next();
-  } catch {
-    // Ignore invalid tokens for optional auth
-    next();
+    return;
   }
+  try {
+    const { payload } = await jwtVerify(token, secret);
+    const userId = payload.sub;
+    if (userId) req.auth = { userId, sessionId: String(payload.jti ?? ''), claims: payload };
+  } catch {
+    // Ignore invalid tokens for optional auth.
+  }
+  next();
+}
+
+function denied(res: Response, message: string): void {
+  res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message } });
 }
 
 // Staff-only middleware
-export function requireStaff(
-  req: AuthenticatedRequest,
-  res: Response,
-  next: NextFunction
-): void {
+export function requireStaff(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
   if (!req.auth?.claims) {
     res.status(401).json({
       success: false,
@@ -120,16 +94,15 @@ export function requireStaff(
     return;
   }
 
-  const isStaff = req.auth.claims['staff'] === true ||
-    req.auth.claims['admin'] === true ||
-    req.auth.claims['role'] === 'admin' ||
-    req.auth.claims['role'] === 'moderator';
+  const claims = req.auth.claims;
+  const isStaff =
+    claims.staff === true ||
+    claims.admin === true ||
+    claims.role === 'admin' ||
+    claims.role === 'moderator';
 
   if (!isStaff) {
-    res.status(403).json({
-      success: false,
-      error: { code: 'FORBIDDEN', message: 'Staff access required' },
-    });
+    denied(res, 'Staff access required');
     return;
   }
 
@@ -137,11 +110,7 @@ export function requireStaff(
 }
 
 // Admin-only middleware
-export function requireAdmin(
-  req: AuthenticatedRequest,
-  res: Response,
-  next: NextFunction
-): void {
+export function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
   if (!req.auth?.claims) {
     res.status(401).json({
       success: false,
@@ -150,15 +119,15 @@ export function requireAdmin(
     return;
   }
 
-  const isAdmin = req.auth.claims['admin'] === true || req.auth.claims['role'] === 'admin';
-
-  if (!isAdmin) {
-    res.status(403).json({
-      success: false,
-      error: { code: 'FORBIDDEN', message: 'Admin access required' },
-    });
+  const claims = req.auth.claims;
+  if (claims.admin !== true && claims.role !== 'admin') {
+    denied(res, 'Admin access required');
     return;
   }
 
   next();
 }
+
+// Old names kept so existing route imports keep working.
+export const clerkAuthMiddleware = authMiddleware;
+export const optionalClerkAuthMiddleware = optionalAuthMiddleware;

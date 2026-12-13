@@ -15,7 +15,7 @@ import multer from 'multer';
 import { config } from './config';
 import { getDb, checkDbConnection, closeDbConnection } from './db';
 import { errorHandler, notFoundHandler, asyncHandler } from './middleware/error';
-import { clerkAuthMiddleware, optionalClerkAuthMiddleware, AuthenticatedRequest } from './middleware/auth';
+import { authMiddleware, AuthenticatedRequest } from './middleware/auth';
 import { initializeSocket } from './socket';
 
 // ============================================
@@ -101,24 +101,25 @@ app.get(`${config.apiPrefix}/health`, asyncHandler(async (_req, res) => {
   });
 }));
 
-// Clerk webhook (no auth, but verify signature)
-app.post(`${config.apiPrefix}/auth/clerk-webhook`, asyncHandler(async (req, res) => {
-  // TODO: Verify Clerk webhook signature using svix
-  console.log('Clerk webhook received:', req.body.type);
-  res.json({ success: true, data: { received: true } });
-}));
-
 // ============================================
 // AUTHENTICATED ROUTES
 // ============================================
 
-// Apply auth middleware to all /api routes except health/webhook
-app.use(`${config.apiPrefix}/*`, clerkAuthMiddleware);
-
 // Make DB available on request
-app.use((req: AuthenticatedRequest, _res, next) => {
+app.use(config.apiPrefix, (req: AuthenticatedRequest, _res, next) => {
   req.db = getDb();
   next();
+});
+
+// Sign-up, sign-in and the username check are open to anonymous callers.
+const PUBLIC_ROUTES = new Set(['/auth/register', '/auth/login', '/auth/username-available']);
+
+app.use(config.apiPrefix, (req, res, next) => {
+  if (PUBLIC_ROUTES.has(req.path)) {
+    next();
+    return;
+  }
+  void authMiddleware(req as AuthenticatedRequest, res, next);
 });
 
 // Import and mount route modules

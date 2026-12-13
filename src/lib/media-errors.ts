@@ -1,4 +1,3 @@
-import { ConvexError } from 'convex/values';
 
 function isCancelled(error: unknown): boolean {
   return (
@@ -79,7 +78,12 @@ const CODE_MESSAGES: Record<string, string> = {
 
 function errorCode(error: unknown): string | null {
   if (error instanceof MediaUploadError) return error.code;
-  if (error instanceof ConvexError && typeof error.data === 'string') return error.data;
+  if (error && typeof error === 'object') {
+    const data = (error as { data?: unknown }).data;
+    if (typeof data === 'string') return data;
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string' && code in CODE_MESSAGES) return code;
+  }
   const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
   for (const code of Object.keys(CODE_MESSAGES)) {
     if (message.includes(code)) return code;

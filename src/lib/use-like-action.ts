@@ -2,7 +2,7 @@ import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { setPostLike } from './likes';
 import { getLikeState, seedLikeStates, setLikeState, subscribeLikeStore } from './like-store';
 import { playLikeSound } from './like-sound';
-import type { BackendClient } from './convex';
+import type { BackendClient } from './backend';
 
 export function useLikeSnapshot(postId: string | undefined, fallback?: { liked?: boolean; likeCount?: number }) {
   const version = useSyncExternalStore(subscribeLikeStore, () => likeVersion.value, () => likeVersion.value);

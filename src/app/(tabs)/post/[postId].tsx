@@ -10,9 +10,9 @@ import { DEMO_POSTS, isDemoMode } from '../../../lib/demo-data';
 import { attachMedia, toggleSaved, type FeedPost , PostAuthor as CommentAuthor } from '../../../lib/posts';
 import { useLikeAction } from '../../../lib/use-like-action';
 import { useSession } from '../../../lib/session';
-import type { Id } from '../../../../convex/_generated/dataModel';
+import type { Id } from '../../../lib/backend';
 
-import { api, backend } from '../../../lib/convex';
+import { api, backend } from '../../../lib/backend';
 import { profileHref, reelyxHref } from '../../../lib/routes';
 import { useTheme } from '../../../theme/theme';
 

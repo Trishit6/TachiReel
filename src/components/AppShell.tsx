@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type PropsWithChildren } from 'react';
 import { Animated, AppState, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
-import { useQuery } from 'convex/react';
+import { useQuery } from '../lib/backend';
 import { usePathname, useRouter, useSegments, type Href } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -23,7 +23,7 @@ import { ROUTES } from '../lib/routes';
 import { getSearchSuggestions, type SearchSuggestion } from '../lib/search';
 import { readPreference, readPreferenceSync, writePreference } from '../lib/storage';
 import { useSession } from '../lib/session';
-import { api, backend } from '../lib/convex';
+import { api, backend } from '../lib/backend';
 import { sendHeartbeat } from '../lib/messages';
 import { surfaceTransition, useTheme } from '../theme/theme';
 
@@ -186,7 +186,10 @@ function Sidebar({ collapsed, onToggleCollapse }: { collapsed: boolean; onToggle
 
   // For unread message count in sidebar Inbox nav item
   const conversations = useQuery(api.messages.get_my_conversations, userId && !isDemo ? {} : 'skip');
-  const unreadMessages = (conversations ?? []).reduce((total, conversation) => total + (conversation.unread_count ?? 0), 0);
+  const unreadMessages = (conversations ?? []).reduce(
+    (total: number, conversation: any) => total + (conversation.unread_count ?? 0),
+    0,
+  );
 
   useEffect(() => {
     Animated.timing(widthValue, {
@@ -599,7 +602,10 @@ function MobileNav({ onHeight }: { onHeight: (height: number) => void }) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const itemWidth = Math.max(42, Math.floor((width - 16) / MOBILE_NAV.length));
-  const unreadMessages = (conversations ?? []).reduce((total, conversation) => total + conversation.unread_count, 0);
+  const unreadMessages = (conversations ?? []).reduce(
+    (total: number, conversation: any) => total + conversation.unread_count,
+    0,
+  );
   // Reelyx-reference bar: dark translucent surface, muted inactive, red active/create.
   const barBg = 'rgba(20, 18, 18, 0.94)';
   const barBorder = 'rgba(255,255,255,0.08)';

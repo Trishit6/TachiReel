@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { View, Text, Pressable, StyleSheet, Animated, BackHandler } from 'react-native';
-import { useQuery } from 'convex/react';
+import { useQuery } from '../lib/backend';
 import { router } from 'expo-router';
-import { api } from '../lib/convex';
+import { api } from '../lib/backend';
 import { chatHref } from '../lib/routes';
 import { useSession } from '../lib/session';
 import { useTheme } from '../theme/theme';
@@ -93,12 +93,12 @@ export function MessageBanner() {
 
     const previousSeen = lastSeenConversations.current;
     const nextSeen = new Set<string>();
-    conversations.forEach((conv) => {
+    conversations.forEach((conv: any) => {
       nextSeen.add(conv.conversation_id);
     });
 
     // Check for new messages in conversations we're NOT currently viewing
-    conversations.forEach((conv) => {
+    conversations.forEach((conv: any) => {
       const isOpen = conv.conversation_id === currentOpenConversationId.current;
       const hasUnread = (conv.unread_count ?? 0) > 0;
       const lastSeen = previousSeen.has(conv.conversation_id);

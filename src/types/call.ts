@@ -1,4 +1,4 @@
-import type { Id } from "../../convex/_generated/dataModel";
+import type { Id } from '../lib/backend';
 
 export type CallType = "audio" | "video";
 export type CallStatus = "ringing" | "active" | "ended";

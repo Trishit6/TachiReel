@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useAuth } from '@clerk/expo';
+import { useAuth } from '../lib/backend';
 import { isPrivateMediaUrl, resolveMediaReference } from '../lib/media';
 
 /**

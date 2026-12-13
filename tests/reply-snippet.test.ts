@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { REPLY_SNIPPET_MAX, replySnippet } from '../convex/lib/replies.ts';
+import { REPLY_SNIPPET_MAX, replySnippet } from '../apps/backend/src/utils/replies.ts';
 
 test('replySnippet trims and caps a text message', () => {
   assert.equal(replySnippet('   hello there  ', 'text'), 'hello there');

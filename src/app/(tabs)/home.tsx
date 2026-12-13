@@ -27,7 +27,7 @@ import {
 } from '../../lib/posts';
 import { useLikeAction } from '../../lib/use-like-action';
 import { useSession } from '../../lib/session';
-import { api, backend } from '../../lib/convex';
+import { api, backend } from '../../lib/backend';
 import { reelyxHref } from '../../lib/routes';
 import { useShellBottomInset } from '../../components/AppShell';
 import { useTheme } from '../../theme/theme';

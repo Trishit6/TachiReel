@@ -46,7 +46,7 @@ import {
   type PostAuthor,
 } from '../../lib/posts';
 import { useSession } from '../../lib/session';
-import { backend } from '../../lib/convex';
+import { backend } from '../../lib/backend';
 import { useLikeAction } from '../../lib/use-like-action';
 import { useTheme } from '../../theme/theme';
 

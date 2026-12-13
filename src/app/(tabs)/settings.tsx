@@ -26,7 +26,7 @@ import {
   requestAccountDeletion,
   type DeletionRequest,
 } from '../../lib/lifecycle';
-import { api, backend } from '../../lib/convex';
+import { api, backend } from '../../lib/backend';
 import { ROUTES } from '../../lib/routes';
 import { loadPlaybackPrefs, savePlaybackPrefs, DEFAULT_PLAYBACK_PREFS, type PlaybackPrefs } from '../../lib/playback';
 import { useTheme, type ThemeMode } from '../../theme/theme';

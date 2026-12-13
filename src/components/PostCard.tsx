@@ -9,7 +9,7 @@ import { Avatar, ClayButton, ClayInput, Chip, Dialog, Notice, PressableScale, ty
 import { formatRelativeTime } from '../lib/format';
 import { postLink, shareLink } from '../lib/share';
 import { ShareSheet } from './ShareSheet';
-import { api, backend } from '../lib/convex';
+import { api, backend } from '../lib/backend';
 import { useSession } from '../lib/session';
 import { useTheme } from '../theme/theme';
 

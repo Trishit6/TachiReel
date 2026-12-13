@@ -1,4 +1,4 @@
-import { api, type BackendClient } from './convex';
+import { api, type BackendClient } from './backend';
 
 export type SupportArticle = {
   slug: string;

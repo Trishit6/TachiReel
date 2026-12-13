@@ -1,4 +1,4 @@
-import { api, type BackendClient } from './convex';
+import { api, type BackendClient } from './backend';
 import { asPostId } from './posts';
 
 export type LikeState = { liked: boolean; likeCount: number };

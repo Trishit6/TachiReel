@@ -10,8 +10,8 @@ import { DEMO_PEOPLE, DEMO_POSTS, isDemoMode } from '../../../lib/demo-data';
 import { formatRelativeTime } from '../../../lib/format';
 import { signPaths } from '../../../lib/posts';
 import { useSession } from '../../../lib/session';
-import type { Id } from '../../../../convex/_generated/dataModel';
-import { api, backend } from '../../../lib/convex';
+import type { Id } from '../../../lib/backend';
+import { api, backend } from '../../../lib/backend';
 import { useTheme } from '../../../theme/theme';
 
 type CommentAuthor = { id: string; username: string; display_name: string; avatar_url: string | null };

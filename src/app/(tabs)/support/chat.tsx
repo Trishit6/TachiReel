@@ -27,7 +27,7 @@ import {
   type SupportChatMessage,
 } from '../../../lib/support';
 import { allSupportFaqs, loadPublishedHelpContent } from '../../../lib/support-content';
-import { backend } from '../../../lib/convex';
+import { backend } from '../../../lib/backend';
 import { useTheme } from '../../../theme/theme';
 
 type SpeechState = 'idle' | 'speaking' | 'paused';

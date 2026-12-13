@@ -8,12 +8,12 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { useQuery } from 'convex/react';
+import { useQuery } from '../lib/backend';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
 import { Avatar, ClayButton, ClayInput, Notice, Skeleton } from './ui';
 import { MediaImage } from './MediaImage';
-import { api, backend, isDemoMode } from '../lib/convex';
+import { api, backend, isDemoMode } from '../lib/backend';
 import { useSession } from '../lib/session';
 import {
   sharePost,

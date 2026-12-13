@@ -1,6 +1,6 @@
 import { privatePageMetadata } from '../../lib/seo';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useQuery } from 'convex/react';
+import { useQuery } from '../../lib/backend';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
@@ -8,8 +8,8 @@ import { Avatar, Badge, ClayButton, ClayCard, Chip, EmptyState, ErrorState, Load
 import { DEMO_NOTIFICATIONS, isDemoMode, type DemoNotification } from '../../lib/demo-data';
 import { formatRelativeTime } from '../../lib/format';
 import { useSession } from '../../lib/session';
-import type { Id } from '../../../convex/_generated/dataModel';
-import { api, backend } from '../../lib/convex';
+import type { Id } from '../../lib/backend';
+import { api, backend } from '../../lib/backend';
 import { fetchMyNotices, markNoticeRead } from '../../lib/lifecycle';
 import { useToast } from '../../components/ui';
 import { ROUTES } from '../../lib/routes';

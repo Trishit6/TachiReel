@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ConvexError } from 'convex/values';
 import {
   classifyMediaUploadResponse,
   friendlyMediaError,
@@ -9,12 +8,14 @@ import {
 } from '../src/lib/media-errors.ts';
 import { profileSaveNotice, saveProfileWithAvatar } from '../src/lib/profile-save.ts';
 
+const backendError = (code: string) => Object.assign(new Error(code), { code });
+
 test('known backend media codes map to friendly messages', () => {
-  assert.equal(friendlyMediaError(new ConvexError('MEDIA_UPLOAD_EXPIRED')), MEDIA_ERROR.MEDIA_UPLOAD_EXPIRED);
-  assert.equal(friendlyMediaError(new ConvexError('MEDIA_TOO_LARGE')), MEDIA_ERROR.MEDIA_TOO_LARGE);
-  assert.equal(friendlyMediaError(new ConvexError('MEDIA_UPLOAD_NOT_FOUND')), MEDIA_ERROR.MEDIA_UPLOAD_NOT_FOUND);
-  assert.equal(friendlyMediaError(new ConvexError('UNAUTHENTICATED')), MEDIA_ERROR.UNAUTHENTICATED);
-  assert.equal(friendlyMediaError(new ConvexError('MEDIA_TYPE_MISMATCH')), MEDIA_ERROR.MEDIA_TYPE_MISMATCH);
+  assert.equal(friendlyMediaError(backendError('MEDIA_UPLOAD_EXPIRED')), MEDIA_ERROR.MEDIA_UPLOAD_EXPIRED);
+  assert.equal(friendlyMediaError(backendError('MEDIA_TOO_LARGE')), MEDIA_ERROR.MEDIA_TOO_LARGE);
+  assert.equal(friendlyMediaError(backendError('MEDIA_UPLOAD_NOT_FOUND')), MEDIA_ERROR.MEDIA_UPLOAD_NOT_FOUND);
+  assert.equal(friendlyMediaError(backendError('UNAUTHENTICATED')), MEDIA_ERROR.UNAUTHENTICATED);
+  assert.equal(friendlyMediaError(backendError('MEDIA_TYPE_MISMATCH')), MEDIA_ERROR.MEDIA_TYPE_MISMATCH);
 });
 
 test('configuration and network failures get dedicated messages', () => {

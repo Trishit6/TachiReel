@@ -43,14 +43,10 @@ export const config = {
     ssl: optionalEnvBoolean('DB_SSL', false),
   },
 
-  // Clerk Auth
-  clerk: {
-    publishableKey: requiredEnv('CLERK_PUBLISHABLE_KEY'),
-    secretKey: requiredEnv('CLERK_SECRET_KEY'),
-    jwtTemplate: optionalEnv('CLERK_JWT_TEMPLATE', 'convex'),
-    issuerUrl: requiredEnv('CLERK_ISSUER_URL'), // e.g., https://your-instance.clerk.accounts.dev
-    jwksUrl: requiredEnv('CLERK_JWKS_URL'), // e.g., https://your-instance.clerk.accounts.dev/.well-known/jwks.json
-    authorizedParties: optionalEnv('CLERK_AUTHORIZED_PARTIES', '').split(',').filter(Boolean),
+  // Session tokens (email + password auth). Set JWT_SECRET in production.
+  jwt: {
+    secret: optionalEnv('JWT_SECRET', 'tachireel-dev-secret-change-me'),
+    expiresIn: optionalEnv('JWT_EXPIRES_IN', '30d'),
   },
 
   // File Storage (Local)
@@ -90,15 +86,15 @@ export const config = {
 
   // Email (Resend)
   email: {
-    apiKey: requiredEnv('RESEND_API_KEY'),
-    from: requiredEnv('EMAIL_FROM'),
-    appUrl: requiredEnv('APP_URL'),
+    apiKey: optionalEnv('RESEND_API_KEY', ''),
+    from: optionalEnv('EMAIL_FROM', 'TachiReel <no-reply@tachireel.app>'),
+    appUrl: optionalEnv('APP_URL', 'http://localhost:8081'),
   },
 
   // App URLs
   app: {
-    url: requiredEnv('APP_URL'),
-    webUrl: requiredEnv('WEB_URL'),
+    url: optionalEnv('APP_URL', 'http://localhost:8081'),
+    webUrl: optionalEnv('WEB_URL', 'http://localhost:8081'),
   },
 
   // Logging

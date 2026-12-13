@@ -1,5 +1,5 @@
-import type { Id } from '../../convex/_generated/dataModel';
-import { api, type BackendClient, requireBackend } from './convex';
+import type { Id } from './backend';
+import { api, type BackendClient, requireBackend } from './backend';
 
 export type BlockState = 'blocked' | 'blocked_by' | 'none';
 

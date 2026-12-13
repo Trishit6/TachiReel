@@ -14,7 +14,7 @@ import {
   type AdminPermission,
 } from '../../lib/admin';
 import { useSession } from '../../lib/session';
-import { api, backend } from '../../lib/convex';
+import { api, backend } from '../../lib/backend';
 import { deleteMedia, invalidateAvatarUrl, uploadAsset, validateAvatarAsset } from '../../lib/upload';
 import { friendlyMediaError } from '../../lib/media-errors';
 import { prepareAvatarForUpload } from '../../lib/media-quality';

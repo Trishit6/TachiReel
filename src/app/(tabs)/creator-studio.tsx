@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { ClayButton, ClayCard, EmptyState, ErrorState, LoadingState, Notice, PageHeader, PressableScale } from '../../components/ui';
 import { useSession } from '../../lib/session';
-import { backend } from '../../lib/convex';
+import { backend } from '../../lib/backend';
 import { deleteMyPost, fetchCreatorStats, fetchMyCreatorPosts, updateMyPost, type CreatorPost, type CreatorStats } from '../../lib/creator';
 import { formatRelativeTime } from '../../lib/format';
 import { useTheme } from '../../theme/theme';

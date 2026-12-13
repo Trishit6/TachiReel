@@ -12,7 +12,7 @@ import {
 import { useRouter, type Href } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { Avatar, Divider } from './ui';
-import { api, backend } from '../lib/convex';
+import { api, backend } from '../lib/backend';
 import { useSession } from '../lib/session';
 import { ROUTES } from '../lib/routes';
 import { useTheme } from '../theme/theme';

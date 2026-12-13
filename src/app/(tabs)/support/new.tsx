@@ -24,7 +24,7 @@ import {
   validateTicketInput,
   type SupportCategory,
 } from '../../../lib/support';
-import { backend } from '../../../lib/convex';
+import { backend } from '../../../lib/backend';
 import { friendlyMediaError } from '../../../lib/media-errors';
 import { useTheme } from '../../../theme/theme';
 

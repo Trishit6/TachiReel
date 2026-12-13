@@ -6,7 +6,7 @@ import { SemanticHeading } from '../../../components/SemanticHeading';
 import { ClayButton, ClayCard, ClayInput, Dialog, ErrorState, LoadingState } from '../../../components/ui';
 import { ProfileView, type ProfilePerson } from '../../../components/ProfileView';
 import { DEMO_CONVERSATIONS, DEMO_PEOPLE, DEMO_POSTS, DEMO_PROFILE, isDemoMode } from '../../../lib/demo-data';
-import { api , backend } from '../../../lib/convex';
+import { api , backend } from '../../../lib/backend';
 import { cancelFollowRequest, fetchCreatorStats, fetchFeed, fetchFollowState, followUser, unfollowUser, type FeedPost, type FollowState } from '../../../lib/posts';
 import { startConversation } from '../../../lib/messages';
 import {
