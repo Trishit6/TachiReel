@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Animated, AppState, Platform, Pressable, Text, View } from 'react-native';
+import { Animated, AppState, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useQuery } from '../lib/backend';
 import { usePathname, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -89,6 +89,8 @@ export function NotificationPopup() {
   const [shownPairs] = useState(() => new Set<string>());
   const seededRef = useRef(false);
   const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
+  const { width } = useWindowDimensions();
+  const maxPopupWidth = width < 360 ? width - 24 : width < 480 ? 400 : 440;
   const [offsetY] = useState(() => new Animated.Value(24));
   const [opacity] = useState(() => new Animated.Value(0));
 
@@ -205,6 +207,8 @@ export function NotificationPopup() {
         alignItems: 'center',
         opacity,
         transform: [{ translateY: offsetY }],
+        maxWidth: maxPopupWidth,
+        width: 'calc(100% - 24)',
       }}
       pointerEvents="box-none"
     >

@@ -144,12 +144,14 @@ router.post('/', asyncHandler(async (req: AuthenticatedRequest, res) => {
   }
 
   // Create new conversation
-  const [conversation] = await db.insert(schema.conversations).values({
-    id: randomUUID(),
+  const conversationId = randomUUID();
+  await db.insert(schema.conversations).values({
+    id: conversationId,
     memberIds,
     createdAt: Date.now(),
     updatedAt: Date.now(),
-  }).returning();
+  });
+  const [conversation] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId)).limit(1);
 
   // Initialize read state for all members
   await db.insert(schema.conversationReads).values(
@@ -247,6 +249,8 @@ router.get('/:conversationId/messages', asyncHandler(async (req: AuthenticatedRe
   let where = eq(schema.messages.conversationId, req.params.conversationId);
   if (cursor) where = and(where, sql`${schema.messages.createdAt} < ${cursor}`);
   if (before) where = and(where, sql`${schema.messages.createdAt} < ${before}`);
+  // Messages the reader hid for themselves never show up for them.
+  where = and(where, sql`NOT EXISTS (SELECT 1 FROM message_hidden WHERE message_hidden.message_id = ${schema.messages.id} AND message_hidden.user_id = ${userId})`);
 
   const messages = await db
     .select({ message: schema.messages, sender: schema.users })
@@ -261,9 +265,54 @@ router.get('/:conversationId/messages', asyncHandler(async (req: AuthenticatedRe
 
   const nextCursor = messages.length > 0 ? messages[messages.length - 1].message.createdAt : null;
 
+  const messageIds = messages.map(({ message }) => message.id);
+  const reactionRows = messageIds.length
+    ? await db.select().from(schema.messageReactions).where(inArray(schema.messageReactions.messageId, messageIds))
+    : [];
+
+  const groupedReactions = new Map<string, Map<string, { emoji: string; count: number; mine: boolean }>>();
+  for (const row of reactionRows) {
+    const byEmoji = groupedReactions.get(row.messageId) ?? new Map<string, { emoji: string; count: number; mine: boolean }>();
+    const entry = byEmoji.get(row.emoji) ?? { emoji: row.emoji, count: 0, mine: false };
+    entry.count += 1;
+    if (row.userId === userId) entry.mine = true;
+    byEmoji.set(row.emoji, entry);
+    groupedReactions.set(row.messageId, byEmoji);
+  }
+
+  // Older replies only stored the sender id, so resolve the display name now.
+  const replySenderIds = Array.from(new Set(
+    messages
+      .map(({ message }) => message.replyTo?.senderId)
+      .filter((value): value is string => Boolean(value)),
+  ));
+  const replySenders = replySenderIds.length
+    ? await db
+      .select({ id: schema.users.id, displayName: schema.users.displayName, username: schema.users.username })
+      .from(schema.users)
+      .where(inArray(schema.users.id, replySenderIds))
+    : [];
+  const replySenderNames = new Map(replySenders.map((user) => [
+    user.id,
+    user.displayName ?? user.username ?? 'Unknown',
+  ]));
+
   res.json({
     success: true,
-    data: messages.map(({ message, sender }) => ({ ...message, sender })).reverse(),
+    data: messages.map(({ message, sender }) => ({
+      ...message,
+      replyTo: message.replyTo
+        ? {
+          ...message.replyTo,
+          senderName: message.replyTo.senderName
+            ?? replySenderNames.get(message.replyTo.senderId)
+            ?? 'Unknown',
+        }
+        : null,
+      reactions: Array.from((groupedReactions.get(message.id) ?? new Map()).values())
+        .sort((a, b) => b.count - a.count),
+      sender,
+    })).reverse(),
     meta: { pagination: { cursor: nextCursor?.toString(), limit, hasMore, hasPrev: !!cursor } },
   });
 }));

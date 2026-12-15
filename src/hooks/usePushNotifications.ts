@@ -49,7 +49,8 @@ function routeForPushData(
 
 export function usePushNotifications(): void {
   const router = useRouter();
-  const { userId } = useSession();
+  const session = useSession();
+  const { userId } = session;
   const registerToken = useMutation(api.pushTokens.registerPushToken);
   const userIdRef = useRef<string | null>(null);
   const lastHandledResponseRef = useRef<string | null>(null);

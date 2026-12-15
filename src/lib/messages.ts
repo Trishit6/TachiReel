@@ -1,5 +1,6 @@
+import { useEffect, useState } from 'react';
 import type { Id } from './backend';
-import { api, type BackendClient, requireBackend } from './backend';
+import { api, useQuery, type BackendClient, requireBackend } from './backend';
 import { formatRelativeTime } from './format';
 
 export type Conversation = {
@@ -52,6 +53,13 @@ export type SharedContent = {
 
 export type MessageKind = 'text' | 'shared_post' | 'shared_reel' | 'unsent';
 
+export type MessageReaction = {
+  emoji: string;
+  count: number;
+  /** true when the signed-in user is one of the reactors. */
+  mine: boolean;
+};
+
 export type MessageReply = {
   message_id: string;
   sender_id: string;
@@ -69,6 +77,10 @@ export type Message = {
   body: string;
   created_at: string;
   kind?: MessageKind;
+  /** Set when the sender edited the text inside the five minute window. */
+  edited_at?: string | null;
+  /** Aggregated emoji reactions, one entry per emoji. */
+  reactions?: MessageReaction[];
   /** null when the referenced post is deleted or no longer visible. */
   shared?: SharedContent | null;
   /** Quoted message context, or null/absent for a normal message. */
@@ -189,6 +201,32 @@ export async function deleteMessageForMe(
   });
 }
 
+/** Edit own text message. The backend rejects edits after five minutes. */
+export async function editMessage(
+  client: BackendClient | null,
+  messageId: string,
+  body: string,
+): Promise<Message> {
+  const backend = requireBackend(client);
+  return (await backend.mutation(api.messages.edit_message, {
+    message_id: messageId as Id<'messages'>,
+    body,
+  })) as Message;
+}
+
+/** Toggle the signed-in user's emoji reaction and return the fresh totals. */
+export async function toggleMessageReaction(
+  client: BackendClient | null,
+  messageId: string,
+  emoji: string,
+): Promise<MessageReaction[]> {
+  const backend = requireBackend(client);
+  return (await backend.mutation(api.messages.toggle_reaction, {
+    message_id: messageId as Id<'messages'>,
+    emoji,
+  })) as MessageReaction[];
+}
+
 export async function setTyping(
   client: BackendClient | null,
   conversationId: string,
@@ -237,6 +275,39 @@ export async function markConversationRead(client: BackendClient | null, convers
   await active.mutation(api.messages.mark_read, {
     conversation_id: conversationId as Id<'conversations'>,
   });
+  notifyUnreadChanged();
+}
+
+// Shared unread state for the shell badges. Reading a conversation updates the
+// tab/sidebar counts immediately instead of waiting for a remount.
+const unreadListeners = new Set<() => void>();
+
+export function notifyUnreadChanged(): void {
+  for (const listener of unreadListeners) listener();
+}
+
+export function subscribeUnreadChanged(listener: () => void): () => void {
+  unreadListeners.add(listener);
+  return () => {
+    unreadListeners.delete(listener);
+  };
+}
+
+/** Total unread messages across conversations, refreshed after a read. */
+export function useUnreadMessageCount(enabled: boolean): number {
+  const [revision, setRevision] = useState(0);
+  useEffect(() => subscribeUnreadChanged(() => setRevision((value) => value + 1)), []);
+  // Keep the badge roughly current while the user stays on another screen.
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = setInterval(() => setRevision((value) => value + 1), 20_000);
+    return () => clearInterval(timer);
+  }, [enabled]);
+  const rows = useQuery(
+    api.messages.get_my_conversations,
+    enabled ? { revision } : 'skip',
+  ) as ConversationRow[] | undefined;
+  return (rows ?? []).reduce((total, row) => total + (row.unread_count ?? 0), 0);
 }
 
 export async function startConversation(client: BackendClient | null, peerId: string): Promise<string> {

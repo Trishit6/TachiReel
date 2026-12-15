@@ -7,11 +7,8 @@ import PostHog, { type PostHogCustomStorage } from 'posthog-react-native';
 const projectToken = process.env.EXPO_PUBLIC_POSTHOG_PROJECT_TOKEN?.trim() || undefined;
 const host = process.env.EXPO_PUBLIC_POSTHOG_HOST?.trim() || undefined;
 
-if (!projectToken && __DEV__) {
-  console.error(
-    'EXPO_PUBLIC_POSTHOG_PROJECT_TOKEN variable required by PostHog is missing or un-configured, this causes events to be silently missed. This error stops appearing once EXPO_PUBLIC_POSTHOG_PROJECT_TOKEN is configured',
-  );
-}
+// A missing token is a normal local setup: analytics is skipped without an
+// error overlay. This project does not need PostHog to run.
 
 /**
  * The single PostHog client, or null when EXPO_PUBLIC_POSTHOG_PROJECT_TOKEN is unset.

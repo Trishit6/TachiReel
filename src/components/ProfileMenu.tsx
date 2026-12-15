@@ -158,14 +158,6 @@ export function ProfileMenu({
         >
           {trigger}
         </Pressable>
-        {pendingRequests > 0 ? (
-          <View
-            pointerEvents="none"
-            style={{ position: 'absolute', top: -5, right: -5, minWidth: 17, height: 17, borderRadius: 9, paddingHorizontal: 4, backgroundColor: colors.accent, borderWidth: 2, borderColor: colors.nav, alignItems: 'center', justifyContent: 'center' }}
-          >
-            <Text style={[type.tiny, { color: colors.accentContrast, fontSize: 8 }]}>{pendingRequests > 9 ? '9+' : pendingRequests}</Text>
-          </View>
-        ) : null}
       </View>
 
       <Modal visible={open} transparent animationType="none" onRequestClose={closeMenu} statusBarTranslucent>

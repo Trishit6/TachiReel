@@ -114,7 +114,7 @@ export function Avatar({
               }
             }}
             style={{ width: size, height: size }}
-            resizeMode="cover"
+            contentFit="cover"
           />
         </View>
       ) : (
@@ -443,8 +443,8 @@ export function ClayInput({
         textAlignVertical: 'top',
       }
     : {
-        height: 44,
-        paddingVertical: 0,
+        minHeight: 44,
+        paddingVertical: 8,
         lineHeight: 20,
         textAlignVertical: 'center',
         ...(isWeb ? { outlineWidth: 0, outlineColor: 'transparent' } : {}),
@@ -554,7 +554,7 @@ export function SearchField({
     <View
       style={[
         {
-          height: compact ? 40 : 46,
+          minHeight: compact ? 40 : 46,
           borderRadius: radii.pill,
           borderWidth: 1,
           borderColor: keyboardFocus ? colors.focus : 'transparent',
@@ -600,8 +600,8 @@ export function SearchField({
           {
             flex: 1,
             color: colors.ink,
-            paddingVertical: 0,
-            height: compact ? 36 : 42,
+            paddingVertical: 8,
+            minHeight: compact ? 24 : 26,
             lineHeight: compact ? 18 : 20,
             textAlignVertical: 'center',
             // Web: prevent browser outline, let wrapper handle focus ring

@@ -101,7 +101,8 @@ router.patch('/users/:userId', asyncHandler(async (req: AuthenticatedRequest, re
   if (isStaff !== undefined) updateData.isStaff = isStaff;
   if (adminRole !== undefined) updateData.adminRole = adminRole;
 
-  const [updated] = await db.update(schema.users).set(updateData).where(eq(schema.users.id, req.params.userId)).returning();
+  await db.update(schema.users).set(updateData).where(eq(schema.users.id, req.params.userId));
+  const [updated] = await db.select().from(schema.users).where(eq(schema.users.id, req.params.userId)).limit(1);
 
   if (!updated) {
     return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'User not found' } });
@@ -177,13 +178,15 @@ router.post('/users/:userId/notes', asyncHandler(async (req: AuthenticatedReques
   const db = req.db!;
   const { body } = req.body;
 
-  const [note] = await db.insert(schema.adminNotes).values({
-    id: randomUUID(),
+  const noteId = randomUUID();
+  await db.insert(schema.adminNotes).values({
+    id: noteId,
     userId: req.params.userId,
     authorId: req.auth!.userId,
     body,
     createdAt: Date.now(),
-  }).returning();
+  });
+  const [note] = await db.select().from(schema.adminNotes).where(eq(schema.adminNotes.id, noteId)).limit(1);
 
   const [author] = await db.select({ id: schema.users.id, username: schema.users.username, displayName: schema.users.displayName, avatarUrl: schema.users.avatarUrl }).from(schema.users).where(eq(schema.users.id, req.auth!.userId)).limit(1);
 
@@ -292,7 +295,8 @@ router.patch('/reports/:reportId', asyncHandler(async (req: AuthenticatedRequest
   if (priority) updateData.priority = priority;
   if (assignedTo) updateData.assignedTo = assignedTo;
 
-  const [updated] = await db.update(schema.reports).set(updateData).where(eq(schema.reports.id, req.params.reportId)).returning();
+  await db.update(schema.reports).set(updateData).where(eq(schema.reports.id, req.params.reportId));
+  const [updated] = await db.select().from(schema.reports).where(eq(schema.reports.id, req.params.reportId)).limit(1);
   if (!updated) {
     return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Report not found' } });
   }
@@ -304,7 +308,8 @@ router.post('/reports/:reportId/assign', asyncHandler(async (req: AuthenticatedR
   const db = req.db!;
   const { assignedTo } = req.body;
 
-  const [updated] = await db.update(schema.reports).set({ assignedTo, updatedAt: Date.now() }).where(eq(schema.reports.id, req.params.reportId)).returning();
+  await db.update(schema.reports).set({ assignedTo, updatedAt: Date.now() }).where(eq(schema.reports.id, req.params.reportId));
+  const [updated] = await db.select().from(schema.reports).where(eq(schema.reports.id, req.params.reportId)).limit(1);
   if (!updated) {
     return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Report not found' } });
   }
@@ -351,7 +356,8 @@ router.patch('/support/tickets/:ticketId', asyncHandler(async (req: Authenticate
   if (assignedTo) updateData.assignedTo = assignedTo;
   if (priority) updateData.priority = priority;
 
-  const [updated] = await db.update(schema.supportTickets).set(updateData).where(eq(schema.supportTickets.id, req.params.ticketId)).returning();
+  await db.update(schema.supportTickets).set(updateData).where(eq(schema.supportTickets.id, req.params.ticketId));
+  const [updated] = await db.select().from(schema.supportTickets).where(eq(schema.supportTickets.id, req.params.ticketId)).limit(1);
   if (!updated) {
     return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Ticket not found' } });
   }
@@ -363,7 +369,8 @@ router.post('/support/tickets/:ticketId/assign', asyncHandler(async (req: Authen
   const db = req.db!;
   const { assignedTo } = req.body;
 
-  const [updated] = await db.update(schema.supportTickets).set({ assignedTo, updatedAt: Date.now() }).where(eq(schema.supportTickets.id, req.params.ticketId)).returning();
+  await db.update(schema.supportTickets).set({ assignedTo, updatedAt: Date.now() }).where(eq(schema.supportTickets.id, req.params.ticketId));
+  const [updated] = await db.select().from(schema.supportTickets).where(eq(schema.supportTickets.id, req.params.ticketId)).limit(1);
   if (!updated) {
     return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Ticket not found' } });
   }

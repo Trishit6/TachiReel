@@ -24,7 +24,7 @@ import { getSearchSuggestions, type SearchSuggestion } from '../lib/search';
 import { readPreference, readPreferenceSync, writePreference } from '../lib/storage';
 import { useSession } from '../lib/session';
 import { api, backend } from '../lib/backend';
-import { sendHeartbeat } from '../lib/messages';
+import { sendHeartbeat, useUnreadMessageCount } from '../lib/messages';
 import { surfaceTransition, useTheme } from '../theme/theme';
 
 type NavItem = { label: string; icon: IconName; href: Href };
@@ -114,6 +114,7 @@ export function AppShell({ children }: PropsWithChildren) {
   const { width } = useWindowDimensions();
   const { colors } = useTheme();
   const { userId } = useSession();
+  const unreadMessages = useUnreadMessageCount(Boolean(userId) && Boolean(backend));
   const pathname = usePathname();
   const compact = width < 820;
   const { collapsed, setCollapsed } = useSidebarPreference(width < 1140);
@@ -163,33 +164,26 @@ export function AppShell({ children }: PropsWithChildren) {
           }
         : { flex: 1, flexDirection: 'row', backgroundColor: colors.background }}
     >
-      {!compact ? <Sidebar collapsed={collapsed} onToggleCollapse={() => setCollapsed(!collapsed)} /> : null}
+      {!compact ? <Sidebar collapsed={collapsed} unreadMessages={unreadMessages} onToggleCollapse={() => setCollapsed(!collapsed)} /> : null}
       <View style={{ flex: 1, minWidth: 0 }}>
         {!immersive ? <TopNav compact={compact} /> : null}
         <ShellBottomInsetContext.Provider value={footerInset}>
           <View style={{ flex: 1, minHeight: 0 }}>{children}</View>
-          {showFooter ? <MobileNav onHeight={setFooterHeight} /> : null}
+          {showFooter ? <MobileNav unreadMessages={unreadMessages} onHeight={setFooterHeight} /> : null}
         </ShellBottomInsetContext.Provider>
       </View>
     </View>
   );
 }
 
-function Sidebar({ collapsed, onToggleCollapse }: { collapsed: boolean; onToggleCollapse: () => void }) {
+function Sidebar({ collapsed, onToggleCollapse, unreadMessages }: { collapsed: boolean; onToggleCollapse: () => void; unreadMessages: number }) {
   const { colors, radii, type, reduceMotion } = useTheme();
-  const { profile, email, isDemo, userId } = useSession();
+  const { profile, email, isDemo } = useSession();
   const isActive = useActiveRoute();
   const router = useRouter();
   const name = profile?.display_name ?? 'Your account';
   const handle = profile?.username ? `@${profile.username}` : email ?? '';
   const [widthValue] = useState(() => new Animated.Value(collapsed ? 84 : 252));
-
-  // For unread message count in sidebar Inbox nav item
-  const conversations = useQuery(api.messages.get_my_conversations, userId && !isDemo ? {} : 'skip');
-  const unreadMessages = (conversations ?? []).reduce(
-    (total: number, conversation: any) => total + (conversation.unread_count ?? 0),
-    0,
-  );
 
   useEffect(() => {
     Animated.timing(widthValue, {
@@ -289,12 +283,12 @@ function Sidebar({ collapsed, onToggleCollapse }: { collapsed: boolean; onToggle
                     </Text>
                   ) : null}
                   {!collapsed && isInbox && unreadMessages > 0 ? (
-                    <View style={{ minWidth: 18, height: 18, borderRadius: 9, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 }}>
-                      <Text style={{ color: colors.accentContrast, fontSize: 10, fontWeight: '700' }}>
-                        {unreadMessages > 99 ? '99+' : unreadMessages}
-                      </Text>
-                    </View>
-                  ) : (!collapsed && active ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.accent }} /> : null)}
+                      <View style={{ minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}>
+                        <Text style={{ color: colors.accentContrast, fontSize: 10, fontWeight: '700', lineHeight: 13 }}>
+                          {unreadMessages > 99 ? '99+' : unreadMessages}
+                        </Text>
+                      </View>
+                    ) : (!collapsed && active ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.accent }} /> : null)}
                 </View>
               </PressableScale>
             );
@@ -575,8 +569,24 @@ function TopNav({ compact }: { compact: boolean }) {
         <View style={{ position: 'relative' }}>
           <IconButton icon="bell" label="Notifications" variant="ghost" size={38} onPress={() => router.push(ROUTES.notifications)} />
           {unreadNotifications > 0 ? (
-            <View style={{ position: 'absolute', right: 0, top: 0, minWidth: 15, height: 15, borderRadius: 8, paddingHorizontal: 3, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.danger }}>
-              <Text style={{ color: colors.accentContrast, fontSize: 8, fontWeight: '700' }}>{unreadNotifications > 99 ? '99+' : unreadNotifications}</Text>
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                top: -4,
+                right: -4,
+                minWidth: 17,
+                height: 17,
+                borderRadius: 9,
+                paddingHorizontal: 4,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: colors.danger,
+                borderWidth: 2,
+                borderColor: colors.nav,
+              }}
+            >
+              <Text style={{ color: colors.accentContrast, fontSize: 9, fontWeight: '700', lineHeight: 11 }}>{unreadNotifications > 99 ? '99+' : unreadNotifications}</Text>
             </View>
           ) : null}
         </View>
@@ -593,19 +603,13 @@ function TopNav({ compact }: { compact: boolean }) {
   );
 }
 
-function MobileNav({ onHeight }: { onHeight: (height: number) => void }) {
+function MobileNav({ onHeight, unreadMessages }: { onHeight: (height: number) => void; unreadMessages: number }) {
   const { type, reduceMotion } = useTheme();
-  const { userId, isDemo } = useSession();
-  const conversations = useQuery(api.messages.get_my_conversations, userId && !isDemo ? {} : 'skip');
   const router = useRouter();
   const isActive = useActiveRoute();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const itemWidth = Math.max(42, Math.floor((width - 16) / MOBILE_NAV.length));
-  const unreadMessages = (conversations ?? []).reduce(
-    (total: number, conversation: any) => total + conversation.unread_count,
-    0,
-  );
   // Reelyx-reference bar: dark translucent surface, muted inactive, red active/create.
   const barBg = 'rgba(20, 18, 18, 0.94)';
   const barBorder = 'rgba(255,255,255,0.08)';
@@ -681,8 +685,24 @@ function MobileNav({ onHeight }: { onHeight: (height: number) => void }) {
                 <Feather name={item.icon} size={22} color={active ? activeColor : inactive} />
               )}
               {item.label === 'Inbox' && unreadMessages > 0 ? (
-                <View style={{ position: 'absolute', right: -9, top: -6, minWidth: 15, height: 15, borderRadius: 8, paddingHorizontal: 3, alignItems: 'center', justifyContent: 'center', backgroundColor: reelRed }}>
-                  <Text style={{ color: '#F5F1E9', fontSize: 8, fontWeight: '700' }}>{unreadMessages > 99 ? '99+' : unreadMessages}</Text>
+                <View
+                  pointerEvents="none"
+                  style={{
+                    position: 'absolute',
+                    top: -4,
+                    right: -8,
+                    minWidth: 18,
+                    height: 18,
+                    borderRadius: 9,
+                    paddingHorizontal: 4,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: reelRed,
+                    borderWidth: 2,
+                    borderColor: barBg,
+                  }}
+                >
+                  <Text style={{ color: '#F5F1E9', fontSize: 9, fontWeight: '700', lineHeight: 11 }}>{unreadMessages > 99 ? '99+' : unreadMessages}</Text>
                 </View>
               ) : null}
             </View>

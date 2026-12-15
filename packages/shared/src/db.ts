@@ -150,11 +150,13 @@ const messagesColumns = {
     kind: varchar('kind', { length: 20 }), // 'text' | 'shared_post' | 'shared_reel' | 'unsent'
     postId: varchar('post_id', { length: 36 }),
     unsentAt: bigint('unsent_at', { mode: 'number' }),
+    editedAt: bigint('edited_at', { mode: 'number' }),
     replyTo: json('reply_to').$type<{
       messageId: string;
       senderId: string;
       snippet: string;
       kind: string;
+      senderName?: string;
     }>(),
     createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`).$onUpdateFn(() => Date.now()),
@@ -176,6 +178,21 @@ const messageHiddenColumns = {
 export const messageHidden = mysqlTable('message_hidden', messageHiddenColumns, () => ({
     byUserMessage: uniqueIndex('message_hidden_by_user_message').on((messageHiddenColumns as any).userId, (messageHiddenColumns as any).messageId),
     byMessage: index('message_hidden_by_message').on((messageHiddenColumns as any).messageId),
+} as any));
+
+// One reaction per person per message: a second tap on the same emoji removes
+// it, and picking another emoji replaces the existing one.
+const messageReactionsColumns = {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    messageId: varchar('message_id', { length: 36 }).notNull(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    emoji: varchar('emoji', { length: 16 }).notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull().default(sql`UNIX_TIMESTAMP() * 1000`),
+};
+
+export const messageReactions = mysqlTable('message_reactions', messageReactionsColumns, () => ({
+    byMessageUser: uniqueIndex('message_reactions_by_message_user').on((messageReactionsColumns as any).messageId, (messageReactionsColumns as any).userId),
+    byMessage: index('message_reactions_by_message').on((messageReactionsColumns as any).messageId),
 } as any));
 
 const conversationReadsColumns = {

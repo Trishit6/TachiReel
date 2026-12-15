@@ -162,6 +162,7 @@ async function main() {
         \`kind\` VARCHAR(20),
         \`post_id\` VARCHAR(36),
         \`unsent_at\` BIGINT,
+        \`edited_at\` BIGINT,
         \`reply_to\` JSON,
         \`created_at\` BIGINT NOT NULL DEFAULT (UNIX_TIMESTAMP() * 1000),
         \`updated_at\` BIGINT NOT NULL DEFAULT (UNIX_TIMESTAMP() * 1000) ON UPDATE (UNIX_TIMESTAMP() * 1000),
@@ -184,6 +185,23 @@ async function main() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
     console.log('✓ message_hidden table created');
+
+    // Existing databases predate message editing, so add the column in place.
+    await pool.execute('ALTER TABLE `messages` ADD COLUMN IF NOT EXISTS `edited_at` BIGINT');
+
+    // Message reactions table
+    await pool.execute(`
+      CREATE TABLE IF NOT EXISTS \`message_reactions\` (
+        \`id\` VARCHAR(36) PRIMARY KEY,
+        \`message_id\` VARCHAR(36) NOT NULL,
+        \`user_id\` VARCHAR(36) NOT NULL,
+        \`emoji\` VARCHAR(16) NOT NULL,
+        \`created_at\` BIGINT NOT NULL DEFAULT (UNIX_TIMESTAMP() * 1000),
+        UNIQUE INDEX \`message_reactions_by_message_user\` (\`message_id\`, \`user_id\`),
+        INDEX \`message_reactions_by_message\` (\`message_id\`)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    console.log('✓ message_reactions table created');
 
     // Conversation reads table
     await pool.execute(`

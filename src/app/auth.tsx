@@ -47,7 +47,8 @@ export default function AuthScreen() {
   const { colors, type, radii, resolved, toggleTheme } = useTheme();
   const { width } = useWindowDimensions();
   const wide = width >= 1024;
-  const gutter = width < 400 ? 16 : 20;
+  const isMobile = width < 768;
+  const gutter = isMobile ? 12 : width < 1024 ? 16 : 20;
   const params = useLocalSearchParams<{ mode?: string; next?: string }>();
   const nextPath =
     typeof params.next === 'string' && params.next.startsWith('/') && !params.next.startsWith('//')

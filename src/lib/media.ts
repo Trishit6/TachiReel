@@ -9,7 +9,7 @@ import {
   maxBytesForBucket,
   type MediaBucket,
 } from './mediaPolicy';
-import { api, backend, isConvexConfigured, type BackendClient } from './backend';
+import { api, backend, isConvexConfigured, type BackendClient, currentToken } from './backend';
 import {
   isPrivateMediaReference,
   resolvePrivateMediaReference,
@@ -339,6 +339,7 @@ function postObject(
   options: UploadOptions = {},
   method: 'POST' | 'PUT' = 'PUT',
   timeoutMs = UPLOAD_TIMEOUT_MS,
+  authToken?: string,
 ): Promise<string> {
   if (options.signal?.aborted) return Promise.reject(new UploadCancelledError());
 
@@ -350,9 +351,11 @@ function postObject(
     const signal = options.signal && timeoutSignal && typeof AbortSignal.any === 'function'
       ? AbortSignal.any([options.signal, timeoutSignal])
       : options.signal ?? timeoutSignal;
+    const headers: Record<string, string> = { 'content-type': contentType };
+    if (authToken) headers.Authorization = `Bearer ${authToken}`;
     return fetch(url, {
       method,
-      headers: { 'content-type': contentType },
+      headers,
       body: body as BodyInit,
       signal,
     })
@@ -383,6 +386,7 @@ function postObject(
     xhr.open(method, url);
     xhr.timeout = timeoutMs;
     xhr.setRequestHeader('content-type', contentType);
+    if (authToken) xhr.setRequestHeader('Authorization', `Bearer ${authToken}`);
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) {
         options.onProgress?.(Math.min(1, event.loaded / event.total));
@@ -449,8 +453,12 @@ async function uploadB2Body(
   let begun = await begin();
   let retriedExpiredUrl = false;
   while (true) {
+    const token = await currentToken();
+    if (!token) {
+      throw new MediaUploadError('NO_AUTH_TOKEN');
+    }
     try {
-      await postObject(begun.uploadUrl, body, type, options, 'PUT');
+      await postObject(begun.uploadUrl, body, type, options, 'PUT', UPLOAD_TIMEOUT_MS, token);
       break;
     } catch (error) {
       try {

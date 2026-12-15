@@ -29,6 +29,7 @@ export const MEDIA_ERROR = {
   NETWORK: "We couldn't reach the upload service. Please try again.",
   REJECTED: 'The upload was rejected. Choose the file and try again.',
   CANCELLED: 'Upload cancelled. Nothing was saved.',
+  NO_AUTH_TOKEN: 'Your session has expired. Please sign in again to upload.',
 } as const;
 
 export type MediaUploadFailureCode =
@@ -36,7 +37,8 @@ export type MediaUploadFailureCode =
   | 'STORAGE_UNREACHABLE'
   | 'UPLOAD_EXPIRED'
   | 'TOO_LARGE'
-  | 'UPLOAD_FAILED';
+  | 'UPLOAD_FAILED'
+  | 'NO_AUTH_TOKEN';
 
 export class MediaUploadError extends Error {
   readonly code: MediaUploadFailureCode;

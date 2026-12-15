@@ -59,8 +59,9 @@ router.post('/tickets', asyncHandler(async (req: AuthenticatedRequest, res) => {
 
   const data = createTicketSchema.parse(req.body);
 
-  const [ticket] = await db.insert(schema.supportTickets).values({
-    id: randomUUID(),
+  const ticketId = randomUUID();
+  await db.insert(schema.supportTickets).values({
+    id: ticketId,
     userId: userId!,
     subject: data.subject,
     category: data.category,
@@ -68,7 +69,8 @@ router.post('/tickets', asyncHandler(async (req: AuthenticatedRequest, res) => {
     priority: 'normal',
     createdAt: Date.now(),
     updatedAt: Date.now(),
-  }).returning();
+  });
+  const [ticket] = await db.select().from(schema.supportTickets).where(eq(schema.supportTickets.id, ticketId)).limit(1);
 
   // Add initial message
   await db.insert(schema.supportTicketMessages).values({
@@ -144,7 +146,8 @@ router.patch('/tickets/:ticketId', asyncHandler(async (req: AuthenticatedRequest
     if (assignedTo) updateData.assignedTo = assignedTo;
   }
 
-  const [updated] = await db.update(schema.supportTickets).set(updateData).where(eq(schema.supportTickets.id, ticket.id)).returning();
+  await db.update(schema.supportTickets).set(updateData).where(eq(schema.supportTickets.id, ticket.id));
+  const [updated] = await db.select().from(schema.supportTickets).where(eq(schema.supportTickets.id, ticket.id)).limit(1);
 
   res.json({ success: true, data: updated });
 }));
@@ -167,15 +170,17 @@ router.post('/tickets/:ticketId/messages', asyncHandler(async (req: Authenticate
 
   const data = addMessageSchema.parse(req.body);
 
-  const [message] = await db.insert(schema.supportTicketMessages).values({
-    id: randomUUID(),
+  const messageId = randomUUID();
+  await db.insert(schema.supportTicketMessages).values({
+    id: messageId,
     ticketId: ticket.id,
     authorId: userId!,
     authorRole: isStaff ? 'admin' : 'user',
     body: data.body,
     isInternal: isStaff ? data.isInternal : false,
     createdAt: Date.now(),
-  }).returning();
+  });
+  const [message] = await db.select().from(schema.supportTicketMessages).where(eq(schema.supportTicketMessages.id, messageId)).limit(1);
 
   // Notify other party
   const recipientId = isStaff ? ticket.userId : (await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.isStaff, true)).limit(1))[0]?.id;
@@ -239,8 +244,9 @@ router.post('/tickets/:ticketId/attachments', asyncHandler(async (req: Authentic
       try {
         const stored = await storeUpload(fileBuffer, { bucket: 'support-attachments', userId: userId!, mimeType });
 
-        const [attachment] = await db.insert(schema.supportTicketAttachments).values({
-          id: randomUUID(),
+        const attachmentId = randomUUID();
+        await db.insert(schema.supportTicketAttachments).values({
+          id: attachmentId,
           ticketId: ticket.id,
           messageId: null,
           storageId: stored.objectKey,
@@ -248,7 +254,8 @@ router.post('/tickets/:ticketId/attachments', asyncHandler(async (req: Authentic
           contentType: mimeType,
           size: stored.size,
           createdAt: Date.now(),
-        }).returning();
+        });
+        const [attachment] = await db.select().from(schema.supportTicketAttachments).where(eq(schema.supportTicketAttachments.id, attachmentId)).limit(1);
 
         res.status(201).json({ success: true, data: attachment });
       } catch (error) {

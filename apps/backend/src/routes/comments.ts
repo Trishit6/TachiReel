@@ -56,15 +56,17 @@ router.post('/', asyncHandler(async (req: AuthenticatedRequest, res) => {
     }
   }
 
-  const [comment] = await db.insert(schema.comments).values({
-    id: randomUUID(),
+  const commentId = randomUUID();
+  await db.insert(schema.comments).values({
+    id: commentId,
     postId: data.postId,
     authorId: userId!,
     body: data.body,
     replyTo: data.replyTo,
     createdAt: Date.now(),
     updatedAt: Date.now(),
-  }).returning();
+  });
+  const [comment] = await db.select().from(schema.comments).where(eq(schema.comments.id, commentId)).limit(1);
 
   // Notify post author
   if (post.authorId !== userId) {
@@ -124,7 +126,8 @@ router.patch('/:commentId', asyncHandler(async (req: AuthenticatedRequest, res) 
     return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Comment not found or not authorized' } });
   }
 
-  const [updated] = await db.update(schema.comments).set({ body: data.body, updatedAt: Date.now() }).where(eq(schema.comments.id, comment.id)).returning();
+  await db.update(schema.comments).set({ body: data.body, updatedAt: Date.now() }).where(eq(schema.comments.id, comment.id));
+  const [updated] = await db.select().from(schema.comments).where(eq(schema.comments.id, comment.id)).limit(1);
 
   res.json({ success: true, data: updated });
 }));

@@ -2,16 +2,19 @@
  * Messages routes.
  */
 
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '../middleware/error';
 import type { AuthenticatedRequest } from '../types';
-import { eq, desc, and, or, inArray, count, sql } from 'drizzle-orm';
+import { eq, desc, and, sql } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import * as schema from '@tachireel/shared/db';
 import { io } from '../index';
 
 const router = Router();
+
+/** Only the own sender may edit or unsend, and only for five minutes. */
+const MODIFY_WINDOW_MS = 5 * 60 * 1000;
 
 const sendMessageSchema = z.object({
   conversationId: z.string(),
@@ -25,6 +28,51 @@ const sendMessageSchema = z.object({
 const editMessageSchema = z.object({
   body: z.string().min(1).max(4000),
 });
+
+const reactionSchema = z.object({
+  emoji: z.enum(['❤️', '😂', '😮', '😢', '🙏', '👍']),
+});
+
+type ReactionRow = { emoji: string; userId: string };
+export type ReactionSummary = { emoji: string; count: number; mine: boolean };
+
+/** Collapse per-user reaction rows into one pill per emoji. */
+export function summariseReactions(rows: ReactionRow[], userId: string | undefined): ReactionSummary[] {
+  const byEmoji = new Map<string, ReactionSummary>();
+  for (const row of rows) {
+    const entry = byEmoji.get(row.emoji) ?? { emoji: row.emoji, count: 0, mine: false };
+    entry.count += 1;
+    if (userId && row.userId === userId) entry.mine = true;
+    byEmoji.set(row.emoji, entry);
+  }
+  return Array.from(byEmoji.values()).sort((a, b) => b.count - a.count);
+}
+
+async function isMember(db: any, conversationId: string, userId: string | undefined): Promise<boolean> {
+  if (!userId) return false;
+  const [conv] = await db
+    .select({ id: schema.conversations.id })
+    .from(schema.conversations)
+    .where(and(
+      eq(schema.conversations.id, conversationId),
+      sql`JSON_CONTAINS(${schema.conversations.memberIds}, JSON_QUOTE(${userId}))`,
+    ))
+    .limit(1);
+  return Boolean(conv);
+}
+
+async function reactionsFor(db: any, messageId: string, userId: string | undefined) {
+  const rows = await db.select().from(schema.messageReactions).where(eq(schema.messageReactions.messageId, messageId));
+  return summariseReactions(rows, userId);
+}
+
+async function emitToConversation(db: any, conversationId: string, event: string, payload: unknown) {
+  const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId)).limit(1);
+  if (!conv) return;
+  for (const memberId of (conv.memberIds as string[])) {
+    io.to(`user:${memberId}`).emit(event, payload);
+  }
+}
 
 // POST /messages - Send message
 router.post('/', asyncHandler(async (req: AuthenticatedRequest, res) => {
@@ -53,7 +101,7 @@ router.post('/', asyncHandler(async (req: AuthenticatedRequest, res) => {
     .limit(1);
 
   if (existing) {
-    return res.json({ success: true, data: existing });
+    return res.json({ success: true, data: { ...existing, reactions: [] } });
   }
 
   // Build replyTo if provided
@@ -70,6 +118,7 @@ router.post('/', asyncHandler(async (req: AuthenticatedRequest, res) => {
       replyToData = {
         messageId: replyMsg.message.id,
         senderId: replyMsg.message.senderId,
+        senderName: replyMsg.sender.displayName ?? replyMsg.sender.username ?? 'Unknown',
         snippet: replyMsg.message.body.slice(0, 100),
         kind: replyMsg.message.kind || 'text',
       };
@@ -87,8 +136,9 @@ router.post('/', asyncHandler(async (req: AuthenticatedRequest, res) => {
     }
   }
 
-  const [message] = await db.insert(schema.messages).values({
-    id: randomUUID(),
+  const messageId = randomUUID();
+  await db.insert(schema.messages).values({
+    id: messageId,
     conversationId: data.conversationId,
     senderId: userId!,
     body: data.body,
@@ -98,7 +148,8 @@ router.post('/', asyncHandler(async (req: AuthenticatedRequest, res) => {
     replyTo: replyToData,
     createdAt: Date.now(),
     updatedAt: Date.now(),
-  }).returning();
+  });
+  const [message] = await db.select().from(schema.messages).where(eq(schema.messages.id, messageId)).limit(1);
 
   // Update conversation timestamp
   await db.update(schema.conversations).set({ updatedAt: Date.now(), lastMessagePreview: data.body.slice(0, 100) }).where(eq(schema.conversations.id, data.conversationId));
@@ -115,7 +166,7 @@ router.post('/', asyncHandler(async (req: AuthenticatedRequest, res) => {
   // Get sender info
   const [sender] = await db.select({ id: schema.users.id, username: schema.users.username, displayName: schema.users.displayName, avatarUrl: schema.users.avatarUrl }).from(schema.users).where(eq(schema.users.id, userId!)).limit(1);
 
-  const messageWithSender = { ...message, sender };
+  const messageWithSender = { ...message, sender, reactions: [] };
 
   // Emit to all conversation members via socket
   for (const memberId of (conv.memberIds as string[])) {
@@ -127,7 +178,7 @@ router.post('/', asyncHandler(async (req: AuthenticatedRequest, res) => {
   res.status(201).json({ success: true, data: messageWithSender });
 }));
 
-// PATCH /messages/:messageId - Edit message
+// PATCH /messages/:messageId - Edit own text message within five minutes
 router.patch('/:messageId', asyncHandler(async (req: AuthenticatedRequest, res) => {
   const db = req.db!;
   const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
@@ -140,30 +191,26 @@ router.patch('/:messageId', asyncHandler(async (req: AuthenticatedRequest, res) 
     return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Message not found or not authorized' } });
   }
 
-  // Only allow editing text messages within 15 minutes
   if (message.kind !== 'text' && message.kind !== null) {
     return res.status(400).json({ success: false, error: { code: 'INVALID_OPERATION', message: 'Can only edit text messages' } });
   }
 
-  if (Date.now() - message.createdAt > 15 * 60 * 1000) {
-    return res.status(400).json({ success: false, error: { code: 'EXPIRED', message: 'Edit window expired' } });
+  if (Date.now() - message.createdAt > MODIFY_WINDOW_MS) {
+    return res.status(403).json({ success: false, error: { code: 'EXPIRED', message: 'The five minute edit window has passed.' } });
   }
 
-  const [updated] = await db.update(schema.messages).set({ body: data.body, updatedAt: Date.now() }).where(eq(schema.messages.id, message.id)).returning();
+  const editedAt = Date.now();
+  await db.update(schema.messages).set({ body: data.body, editedAt, updatedAt: editedAt }).where(eq(schema.messages.id, message.id));
+  const [updated] = await db.select().from(schema.messages).where(eq(schema.messages.id, message.id)).limit(1);
 
-  // Emit update
-  const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, message.conversationId)).limit(1);
-  if (conv) {
-    for (const memberId of (conv.memberIds as string[])) {
-      io.to(`user:${memberId}`).emit('message:updated', { ...updated, sender: { id: userId } });
-    }
-  }
+  const reactions = await reactionsFor(db, message.id, userId);
+  await emitToConversation(db, message.conversationId, 'message:updated', { ...updated, reactions, sender: { id: userId } });
 
-  res.json({ success: true, data: updated });
+  res.json({ success: true, data: { ...updated, reactions } });
 }));
 
-// POST /messages/:messageId/unsend - Unsend message (delete for everyone)
-router.post('/:messageId/unsend', asyncHandler(async (req: AuthenticatedRequest, res) => {
+// Unsend: delete for everyone, own messages only, within five minutes.
+async function unsendForEveryone(req: AuthenticatedRequest, res: Response) {
   const db = req.db!;
   const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
   const userId = currentUser[0]?.id;
@@ -173,27 +220,25 @@ router.post('/:messageId/unsend', asyncHandler(async (req: AuthenticatedRequest,
     return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Message not found or not authorized' } });
   }
 
-  // Only allow unsending within 1 hour
-  if (Date.now() - message.createdAt > 60 * 60 * 1000) {
-    return res.status(400).json({ success: false, error: { code: 'EXPIRED', message: 'Unsend window expired' } });
+  if (Date.now() - message.createdAt > MODIFY_WINDOW_MS) {
+    return res.status(403).json({ success: false, error: { code: 'EXPIRED', message: 'The five minute unsend window has passed.' } });
   }
 
   const unsentAt = Date.now();
   await db.update(schema.messages).set({ kind: 'unsent', body: '', unsentAt, updatedAt: unsentAt }).where(eq(schema.messages.id, message.id));
+  await db.delete(schema.messageReactions).where(eq(schema.messageReactions.messageId, message.id));
 
-  // Emit deletion
-  const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, message.conversationId)).limit(1);
-  if (conv) {
-    for (const memberId of (conv.memberIds as string[])) {
-      io.to(`user:${memberId}`).emit('message:deleted', { messageId: message.id, conversationId: message.conversationId });
-    }
-  }
+  await emitToConversation(db, message.conversationId, 'message:deleted', { messageId: message.id, conversationId: message.conversationId });
 
-  res.json({ success: true, data: { unsent: true } });
-}));
+  return res.json({ success: true, data: { unsent: true } });
+}
 
-// POST /messages/:messageId/hide - Hide message for current user only
-router.post('/:messageId/hide', asyncHandler(async (req: AuthenticatedRequest, res) => {
+// POST + DELETE /messages/:messageId/unsend - Delete for everyone
+router.post('/:messageId/unsend', asyncHandler(unsendForEveryone));
+router.delete('/:messageId/unsend', asyncHandler(unsendForEveryone));
+
+// Hide for me: available on any message in a conversation, at any time.
+async function hideForMe(req: AuthenticatedRequest, res: Response) {
   const db = req.db!;
   const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
   const userId = currentUser[0]?.id;
@@ -203,9 +248,7 @@ router.post('/:messageId/hide', asyncHandler(async (req: AuthenticatedRequest, r
     return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Message not found' } });
   }
 
-  // Check if user is in conversation
-  const [conv] = await db.select().from(schema.conversations).where(and(eq(schema.conversations.id, message.conversationId), sql`JSON_CONTAINS(${schema.conversations.memberIds}, JSON_QUOTE(${userId}))`)).limit(1);
-  if (!conv) {
+  if (!(await isMember(db, message.conversationId, userId))) {
     return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Not in this conversation' } });
   }
 
@@ -216,7 +259,62 @@ router.post('/:messageId/hide', asyncHandler(async (req: AuthenticatedRequest, r
     createdAt: Date.now(),
   }).onDuplicateKeyUpdate({ set: { createdAt: Date.now() } });
 
-  res.json({ success: true, data: { hidden: true } });
+  return res.json({ success: true, data: { hidden: true } });
+}
+
+// POST /messages/:messageId/hide and DELETE /messages/:messageId
+router.post('/:messageId/hide', asyncHandler(hideForMe));
+router.delete('/:messageId', asyncHandler(hideForMe));
+
+// POST /messages/:messageId/reactions - Toggle one emoji reaction for the caller
+router.post('/:messageId/reactions', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const db = req.db!;
+  const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
+  const userId = currentUser[0]?.id;
+
+  const data = reactionSchema.parse(req.body);
+
+  const [message] = await db.select().from(schema.messages).where(eq(schema.messages.id, req.params.messageId)).limit(1);
+  if (!message) {
+    return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Message not found' } });
+  }
+  if (!(await isMember(db, message.conversationId, userId))) {
+    return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Not in this conversation' } });
+  }
+
+  const [existing] = await db
+    .select()
+    .from(schema.messageReactions)
+    .where(and(eq(schema.messageReactions.messageId, message.id), eq(schema.messageReactions.userId, userId!)))
+    .limit(1);
+
+  if (existing) {
+    if (existing.emoji === data.emoji) {
+      // Same emoji again: remove the reaction.
+      await db.delete(schema.messageReactions).where(eq(schema.messageReactions.id, existing.id));
+    } else {
+      await db.update(schema.messageReactions)
+        .set({ emoji: data.emoji, createdAt: Date.now() })
+        .where(eq(schema.messageReactions.id, existing.id));
+    }
+  } else {
+    await db.insert(schema.messageReactions).values({
+      id: randomUUID(),
+      messageId: message.id,
+      userId: userId!,
+      emoji: data.emoji,
+      createdAt: Date.now(),
+    });
+  }
+
+  const reactions = await reactionsFor(db, message.id, userId);
+  await emitToConversation(db, message.conversationId, 'message:reaction', {
+    messageId: message.id,
+    conversationId: message.conversationId,
+    reactions,
+  });
+
+  res.json({ success: true, data: { reactions } });
 }));
 
 export { router as messageRoutes };

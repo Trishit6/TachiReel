@@ -95,12 +95,20 @@ async function blockedMediaPermission(callType: CallType): Promise<string | null
 
 export function useCall() {
   const { userId } = useSession();
-  const activeCallQuery = useQuery(api.calls.queries.getActiveCall, userId ? {} : "skip");
+  // `useQuery` is a one-shot read; calls need a light poll so an incoming call
+  // (and the peer's answer/ICE candidates) can appear without a remount.
+  const [pollTick, setPollTick] = useState(0);
+  useEffect(() => {
+    if (!userId || Platform.OS !== "web") return;
+    const timer = setInterval(() => setPollTick((value) => value + 1), 4_000);
+    return () => clearInterval(timer);
+  }, [userId]);
+  const activeCallQuery = useQuery(api.calls.queries.getActiveCall, userId ? { tick: pollTick } : "skip");
   const activeCall = (activeCallQuery ?? null) as CallView | null;
   const signals = useQuery(
     api.calls.queries.getUnprocessedSignals,
     activeCall?.id && activeCall.sessionId
-      ? { callId: activeCall.id, sessionId: activeCall.sessionId }
+      ? { callId: activeCall.id, sessionId: activeCall.sessionId, tick: pollTick }
       : "skip",
   );
   const startCallMutation = useMutation(api.calls.mutations.startCall);

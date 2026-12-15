@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Text, View } from "react-native";
 import Feather from "@expo/vector-icons/Feather";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar, PressableScale } from "../ui";
 import { useTheme } from "../../theme/theme";
 import type { CallView } from "../../types/call";
@@ -20,6 +21,7 @@ export function IncomingCall({
   onDecline: () => Promise<void>;
 }) {
   const { colors, type } = useTheme();
+  const insets = useSafeAreaInsets();
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -48,7 +50,9 @@ export function IncomingCall({
         zIndex: 10000,
         alignItems: "center",
         justifyContent: "center",
-        padding: 22,
+        paddingTop: Math.max(insets.top, 22),
+        paddingBottom: Math.max(insets.bottom, 22),
+        paddingHorizontal: 22,
         backgroundColor: "rgba(10,12,10,0.82)",
       }}
     >

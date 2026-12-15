@@ -219,7 +219,15 @@ async function request(method: HttpMethod, path: string, options: RequestOptions
     }
   }
 
+  // A rejected token must never keep the app signed in: drop the stored token
+  // so the auth router sends the user back to the sign-in screen. A 401 on a
+  // request that carried no token (sign-in with a wrong password) keeps the
+  // server message.
   const envelope = payload as { success?: boolean; data?: unknown; error?: { message?: string; code?: string } } | null;
+  if (response.status === 401 && authState.token) {
+    await clearSession();
+    throw new BackendError('Your session has ended. Please sign in again.', 'UNAUTHORIZED', 401);
+  }
   if (!response.ok || envelope?.success === false) {
     throw new BackendError(
       envelope?.error?.message ?? `Request failed with status ${response.status}.`,
@@ -304,12 +312,63 @@ function conversationRow(row: any) {
 }
 
 function messageRow(row: any) {
+  const rawReply = row.replyTo ?? row.reply_to ?? null;
+  const reply = rawReply
+    ? {
+        message_id: String(rawReply.messageId ?? rawReply.message_id ?? ''),
+        sender_id: String(rawReply.senderId ?? rawReply.sender_id ?? ''),
+        sender_name: rawReply.senderName ?? rawReply.sender_name ?? '',
+        snippet: rawReply.snippet ?? '',
+        kind: rawReply.kind ?? 'text',
+        available: (rawReply.kind ?? 'text') !== 'unsent',
+      }
+    : null;
+  const editedAt = row.editedAt ?? row.edited_at ?? null;
   return {
     id: String(row.id),
     sender_id: String(row.senderId ?? row.sender_id ?? ''),
     body: row.body ?? '',
     created_at: iso(row.createdAt ?? row.created_at),
     kind: row.kind ?? 'text',
+    edited_at: editedAt ? iso(editedAt) : null,
+    reply,
+    reactions: Array.isArray(row.reactions)
+      ? row.reactions.map((reaction: any) => ({
+          emoji: String(reaction.emoji ?? ''),
+          count: Number(reaction.count ?? 1),
+          mine: Boolean(reaction.mine),
+        }))
+      : [],
+  };
+}
+
+/**
+ * The web call stack expects its own view of a call (session id, offer/answer,
+ * peer). The REST route returns that shape; this keeps the camelCase
+ * normalisation in one place.
+ */
+function callViewRow(row: any) {
+  const status = row?.status === 'active' ? 'active' : row?.status === 'ringing' ? 'ringing' : 'ended';
+  return {
+    id: String(row.id),
+    sessionId: String(row.sessionId ?? row.id),
+    conversationId: row.conversationId ?? null,
+    callerId: String(row.callerId ?? ''),
+    calleeId: String(row.calleeId ?? ''),
+    callType: row.callType === 'video' || row.type === 'video' ? 'video' : 'audio',
+    status,
+    offer: row.offer ?? null,
+    answer: row.answer ?? null,
+    createdAt: Number(row.createdAt ?? 0),
+    acceptedAt: row.acceptedAt ?? null,
+    endedAt: row.endedAt ?? null,
+    endReason: row.endReason ?? null,
+    isCaller: Boolean(row.isCaller),
+    peer: {
+      displayName: row.peer?.displayName ?? row.peer?.display_name ?? 'Unknown',
+      username: row.peer?.username ?? '',
+      avatarUrl: row.peer?.avatarUrl ?? row.peer?.avatar_url ?? null,
+    },
   };
 }
 
@@ -542,7 +601,7 @@ const HANDLERS: Record<string, Handler> = {
   // ---- Notifications ----
   'notifications.get_my_notifications': async (args) => {
     const rows = await request('GET', '/notifications', { query: { limit: args.limit ?? 30 } });
-    return (rows ?? []).map((row: any) => ({
+    const notifications = (Array.isArray(rows) ? rows : []).map((row: any) => ({
       id: String(row.id),
       type: row.type,
       body: row.body ?? '',
@@ -552,10 +611,21 @@ const HANDLERS: Record<string, Handler> = {
       read: Boolean(row.read),
       created_at: iso(row.createdAt),
     }));
+    return {
+      notifications,
+      unread_count: notifications.filter((row) => !row.read).length,
+    };
   },
-  'notifications.mark_notifications_read': async (args) => request('POST', '/notifications/read', {
-    body: { notificationIds: args.notificationIds, readAll: args.readAll },
+  'notifications.delete_notifications': async (args) => request('POST', '/notifications/delete', {
+    body: { notificationIds: args.notification_ids },
   }),
+  'notifications.mark_notifications_read': async (args) => {
+    const ids = args.notification_ids ?? args.notificationIds;
+    const notificationIds = Array.isArray(ids) ? ids : [];
+    return request('POST', '/notifications/read', {
+      body: { notificationIds, readAll: args.readAll ?? notificationIds.length === 0 },
+    });
+  },
 
   // ---- Search ----
   'search.people': async (args) => {
@@ -629,6 +699,19 @@ const HANDLERS: Record<string, Handler> = {
   },
   'messages.delete_message_for_me': async (args) => request('POST', `/messages/${encodeURIComponent(str(args.message_id))}/hide`),
   'messages.unsend_message': async (args) => request('POST', `/messages/${encodeURIComponent(str(args.message_id))}/unsend`),
+  'messages.edit_message': async (args) => messageRow(await request('PATCH', `/messages/${encodeURIComponent(str(args.message_id))}`, {
+    body: { body: args.body },
+  })),
+  'messages.toggle_reaction': async (args) => {
+    const result = await request('POST', `/messages/${encodeURIComponent(str(args.message_id))}/reactions`, {
+      body: { emoji: args.emoji },
+    });
+    return (result?.reactions ?? []).map((reaction: any) => ({
+      emoji: String(reaction.emoji ?? ''),
+      count: Number(reaction.count ?? 1),
+      mine: Boolean(reaction.mine),
+    }));
+  },
   'messages.heartbeat': async () => ({ ok: true }),
   'messages.set_activity_status': async (args) => request('PATCH', '/users/me', { body: { showActivityStatus: Boolean(args.visible) } }),
   'messages.share_recipients': async (args) => {
@@ -638,6 +721,54 @@ const HANDLERS: Record<string, Handler> = {
       return { ...authorOf(person), relationship: row.relationship ?? 'following' };
     });
   },
+
+  // ---- Calls (web-only WebRTC signaling) ----
+  'calls.queries.getActiveCall': async () => {
+    const row = await request('GET', '/calls/active');
+    return row ? callViewRow(row) : null;
+  },
+  'calls.queries.getUnprocessedSignals': async (args) => {
+    if (!args.callId) return [];
+    const rows = await request('GET', `/calls/${encodeURIComponent(str(args.callId))}/signals`, {
+      query: { sessionId: args.sessionId },
+    });
+    return (rows ?? []).map((row: any) => ({
+      _id: String(row.id ?? row._id ?? ''),
+      type: row.type,
+      payload: row.payload,
+      senderId: row.senderId ?? null,
+      createdAt: Number(row.createdAt ?? 0),
+    }));
+  },
+  'calls.mutations.startCall': async (args) => {
+    const conversation = await request('GET', `/conversations/${encodeURIComponent(str(args.conversationId))}`);
+    const peerId = conversation?.members?.[0]?.id;
+    if (!peerId) {
+      throw new BackendError('Could not find the other person in this conversation.', 'NOT_FOUND', 404);
+    }
+    const call = await request('POST', '/calls', {
+      body: { calleeId: String(peerId), type: args.callType, offer: args.offer },
+    });
+    const callId = String(call?.id ?? '');
+    return { callId, sessionId: callId };
+  },
+  'calls.mutations.acceptCall': async (args) => request('POST', `/calls/${encodeURIComponent(str(args.callId))}/accept`, {
+    body: { answer: args.answer },
+  }),
+  'calls.mutations.rejectCall': async (args) => request('POST', `/calls/${encodeURIComponent(str(args.callId))}/reject`),
+  'calls.mutations.cancelCall': async (args) => request('POST', `/calls/${encodeURIComponent(str(args.callId))}/cancel`),
+  'calls.mutations.endCall': async (args) => request('POST', `/calls/${encodeURIComponent(str(args.callId))}/hangup`, {
+    body: { endReason: args.endReason },
+  }),
+  'calls.mutations.sendIceCandidate': async (args) => request('POST', `/calls/${encodeURIComponent(str(args.callId))}/signal`, {
+    body: { type: 'ice-candidate', payload: args.candidate },
+  }),
+  'calls.mutations.heartbeat': async (args) => request('POST', `/calls/${encodeURIComponent(str(args.callId))}/heartbeat`, {
+    body: { sessionId: args.sessionId },
+  }),
+  'calls.mutations.acknowledgeSignals': async (args) => request('POST', `/calls/${encodeURIComponent(str(args.callId))}/signals/ack`, {
+    body: { signalIds: args.signalIds ?? [] },
+  }),
 
   // ---- Moderation ----
   'moderation.get_block_state': async (args) => {

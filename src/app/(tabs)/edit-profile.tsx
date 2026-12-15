@@ -1,8 +1,7 @@
 import { privatePageMetadata } from '../../lib/seo';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import * as ImagePicker from 'expo-image-picker';
 import Feather from '@expo/vector-icons/Feather';
 import { SemanticHeading } from '../../components/SemanticHeading';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -17,7 +16,10 @@ import { prepareAvatarForUpload } from '../../lib/media-quality';
 import { profileSaveNotice, saveProfileWithAvatar, type ProfileSaveNotice } from '../../lib/profile-save';
 import { usernameProblem } from '../../lib/username';
 import { useTheme } from '../../theme/theme';
+import type { ImagePickerAsset as ExpoImagePickerAsset } from 'expo-image-picker';
 
+// Use the expo-image-picker type for all platforms (web File can be cast to this)
+type ImagePickerAsset = ExpoImagePickerAsset;
 
 export default function EditProfileScreen() {
   const { colors, type } = useTheme();
@@ -27,8 +29,8 @@ export default function EditProfileScreen() {
   const [displayName, setDisplayName] = useState(profile?.display_name ?? '');
   const [username, setUsername] = useState(profile?.username ?? '');
   const [bio, setBio] = useState(profile?.bio ?? '');
-  const [avatar, setAvatar] = useState<ImagePicker.ImagePickerAsset | null>(null);
-  const [sourceAvatar, setSourceAvatar] = useState<ImagePicker.ImagePickerAsset | null>(null);
+  const [avatar, setAvatar] = useState<ImagePickerAsset | null>(null);
+  const [sourceAvatar, setSourceAvatar] = useState<ImagePickerAsset | null>(null);
   const [cropOpen, setCropOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -42,7 +44,39 @@ export default function EditProfileScreen() {
   const autoPickRef = useRef(false);
 
   const chooseAvatar = useCallback(async () => {
+    if (Platform.OS === 'web') {
+      // On web, use a file input instead
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        // Create an ImagePickerAsset-compatible object from the File
+        const asset: ImagePickerAsset = {
+          uri: URL.createObjectURL(file),
+          width: 0,
+          height: 0,
+          type: 'image',
+          fileName: file.name,
+          fileSize: file.size,
+        };
+        const result = validateAvatarAsset(asset);
+        if (result) {
+          URL.revokeObjectURL(asset.uri);
+          setNotice({ tone: 'error', text: result });
+          return;
+        }
+        setSourceAvatar(asset);
+        setCropOpen(true);
+        setNotice(null);
+      };
+      input.click();
+      return;
+    }
+
     setNotice(null);
+    const ImagePicker = (await import('expo-image-picker')).default;
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       // The in-app circular editor handles framing; the system cropper would
@@ -61,8 +95,9 @@ export default function EditProfileScreen() {
     setNotice(null);
   }, []);
 
-  // Arriving from the profile avatar opens the picker immediately.
+  // Arriving from the profile avatar opens the picker immediately (native only; web requires user gesture).
   useEffect(() => {
+    if (Platform.OS === 'web') return;
     if (params.pickAvatar !== '1' || !profile || autoPickRef.current) return;
     autoPickRef.current = true;
     void chooseAvatar();
@@ -84,7 +119,7 @@ export default function EditProfileScreen() {
     );
   }
 
-  const applyCrop = (cropped: ImagePicker.ImagePickerAsset) => {
+  const applyCrop = (cropped: ExpoImagePickerAsset) => {
     setAvatar(cropped);
     setCropOpen(false);
     setNotice({ tone: 'info', text: 'Crop ready. Save your changes to upload it.' });
@@ -451,7 +486,7 @@ export default function EditProfileScreen() {
       <AvatarCropModal
         key={sourceAvatar?.uri ?? avatar?.uri ?? 'no-avatar'}
         visible={cropOpen}
-        asset={sourceAvatar ?? avatar}
+        asset={sourceAvatar ?? avatar as ExpoImagePickerAsset | null}
         onCancel={() => setCropOpen(false)}
         onSave={applyCrop}
       />

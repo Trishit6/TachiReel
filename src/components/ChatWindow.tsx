@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ActivityIndicator,
   Animated,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   PanResponder,
@@ -15,7 +16,7 @@ import {
   type ScrollViewInstance,
   type TextInputProps,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Id } from '../lib/backend';
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
@@ -35,8 +36,11 @@ import {
   setTyping,
   unsendMessage,
   deleteMessageForMe,
+  editMessage,
+  toggleMessageReaction,
   type ChatSnapshot,
   type Message,
+  type MessageReaction,
   type MessageReply,
   type PeerPresence,
   type SharedContent,
@@ -51,8 +55,30 @@ import { useCallContext } from './Call';
 import { surfaceTransition, useTheme } from '../theme/theme';
 
 const EMOJIS = ['😊', '🌿', '✨', '💛', '☕', '🌙', '🫶', '🌼'];
-/** Drag past this distance (left) to select a message for reply. */
+/** Quick reactions offered on long press, matching the backend allowlist. */
+const REACTIONS = ['❤️', '😂', '😮', '😢', '🙏', '👍'];
+/** Edit/unsend are only offered while the backend still accepts them. */
+const MODIFY_WINDOW_MS = 5 * 60 * 1000;
+/** Drag past this distance (either direction) to select a message for reply. */
 const REPLY_SWIPE_THRESHOLD = 56;
+
+/** Toggle one emoji locally so the bubble updates before the request lands. */
+function nextReactionState(reactions: MessageReaction[] | undefined, emoji: string): MessageReaction[] {
+  const current = reactions ?? [];
+  const found = current.find((reaction) => reaction.emoji === emoji);
+  if (found?.mine) {
+    if (found.count <= 1) return current.filter((reaction) => reaction.emoji !== emoji);
+    return current.map((reaction) => (
+      reaction.emoji === emoji ? { ...reaction, count: reaction.count - 1, mine: false } : reaction
+    ));
+  }
+  if (found) {
+    return current.map((reaction) => (
+      reaction.emoji === emoji ? { ...reaction, count: reaction.count + 1, mine: true } : reaction
+    ));
+  }
+  return [...current, { emoji, count: 1, mine: true }];
+}
 
 /** One-line summary of a message for the reply bar and quoted block. */
 function replySnippet(message: Message): string {
@@ -97,10 +123,28 @@ export function ChatWindow({
   const insets = useSafeAreaInsets();
   const footerInset = useShellBottomInset();
   const keyboard = useMobileKeyboard();
+  // Android edge-to-edge: the window is not always resized when the keyboard
+  // opens, so track the real keyboard height and lift the whole thread by it.
+  const [androidKeyboardHeight, setAndroidKeyboardHeight] = useState(0);
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const show = Keyboard.addListener('keyboardDidShow', (event) => {
+      setAndroidKeyboardHeight(event.endCoordinates?.height ?? 0);
+    });
+    const hide = Keyboard.addListener('keyboardDidHide', () => {
+      setAndroidKeyboardHeight(0);
+    });
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
   // With the keyboard open the composer sits on the keyboard edge, so the home
   // indicator inset would only add a gap. A visible footer already reserves
   // its own height, so the inset is not needed twice either.
-  const composerBottomPadding = keyboard.visible
+  const keyboardOpen =
+    Platform.OS === 'android' ? androidKeyboardHeight > 0 : keyboard.visible;
+  const composerBottomPadding = keyboardOpen
     ? 10
     : footerInset > 0
       ? 12
@@ -141,6 +185,7 @@ export function ChatWindow({
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [replying, setReplying] = useState<Message | null>(null);
+  const [editing, setEditing] = useState<Message | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const inputRef = useRef<{ focus: () => void } | null>(null);
   const rowOffsetsRef = useRef<Record<string, number>>({});
@@ -233,6 +278,10 @@ export function ChatWindow({
     setSettingsOpen(false);
   };
 
+  // Per-conversation in-memory cache with timestamp
+  const cacheRef = useRef<Map<string, { data: ChatSnapshot; timestamp: number }>>(new Map());
+  const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
+
   const applySnapshot = useCallback((snapshot: ChatSnapshot) => {
     setMessages(snapshot.messages ?? []);
     setPeerPresence(snapshot.peer ?? { online: false, last_seen_at: null, activity_visible: true });
@@ -240,20 +289,43 @@ export function ChatWindow({
     setPeerTypingAt(snapshot.peer_typing_at ?? null);
     setError(null);
     setLoading(false);
-  }, []);
+    // Update cache
+    cacheRef.current.set(conversationId, { data: snapshot, timestamp: Date.now() });
+  }, [conversationId]);
 
   const load = useCallback(async () => {
     if (!backend || isDemo) return;
-    applySnapshot(await fetchMessages(backend, conversationId));
-  }, [applySnapshot, conversationId, isDemo]);
+    // Check cache first
+    const cached = cacheRef.current.get(conversationId);
+    if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
+      applySnapshot(cached.data);
+      return;
+    }
+    try {
+      const snapshot = await fetchMessages(backend, conversationId);
+      applySnapshot(snapshot);
+    } catch (loadError) {
+      // If cached data exists, use it even if stale
+      if (cached) {
+        applySnapshot(cached.data);
+      } else {
+        setError(loadError instanceof Error ? loadError.message : 'Could not load this conversation.');
+        setLoading(false);
+      }
+    }
+  }, [applySnapshot, backend, conversationId, isDemo]);
 
+  // Initial load + watch for updates
   useEffect(() => {
     if (!backend || demoMessages) return;
+    let active = true;
+    void load();
     const watch = backend.watchQuery(api.messages.fetch_messages, {
       conversation_id: conversationId as Id<'conversations'>,
       limit: 300,
     });
     const unsubscribe = watch.onUpdate(() => {
+      if (!active) return;
       try {
         const result = watch.localQueryResult();
         if (!result) return;
@@ -264,8 +336,11 @@ export function ChatWindow({
         setLoading(false);
       }
     });
-    return unsubscribe;
-  }, [applySnapshot, conversationId, demoMessages, onRead]);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [applySnapshot, backend, conversationId, demoMessages, load, onRead]);
 
   const stopTyping = useCallback(() => {
     if (typingTimerRef.current) {
@@ -314,20 +389,78 @@ export function ChatWindow({
     return () => { active = false; };
   }, [messages]);
 
-  // Follow the newest message when the reader is already at the bottom.
+  // Follow the newest message when the reader is already at the bottom, and
+  // keep the composer in view when the keyboard opens (Android resize mode
+  // already shrinks the window, so the list only needs to re-anchor).
   useEffect(() => {
     if (messages.length === 0 || !nearBottomRef.current) return;
     const frame = requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }));
     return () => cancelAnimationFrame(frame);
   }, [messages.length]);
+  useEffect(() => {
+    if (!keyboard.visible || !nearBottomRef.current) return;
+    const timer = setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 60);
+    return () => clearTimeout(timer);
+  }, [keyboard.visible]);
+  // Android: once the composer has been lifted, re-anchor the newest message.
+  useEffect(() => {
+    if (androidKeyboardHeight <= 0) return;
+    const timer = setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 90);
+    return () => clearTimeout(timer);
+  }, [androidKeyboardHeight]);
+
+  const canModifyMessage = (message: Message) =>
+    message.sender_id === me
+    && message.kind !== 'unsent'
+    && Date.now() - new Date(message.created_at).getTime() <= MODIFY_WINDOW_MS;
 
   const selectReply = (message: Message) => {
+    if (editing) {
+      setEditing(null);
+      setText('');
+    }
     setReplying(message);
     setActionMessage(null);
     setTimeout(() => inputRef.current?.focus(), 0);
   };
 
   const cancelReply = () => setReplying(null);
+
+  const startEdit = (message: Message) => {
+    if (!canModifyMessage(message)) return;
+    setEditing(message);
+    setReplying(null);
+    setActionMessage(null);
+    setText(message.body ?? '');
+    setTimeout(() => inputRef.current?.focus(), 0);
+  };
+
+  const cancelEdit = () => {
+    setEditing(null);
+    setText('');
+  };
+
+  /** Optimistic reaction toggle, then reconcile with the backend totals. */
+  const reactToMessage = async (message: Message, emoji: string) => {
+    const previous = message.reactions ?? [];
+    const optimistic = nextReactionState(previous, emoji);
+    setMessages((current) => current.map((item) => (
+      item.id === message.id ? { ...item, reactions: optimistic } : item
+    )));
+    setActionMessage(null);
+    if (isDemo || !backend) return;
+    try {
+      const reactions = await toggleMessageReaction(backend, message.id, emoji);
+      setMessages((current) => current.map((item) => (
+        item.id === message.id ? { ...item, reactions } : item
+      )));
+    } catch (reactionError) {
+      setMessages((current) => current.map((item) => (
+        item.id === message.id ? { ...item, reactions: previous } : item
+      )));
+      setNotice(reactionError instanceof Error ? reactionError.message : 'Could not update that reaction.');
+    }
+  };
 
   const scrollToOriginal = (reply: MessageReply) => {
     if (!reply.available) {
@@ -351,9 +484,43 @@ export function ChatWindow({
       return;
     }
     const replyTarget = replying;
-    setText('');
     setEmojiOpen(false);
     setNotice(null);
+
+    if (editing) {
+      const target = editing;
+      sendingRef.current = true;
+      setSending(true);
+      const editedAt = new Date().toISOString();
+      if (isDemo || !backend) {
+        setMessages((current) => current.map((item) => (
+          item.id === target.id ? { ...item, body, edited_at: editedAt } : item
+        )));
+        setEditing(null);
+        setText('');
+        sendingRef.current = false;
+        setSending(false);
+        setNotice('Message edited.');
+        return;
+      }
+      try {
+        const saved = await editMessage(backend, target.id, body);
+        setMessages((current) => current.map((item) => (
+          item.id === target.id ? { ...item, ...saved } : item
+        )));
+        setEditing(null);
+        setText('');
+        setNotice('Message edited.');
+      } catch (editError) {
+        setNotice(editError instanceof Error ? editError.message : 'Could not edit that message.');
+      } finally {
+        sendingRef.current = false;
+        setSending(false);
+      }
+      return;
+    }
+
+    setText('');
     sendingRef.current = true;
     const createdAt = new Date().toISOString();
     const optimisticReply: MessageReply | null = replyTarget
@@ -473,6 +640,41 @@ export function ChatWindow({
         typing: peerTyping,
       });
 
+  const editingBar = editing ? (
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        marginHorizontal: 12,
+        marginBottom: 2,
+        paddingVertical: 8,
+        paddingLeft: 10,
+        paddingRight: 4,
+        borderRadius: 12,
+        borderLeftWidth: 3,
+        borderLeftColor: colors.accent,
+        backgroundColor: colors.backgroundAlt,
+      }}
+    >
+      <Feather name="edit-2" size={14} color={colors.accent} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text numberOfLines={1} style={[type.smallMedium, { color: colors.ink }]}>Editing message</Text>
+        <Text numberOfLines={1} style={[type.small, { color: colors.muted, fontSize: 10 }]}>
+          {editing.body || 'Message'}
+        </Text>
+      </View>
+      <Pressable
+        onPress={cancelEdit}
+        accessibilityRole="button"
+        accessibilityLabel="Cancel editing"
+        style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' }}
+      >
+        <Feather name="x" size={16} color={colors.muted} />
+      </Pressable>
+    </View>
+  ) : null;
+
   const replyBar = replying ? (
     <View
       style={{
@@ -511,7 +713,7 @@ export function ChatWindow({
   ) : null;
 
   const inputBar = (
-    <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 7, paddingHorizontal: 12, paddingTop: 12, paddingBottom: composerBottomPadding, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.surface }}>
+    <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 7, paddingHorizontal: 12, paddingTop: 10, paddingBottom: composerBottomPadding, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.surface }}>
       <Pressable
         onPress={() => setEmojiOpen((open) => !open)}
         accessibilityLabel="Add an emoji"
@@ -530,7 +732,7 @@ export function ChatWindow({
           if (value.trim()) notifyTyping();
           else stopTyping();
         }}
-        placeholder="Write a message…"
+        placeholder={editing ? 'Edit your message…' : 'Write a message…'}
         placeholderTextColor={colors.mutedLight}
         multiline
         maxLength={4000}
@@ -565,6 +767,7 @@ export function ChatWindow({
             borderColor: showKeyboardRing ? colors.focus : colors.line,
             paddingHorizontal: 12,
             paddingVertical: 9,
+            textAlignVertical: 'top',
             outlineStyle: 'solid' as const,
             outlineWidth: showKeyboardRing ? 2 : 0,
             outlineColor: showKeyboardRing ? colors.focus : 'transparent',
@@ -581,7 +784,7 @@ export function ChatWindow({
   );
 
   const content = (
-    <View style={{ flex: 1, backgroundColor: colors.surface, minHeight: 0 }}>
+    <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: colors.surface, minHeight: 0 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.line, backgroundColor: colors.surface }}>
         {onBack ? (
           <Pressable onPress={onBack} accessibilityLabel="Back to messages" style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.backgroundAlt }}>
@@ -627,13 +830,15 @@ export function ChatWindow({
             </PressableScale>
           </View>
         )}
-        <PressableScale
-          onPress={openSettings}
-          accessibilityLabel="Chat settings"
-          style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.backgroundAlt }}
-        >
-          <Feather name="more-vertical" size={18} color={colors.inkSoft} />
-        </PressableScale>
+        {__DEV__ && (
+          <PressableScale
+            onPress={openSettings}
+            accessibilityLabel="Chat settings"
+            style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.backgroundAlt }}
+          >
+            <Feather name="more-vertical" size={18} color={colors.inkSoft} />
+          </PressableScale>
+        )}
         <Feather name="lock" size={13} color={colors.mutedLight} />
       </View>
 
@@ -642,8 +847,11 @@ export function ChatWindow({
           <ActivityIndicator color={colors.accent} />
           <Text style={[type.small, { color: colors.muted }]}>Loading messages…</Text>
         </View>
+
       ) : error ? (
-        <ErrorState message={error} onRetry={() => void again()} />
+        <View style={{ flex: 1, justifyContent: 'center', padding: 20, gap: 12 }}>
+          <ErrorState message={error} onRetry={() => void again()} />
+        </View>
       ) : messages.length === 0 ? (
         <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 }}>
           <EmptyState
@@ -656,7 +864,7 @@ export function ChatWindow({
         <ScrollView
           ref={scrollRef}
           style={{ flex: 1 }}
-          contentContainerStyle={{ padding: 16, gap: 3, paddingBottom: 20, flexGrow: 1 }}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 16, gap: 3, flexGrow: 1 }}
           showsVerticalScrollIndicator={false}
           onScroll={(event) => {
             const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
@@ -764,11 +972,52 @@ export function ChatWindow({
                       </Pressable>
                       </SwipeToReply>
                     )}
+                    {message.reactions && message.reactions.length > 0 ? (
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          flexWrap: 'wrap',
+                          gap: 4,
+                          marginTop: -7,
+                          marginBottom: 2,
+                          paddingHorizontal: 6,
+                          alignSelf: mine ? 'flex-end' : 'flex-start',
+                          zIndex: 2,
+                        }}
+                      >
+                        {message.reactions.map((reaction) => (
+                          <Pressable
+                            key={reaction.emoji}
+                            onPress={() => void reactToMessage(message, reaction.emoji)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`React with ${reaction.emoji}`}
+                            accessibilityState={{ selected: reaction.mine }}
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              gap: 2,
+                              paddingHorizontal: 6,
+                              paddingVertical: 2,
+                              borderRadius: 999,
+                              borderWidth: 1,
+                              borderColor: reaction.mine ? activeTheme.color : colors.line,
+                              backgroundColor: colors.surface,
+                            }}
+                          >
+                            <Text style={{ fontSize: 11 }}>{reaction.emoji}</Text>
+                            {reaction.count > 1 ? (
+                              <Text style={[type.small, { fontSize: 9, color: colors.muted }]}>{reaction.count}</Text>
+                            ) : null}
+                          </Pressable>
+                        ))}
+                      </View>
+                    ) : null}
                     {!mine && hoveredId === message.id ? (
                       <HoverReplyButton label={`Reply to ${peer.name}`} onPress={() => selectReply(message)} />
                     ) : null}
                     <Text style={[type.small, { color: colors.mutedLight, fontSize: 8, marginTop: 3, textAlign: mine ? 'right' : 'left' }]}>
                       {messageTime(message.created_at)}
+                      {message.edited_at && message.kind !== 'unsent' ? ' · Edited' : ''}
                       {mine && message.kind !== 'unsent'
                         ? ` · ${message.id.startsWith('temp-')
                             ? 'Sending…'
@@ -802,6 +1051,8 @@ export function ChatWindow({
         </View>
       ) : null}
 
+      {editingBar}
+
       {replyBar}
 
       {inputBar}
@@ -828,6 +1079,35 @@ export function ChatWindow({
               gap: 2,
             }}
           >
+            {actionMessage && actionMessage.kind !== 'unsent' ? (
+              <>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 4, paddingTop: 4, paddingBottom: 8, gap: 2 }}>
+                  {REACTIONS.map((emoji) => {
+                    const active = Boolean(actionMessage.reactions?.some((reaction) => reaction.emoji === emoji && reaction.mine));
+                    return (
+                      <Pressable
+                        key={emoji}
+                        onPress={() => void reactToMessage(actionMessage, emoji)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`React with ${emoji}`}
+                        accessibilityState={{ selected: active }}
+                        style={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: 14,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          backgroundColor: active ? colors.accentSoft : colors.backgroundAlt,
+                        }}
+                      >
+                        <Text style={{ fontSize: 21 }}>{emoji}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <View style={{ height: 1, backgroundColor: colors.line, marginBottom: 4 }} />
+              </>
+            ) : null}
             <View style={{ paddingHorizontal: 12, paddingVertical: 9 }}>
               <Text style={[type.smallMedium, { color: colors.ink }]}>Message options</Text>
               <Text numberOfLines={1} style={[type.small, { color: colors.muted, fontSize: 10 }]}>
@@ -844,7 +1124,14 @@ export function ChatWindow({
             {actionMessage?.body?.trim() ? (
               <MenuItem icon="copy" label="Copy text" onPress={() => actionMessage && void copyMessage(actionMessage)} />
             ) : null}
-            {actionMessage && actionMessage.sender_id === me && actionMessage.kind !== 'unsent' ? (
+            {actionMessage && canModifyMessage(actionMessage) && (actionMessage.kind === 'text' || !actionMessage.kind) ? (
+              <MenuItem
+                icon="edit-2"
+                label="Edit"
+                onPress={() => actionMessage && startEdit(actionMessage)}
+              />
+            ) : null}
+            {actionMessage && canModifyMessage(actionMessage) ? (
               <MenuItem
                 icon="rotate-ccw"
                 label="Unsend"
@@ -993,15 +1280,36 @@ export function ChatWindow({
           </View>
         </KeyboardAvoidingView>
       </Modal>
-    </View>
+    </SafeAreaView>
   );
 
   if (Platform.OS === 'web') return content;
+  if (Platform.OS === 'android') {
+    // Android edge-to-edge does not reliably resize the window for the
+    // keyboard, so the explicit keyboard listener owns the lift. 16dp of the
+    // IME sits under the system navigation area on several devices, so add the
+    // bottom inset and a small breathing gap; otherwise the composer's last
+    // line is clipped by the keyboard's top edge.
+    return (
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: colors.surface,
+          paddingBottom:
+            androidKeyboardHeight > 0
+              ? androidKeyboardHeight + Math.max(insets.bottom, 0) + 12
+              : 0,
+        }}
+      >
+        {content}
+      </View>
+    );
+  }
   return (
     <KeyboardAvoidingView
       style={{ flex: 1, backgroundColor: colors.surface }}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={insets.top}
+      behavior="padding"
+      keyboardVerticalOffset={0}
     >
       {content}
     </KeyboardAvoidingView>

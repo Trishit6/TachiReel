@@ -83,6 +83,25 @@ router.post('/read', asyncHandler(async (req: AuthenticatedRequest, res) => {
   res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Provide notificationIds or readAll' } });
 }));
 
+// POST /notifications/delete - Delete notifications for the current user
+router.post('/delete', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const db = req.db!;
+  const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
+  const userId = currentUser[0]?.id;
+
+  const ids = Array.isArray(req.body?.notificationIds) ? req.body.notificationIds.filter((id: unknown) => typeof id === 'string') : [];
+  if (ids.length === 0) {
+    return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Provide notificationIds' } });
+  }
+
+  await db.delete(schema.notifications).where(and(
+    eq(schema.notifications.userId, userId!),
+    inArray(schema.notifications.id, ids),
+  ));
+
+  res.json({ success: true, data: { deletedCount: ids.length } });
+}));
+
 // POST /notifications/read-all - Mark all as read
 router.post('/read-all', asyncHandler(async (req: AuthenticatedRequest, res) => {
   const db = req.db!;
@@ -113,17 +132,21 @@ export async function createNotification(db: any, params: {
     }
   }
 
-  const [notification] = await db.insert(schema.notifications).values({
+  const createdAt = Date.now();
+  const notification = {
     id: randomUUID(),
     userId,
     type,
-    body,
-    actorId,
-    targetId,
+    body: body ?? null,
+    actorId: actorId ?? null,
+    targetId: targetId ?? null,
     read: false,
-    dedupeKey,
-    createdAt: Date.now(),
-  }).returning();
+    dedupeKey: dedupeKey ?? null,
+    createdAt,
+  };
+  // MariaDB / drizzle does not support `.returning()`, so the row is built from
+  // the values that were just written.
+  await db.insert(schema.notifications).values(notification);
 
   // Emit via socket
   io.to(`user:${userId}`).emit('notification:new', notification);

@@ -6,7 +6,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '../middleware/error';
 import type { AuthenticatedRequest } from '../types';
-import { eq, desc, and, or, sql } from 'drizzle-orm';
+import { eq, desc, and, or, inArray, sql } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import * as schema from '@tachireel/shared/db';
 import { io } from '../index';
@@ -23,6 +23,11 @@ const signalSchema = z.object({
   type: z.enum(['offer', 'answer', 'ice-candidate', 'hangup', 'reject', 'busy']),
   payload: z.string(),
 });
+
+// A ringing call nobody answers, or an active call that stopped heartbeating,
+// must not keep the UI locked forever.
+const RING_TIMEOUT_MS = 60_000;
+const ACTIVE_TIMEOUT_MS = 120_000;
 
 // POST /calls - Initiate call
 router.post('/', asyncHandler(async (req: AuthenticatedRequest, res) => {
@@ -53,15 +58,17 @@ router.post('/', asyncHandler(async (req: AuthenticatedRequest, res) => {
   }
 
   // Create call record
-  const [call] = await db.insert(schema.calls).values({
-    id: randomUUID(),
+  const callId = randomUUID();
+  await db.insert(schema.calls).values({
+    id: callId,
     callerId: callerId!,
     calleeId,
     type,
     status: 'ringing',
     createdAt: Date.now(),
     updatedAt: Date.now(),
-  }).returning();
+  });
+  const [call] = await db.select().from(schema.calls).where(eq(schema.calls.id, callId)).limit(1);
 
   // Store offer as first signal
   await db.insert(schema.callSignals).values({
@@ -164,23 +171,72 @@ router.post('/:callId/signal', asyncHandler(async (req: AuthenticatedRequest, re
   res.json({ success: true, data: { sent: true } });
 }));
 
-// GET /calls/:callId - Get call details
-router.get('/:callId', asyncHandler(async (req: AuthenticatedRequest, res) => {
+// GET /calls/active - The caller/callee's current ringing or active call.
+// Declared before `/:callId` so the literal path is not treated as an id.
+router.get('/active', asyncHandler(async (req: AuthenticatedRequest, res) => {
   const db = req.db!;
   const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
   const userId = currentUser[0]?.id;
+  if (!userId) return res.json({ success: true, data: null });
 
-  const [call] = await db.select().from(schema.calls).where(and(eq(schema.calls.id, req.params.callId), or(eq(schema.calls.callerId, userId!), eq(schema.calls.calleeId, userId!)))).limit(1);
-  if (!call) {
-    return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Call not found' } });
+  const [call] = await db
+    .select()
+    .from(schema.calls)
+    .where(and(
+      or(eq(schema.calls.callerId, userId), eq(schema.calls.calleeId, userId)),
+      inArray(schema.calls.status, ['ringing', 'active'])
+    ))
+    .orderBy(desc(schema.calls.createdAt))
+    .limit(1);
+
+  if (!call) return res.json({ success: true, data: null });
+
+  // A call that was never answered or that stopped heartbeating is stale.
+  const now = Date.now();
+  const stale = call.status === 'ringing'
+    ? now - call.createdAt > RING_TIMEOUT_MS
+    : now - (call.updatedAt ?? call.startedAt ?? call.createdAt) > ACTIVE_TIMEOUT_MS;
+  if (stale) {
+    await db.update(schema.calls)
+      .set({ status: call.status === 'ringing' ? 'missed' : 'ended', endedAt: now, updatedAt: now })
+      .where(eq(schema.calls.id, call.id));
+    const otherId = call.callerId === userId ? call.calleeId : call.callerId;
+    io.to(`user:${otherId}`).emit('call:ended', { callId: call.id, endedAt: now });
+    return res.json({ success: true, data: null });
   }
 
-  const [caller] = await db.select({ id: schema.users.id, username: schema.users.username, displayName: schema.users.displayName, avatarUrl: schema.users.avatarUrl }).from(schema.users).where(eq(schema.users.id, call.callerId)).limit(1);
-  const [callee] = await db.select({ id: schema.users.id, username: schema.users.username, displayName: schema.users.displayName, avatarUrl: schema.users.avatarUrl }).from(schema.users).where(eq(schema.users.id, call.calleeId)).limit(1);
+  const [offer] = await db.select().from(schema.callSignals)
+    .where(and(eq(schema.callSignals.callId, call.id), eq(schema.callSignals.type, 'offer')))
+    .orderBy(desc(schema.callSignals.createdAt)).limit(1);
+  const [answer] = await db.select().from(schema.callSignals)
+    .where(and(eq(schema.callSignals.callId, call.id), eq(schema.callSignals.type, 'answer')))
+    .orderBy(desc(schema.callSignals.createdAt)).limit(1);
 
-  const signals = await db.select().from(schema.callSignals).where(eq(schema.callSignals.callId, call.id)).orderBy(schema.callSignals.createdAt);
+  const peerId = call.callerId === userId ? call.calleeId : call.callerId;
+  const [peer] = await db.select({ id: schema.users.id, username: schema.users.username, displayName: schema.users.displayName, avatarUrl: schema.users.avatarUrl }).from(schema.users).where(eq(schema.users.id, peerId)).limit(1);
 
-  res.json({ success: true, data: { ...call, caller, callee, signals } });
+  res.json({
+    success: true,
+    data: {
+      id: call.id,
+      sessionId: call.id,
+      conversationId: null,
+      callerId: call.callerId,
+      calleeId: call.calleeId,
+      callType: call.type,
+      status: call.status,
+      offer: offer?.payload ?? null,
+      answer: answer?.payload ?? null,
+      createdAt: call.createdAt,
+      acceptedAt: call.startedAt ?? null,
+      endedAt: call.endedAt ?? null,
+      endReason: null,
+      isCaller: call.callerId === userId,
+      peer: peer
+        ? { displayName: peer.displayName, username: peer.username, avatarUrl: peer.avatarUrl }
+        : { displayName: 'Unknown', username: '', avatarUrl: null },
+    },
+  });
 }));
 
 // GET /calls/history - Get call history
@@ -218,6 +274,90 @@ router.get('/history', asyncHandler(async (req: AuthenticatedRequest, res) => {
     data: enriched,
     meta: { pagination: { cursor: nextCursor?.toString(), limit, hasMore, hasPrev: !!cursor } },
   });
+}));
+
+// GET /calls/:callId/signals - Signals the other side has queued for us
+router.get('/:callId/signals', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const db = req.db!;
+  const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
+  const userId = currentUser[0]?.id;
+
+  const [call] = await db.select().from(schema.calls).where(and(eq(schema.calls.id, req.params.callId), or(eq(schema.calls.callerId, userId!), eq(schema.calls.calleeId, userId!)))).limit(1);
+  if (!call) {
+    return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Call not found' } });
+  }
+
+  const rows = await db.select().from(schema.callSignals)
+    .where(and(eq(schema.callSignals.callId, call.id), sql`${schema.callSignals.senderId} <> ${userId}`))
+    .orderBy(schema.callSignals.createdAt);
+
+  res.json({ success: true, data: rows });
+}));
+
+// POST /calls/:callId/signals/ack - Mark signals as processed (client dedupes)
+router.post('/:callId/signals/ack', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const db = req.db!;
+  const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
+  const userId = currentUser[0]?.id;
+
+  const [call] = await db.select().from(schema.calls).where(and(eq(schema.calls.id, req.params.callId), or(eq(schema.calls.callerId, userId!), eq(schema.calls.calleeId, userId!)))).limit(1);
+  if (!call) {
+    return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Call not found' } });
+  }
+
+  res.json({ success: true, data: { acknowledged: Array.isArray(req.body?.signalIds) ? req.body.signalIds.length : 0 } });
+}));
+
+// POST /calls/:callId/heartbeat - Keep an active call from being expired
+router.post('/:callId/heartbeat', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const db = req.db!;
+  const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
+  const userId = currentUser[0]?.id;
+
+  const [call] = await db.select().from(schema.calls).where(and(eq(schema.calls.id, req.params.callId), or(eq(schema.calls.callerId, userId!), eq(schema.calls.calleeId, userId!)), eq(schema.calls.status, 'active'))).limit(1);
+  if (!call) {
+    return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Active call not found' } });
+  }
+
+  await db.update(schema.calls).set({ updatedAt: Date.now() }).where(eq(schema.calls.id, call.id));
+  res.json({ success: true, data: { alive: true } });
+}));
+
+// POST /calls/:callId/cancel - Caller cancels a ringing call
+router.post('/:callId/cancel', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const db = req.db!;
+  const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
+  const userId = currentUser[0]?.id;
+
+  const [call] = await db.select().from(schema.calls).where(and(eq(schema.calls.id, req.params.callId), eq(schema.calls.callerId, userId!), eq(schema.calls.status, 'ringing'))).limit(1);
+  if (!call) {
+    return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Ringing call not found' } });
+  }
+
+  const now = Date.now();
+  await db.update(schema.calls).set({ status: 'cancelled', endedAt: now, updatedAt: now }).where(eq(schema.calls.id, call.id));
+  io.to(`user:${call.calleeId}`).emit('call:ended', { callId: call.id, endedAt: now });
+
+  res.json({ success: true, data: { cancelled: true } });
+}));
+
+// GET /calls/:callId - Get call details
+router.get('/:callId', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const db = req.db!;
+  const currentUser = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.clerkUserId, req.auth!.userId)).limit(1);
+  const userId = currentUser[0]?.id;
+
+  const [call] = await db.select().from(schema.calls).where(and(eq(schema.calls.id, req.params.callId), or(eq(schema.calls.callerId, userId!), eq(schema.calls.calleeId, userId!)))).limit(1);
+  if (!call) {
+    return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Call not found' } });
+  }
+
+  const [caller] = await db.select({ id: schema.users.id, username: schema.users.username, displayName: schema.users.displayName, avatarUrl: schema.users.avatarUrl }).from(schema.users).where(eq(schema.users.id, call.callerId)).limit(1);
+  const [callee] = await db.select({ id: schema.users.id, username: schema.users.username, displayName: schema.users.displayName, avatarUrl: schema.users.avatarUrl }).from(schema.users).where(eq(schema.users.id, call.calleeId)).limit(1);
+
+  const signals = await db.select().from(schema.callSignals).where(eq(schema.callSignals.callId, call.id)).orderBy(schema.callSignals.createdAt);
+
+  res.json({ success: true, data: { ...call, caller, callee, signals } });
 }));
 
 export { router as callRoutes };

@@ -145,6 +145,13 @@ export default function InboxScreen() {
         setNotice(readError instanceof Error ? readError.message : 'Could not update the conversation read status.');
       });
     }
+    // Clear the row immediately so the Inbox tab badge drops as soon as the
+    // conversation opens, instead of waiting for the next list refresh.
+    setConversations((current) => current.map((conversation) => (
+      conversation.id === id && conversation.unreadCount > 0
+        ? { ...conversation, unreadCount: 0 }
+        : conversation
+    )));
     setReadMap((current) => {
       if (current[id]) return current;
       const next = { ...current, [id]: new Date().toISOString() };
@@ -322,9 +329,14 @@ export default function InboxScreen() {
                   </Text>
                 </View>
                 {unread ? (
-                  conversation.unreadCount > 1 && !isDemoMode
-                    ? <Text style={{ color: colors.accentContrast, backgroundColor: colors.accent, borderRadius: 10, overflow: 'hidden', paddingHorizontal: 6, paddingVertical: 2, fontSize: 9 }}>{conversation.unreadCount}</Text>
-                    : <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.accent, alignSelf: 'center' }} />
+                  <View
+                    accessibilityLabel={`${conversation.unreadCount} unread ${conversation.unreadCount === 1 ? 'message' : 'messages'}`}
+                    style={{ minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 6, alignSelf: 'center', alignItems: 'center', justifyContent: 'center', flexShrink: 0, backgroundColor: colors.accent }}
+                  >
+                    <Text style={{ color: colors.accentContrast, fontSize: 10, fontWeight: '700', lineHeight: 14 }}>
+                      {conversation.unreadCount > 99 ? '99+' : conversation.unreadCount}
+                    </Text>
+                  </View>
                 ) : null}
                 {!wide && !isDemoMode && backend && userId && conversation.peerId && (
                   <View style={{ flexDirection: 'row', gap: 6, marginLeft: 8 }}>
@@ -413,7 +425,9 @@ export default function InboxScreen() {
           eyebrow="Your little corner"
           title="Messages."
           subtitle="Private conversations, kept between the people in them."
-          actions={<ClayButton label="New message" icon="edit-3" size="sm" onPress={() => void openCompose()} />}
+          actions={
+            <ClayButton label="New message" icon="edit-3" size="sm" onPress={() => void openCompose()} />
+          }
         />
         <ClayCard style={{ flex: 1, minHeight: 0, flexDirection: 'row', overflow: 'hidden', padding: 0 }} elevated="soft">
           {list}

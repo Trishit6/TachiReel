@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import Svg, { G, Path, Rect } from 'react-native-svg';
 
 /**
@@ -28,13 +29,15 @@ export function FooterIcon({
   size?: number;
   color: string;
 }) {
+  const nativeAccessibilityProps = Platform.OS !== 'web'
+    ? { accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' as const }
+    : {};
   return (
     <Svg
       width={size}
       height={size}
       viewBox="0 0 24 24"
-      accessibilityElementsHidden
-      importantForAccessibility="no"
+      {...nativeAccessibilityProps}
     >
       {name === 'home' ? <Path d={HOME_PATH} fill={color} /> : null}
       {name === 'inbox' ? (

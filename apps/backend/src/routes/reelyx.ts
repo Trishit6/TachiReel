@@ -182,8 +182,9 @@ router.post('/', asyncHandler(async (req: AuthenticatedRequest, res) => {
 
   const data = createReelyxSchema.parse(req.body);
 
-  const [post] = await db.insert(schema.posts).values({
-    id: randomUUID(),
+  const postId = randomUUID();
+  await db.insert(schema.posts).values({
+    id: postId,
     authorId: authorId!,
     caption: data.caption,
     mediaType: 'video',
@@ -195,7 +196,8 @@ router.post('/', asyncHandler(async (req: AuthenticatedRequest, res) => {
     sensitiveReviewStatus: 'safe',
     createdAt: Date.now(),
     updatedAt: Date.now(),
-  }).returning();
+  });
+  const [post] = await db.select().from(schema.posts).where(eq(schema.posts.id, postId)).limit(1);
 
   // Notify via socket
   io.emit('reelyx:new', { video: { ...post, author: { id: authorId } } });

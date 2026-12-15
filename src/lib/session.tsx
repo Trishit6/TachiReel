@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type PropsWithChildren } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
 import { useRouter } from 'expo-router';
 import { useToast } from '../components/ui';
 import { backend, clearSession, hydrateSession, useAuthState } from './backend';
@@ -103,6 +103,17 @@ export function SessionProvider({ children }: PropsWithChildren) {
     clearLikeStates();
   }, [userId, signingOut]);
 
+  // The API client clears the token when the server rejects it (expired or
+  // signed with an old secret). Tell the user why they are back at sign-in.
+  const previousToken = useRef<string | null>(token);
+  useEffect(() => {
+    const had = previousToken.current;
+    previousToken.current = token;
+    if (!had || token || signingOut) return;
+    setLoaded({ token: null, profile: null, error: null });
+    toast.show('Your session has ended. Please sign in again.', 'error');
+  }, [token, signingOut, toast]);
+
   const signOut = useCallback(async () => {
     setSigningOut(true);
     try {
@@ -138,6 +149,19 @@ export function SessionProvider({ children }: PropsWithChildren) {
 
 export function useSession(): SessionValue {
   const context = useContext(SessionContext);
-  if (!context) throw new Error('useSession must be inside SessionProvider');
+  if (!context) {
+    // During SSR or if SessionProvider hasn't rendered yet, return a safe default
+    // instead of throwing. The component will re-render when context becomes available.
+    return {
+      loading: true,
+      userId: null,
+      email: null,
+      profile: null,
+      profileError: null,
+      isDemo: false,
+      refresh: async () => {},
+      signOut: async () => {},
+    };
+  }
   return context;
 }
